@@ -8,6 +8,7 @@ import { listActiveGuidance, listReviews } from "@/server/db";
 
 import { timestamp } from "../format";
 import { decideSuggestionAction, runReviewAction } from "./actions";
+import { RunReviewButton } from "./run-review-button";
 
 export const metadata: Metadata = { title: "Conversation review" };
 // A review reads up to 40 chats in one AI request, which can take a minute.
@@ -41,9 +42,7 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
           </p>
         </div>
         <form action={runReviewAction}>
-          <Button type="submit" size="xl">
-            Run review now
-          </Button>
+          <RunReviewButton />
         </form>
       </div>
 
