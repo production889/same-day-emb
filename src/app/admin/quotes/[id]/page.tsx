@@ -53,6 +53,8 @@ export default async function AdminQuotePage({
   const [files, order] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id)]);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
+  const itemPhoto = files.find((file) => file.kind === "item");
+  const ownItems = quote.garment_source === "customer-supplied";
   const fileUrl = (name: string) => `/admin/files/${quote.id}/${name}`;
 
   return (
@@ -104,6 +106,13 @@ export default async function AdminQuotePage({
                 </p>
               </div>
             )}
+            {itemPhoto ? (
+              <figure className="mt-5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={fileUrl(itemPhoto.file_name)} alt="Photo the customer sent of their own item" className="w-full rounded-xl" />
+                <figcaption className="mt-2 text-sm text-slate">The customer&apos;s photo of their own item.</figcaption>
+              </figure>
+            ) : null}
             {logo ? (
               <a href={fileUrl(logo.file_name)} download className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}>
                 Download logo
@@ -140,8 +149,14 @@ export default async function AdminQuotePage({
             <dl className="mt-4 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
               <dt className={termClass}>Product</dt>
               <dd className="font-semibold">{quote.product ?? "Not given"}</dd>
-              <dt className={termClass}>Suggested garment</dt>
-              <dd className="font-semibold">{quote.suggested_style ?? "None"}</dd>
+              <dt className={termClass}>Garments</dt>
+              <dd className="font-semibold">
+                {ownItems
+                  ? "Customer is bringing their own"
+                  : quote.garment_source === "we-supply"
+                    ? `We supply${quote.suggested_style ? `: ${quote.suggested_style}` : ""}`
+                    : (quote.suggested_style ?? "Not asked yet")}
+              </dd>
               <dt className={termClass}>Color</dt>
               <dd className="font-semibold">{quote.garment_color ?? "Not given"}</dd>
               <dt className={termClass}>Quantity</dt>
@@ -173,7 +188,9 @@ export default async function AdminQuotePage({
             <p className="mt-2 text-slate">
               {quote.per_piece_low !== null
                 ? `The customer saw a starting estimate of ${money(quote.per_piece_low)} to ${money(quote.per_piece_high)} each.`
-                : "The customer was not shown an estimate."}
+                : ownItems
+                  ? "The customer was not shown an estimate, because they are bringing their own items. Price the decoration only."
+                  : "The customer was not shown an estimate."}
             </p>
 
             {quote.status === "awaiting-approval" ? (
@@ -261,7 +278,7 @@ export default async function AdminQuotePage({
                 Garment order
               </h2>
               <span className="inline-flex h-7 items-center rounded-full bg-raised px-3 text-xs font-semibold text-slate">
-                {order ? "Draft, not sent" : "No draft yet"}
+                {order ? "Draft, not sent" : ownItems ? "Not needed" : "No draft yet"}
               </span>
             </div>
             {order ? (
@@ -277,7 +294,9 @@ export default async function AdminQuotePage({
               </dl>
             ) : null}
             <p className="mt-4 text-sm text-slate">
-              SanMar and S&amp;S aren&apos;t connected yet, so blanks are ordered by hand for now.
+              {ownItems
+                ? "The customer is bringing their own items, so there are no blanks to order."
+                : "SanMar and S&S aren't connected yet, so blanks are ordered by hand for now."}
             </p>
           </section>
         </div>

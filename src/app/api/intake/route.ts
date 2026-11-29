@@ -19,6 +19,7 @@ const bodySchema = z
     conversationId: z.uuid(),
     artworkAttached: z.boolean(),
     mockupShown: z.boolean(),
+    itemPhotoAttached: z.boolean(),
     messages: z
       .array(
         z.object({
@@ -77,13 +78,15 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
-  const { conversationId, artworkAttached, mockupShown, messages } = parsed.data;
+  const { conversationId, artworkAttached, mockupShown, itemPhotoAttached, messages } = parsed.data;
 
   try {
-    const result = await runIntakeTurn(messages, { artworkAttached, mockupShown });
+    const result = await runIntakeTurn(messages, { artworkAttached, mockupShown, itemPhotoAttached });
     const { brief, productCategory, garmentColor } = result;
+    const ownItems = result.garmentSource === "customer-supplied";
 
-    const estimate = estimateQuote({
+    // The rate card prices include a garment, so it does not apply to a customer's own items.
+    const estimate = ownItems ? null : estimateQuote({
       category: productCategory,
       decorationMethod: brief.decorationMethod,
       quantity: brief.quantity,
@@ -93,10 +96,15 @@ export async function POST(request: NextRequest) {
     // Enough detail to draw a preview: a garment we know, its color, and where the logo goes.
     const color = plainWords(garmentColor);
     const placement = plainWords(brief.placement);
-    const mockupSpec: MockupSpec | null =
-      productCategory !== null && productCategory !== "other" && color !== null && placement !== null
-        ? { category: productCategory, color, placement, method: brief.decorationMethod }
-        : null;
+    let mockupSpec: MockupSpec | null = null;
+    if (ownItems) {
+      // Their own item: wait for their photo, then draw the logo onto it.
+      if (itemPhotoAttached && placement !== null) {
+        mockupSpec = { kind: "customer-item", placement, method: brief.decorationMethod };
+      }
+    } else if (productCategory !== null && productCategory !== "other" && color !== null && placement !== null) {
+      mockupSpec = { kind: "our-garment", category: productCategory, color, placement, method: brief.decorationMethod };
+    }
 
     // Every turn is saved, so a chat that stops halfway still leaves a lead.
     try {
@@ -107,6 +115,7 @@ export async function POST(request: NextRequest) {
         brief,
         productCategory,
         garmentColor,
+        garmentSource: result.garmentSource,
         sizeBreakdown: result.sizeBreakdown,
         estimate,
       });

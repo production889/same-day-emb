@@ -1,6 +1,6 @@
 "use client";
 
-import { ImagePlus, LoaderCircle } from "lucide-react";
+import { Camera, ImagePlus, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,11 +14,10 @@ interface ChatMessage {
   image?: string;
 }
 
+/** Sent back to the server unchanged. "customer-item" previews also need the customer's item photo. */
 interface MockupSpec {
-  category: string;
-  color: string;
-  placement: string | null;
-  method: string | null;
+  kind: "our-garment" | "customer-item";
+  [detail: string]: string | null;
 }
 
 interface IntakeResponse {
@@ -37,8 +36,10 @@ const OPENING: ChatMessage = {
 const GENERIC_ERROR = "Something went wrong. Please try again.";
 const MAX_LOGO_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_LOGO_PIXELS = 1024;
-/** The server accepts logos up to 3 MB; base64 text is a third larger than the bytes. */
-const MAX_LOGO_DATA_URL_CHARS = 3_900_000;
+/** The server accepts logos up to 2.25 MB and item photos up to 700 KB; base64 text is a third larger than the bytes. */
+const MAX_LOGO_DATA_URL_CHARS = 2_900_000;
+const MAX_ITEM_PHOTO_DATA_URL_CHARS = 900_000;
+const MAX_PHOTO_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_PREVIEWS = 3;
 const LOGO_TYPES = ["image/png", "image/jpeg"];
 
@@ -77,6 +78,30 @@ async function logoToPngDataUrl(file: File): Promise<string> {
   }
 }
 
+/** Redraws a photo of the customer's item as a JPEG small enough to upload. Also drops location data stored in the photo. */
+async function photoToJpegDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    for (const [maxPixels, quality] of [[1024, 0.85], [1024, 0.7], [768, 0.7], [512, 0.6]] as const) {
+      const scale = Math.min(1, maxPixels / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas is not available");
+      // JPEG has no transparency, so start from white.
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (dataUrl.startsWith("data:image/jpeg;base64,") && dataUrl.length <= MAX_ITEM_PHOTO_DATA_URL_CHARS) return dataUrl;
+    }
+    throw new Error("Photo is too large to upload");
+  } finally {
+    bitmap.close();
+  }
+}
+
 export function IntakeChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([OPENING]);
   const [draft, setDraft] = useState("");
@@ -86,11 +111,13 @@ export function IntakeChat() {
   const [error, setError] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<PriceEstimate | null>(null);
   const [logoName, setLogoName] = useState<string | null>(null);
+  const [itemPhotoName, setItemPhotoName] = useState<string | null>(null);
 
   // Handlers run across awaits, so the latest values live in refs.
   const messagesRef = useRef<ChatMessage[]>([OPENING]);
   const conversationIdRef = useRef<string | null>(null);
   const logoRef = useRef<string | null>(null);
+  const itemPhotoRef = useRef<string | null>(null);
   const mockupShownRef = useRef(false);
   const previewCountRef = useRef(0);
   const lastPreviewKeyRef = useRef<string | null>(null);
@@ -112,6 +139,8 @@ export function IntakeChat() {
 
   async function drawPreview(spec: MockupSpec) {
     const logo = logoRef.current;
+    const itemPhoto = spec.kind === "customer-item" ? itemPhotoRef.current : null;
+    if (spec.kind === "customer-item" && !itemPhoto) return;
     const key = JSON.stringify(spec);
     if (!logo || key === lastPreviewKeyRef.current || previewCountRef.current >= MAX_PREVIEWS) return;
     lastPreviewKeyRef.current = key;
@@ -122,7 +151,7 @@ export function IntakeChat() {
       const response = await fetch("/api/mockup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: conversationId(), logo, spec }),
+        body: JSON.stringify({ conversationId: conversationId(), logo, spec, ...(itemPhoto ? { itemPhoto } : {}) }),
       });
       const data = (await response.json()) as { image?: string; error?: string };
       if (!response.ok || typeof data.image !== "string" || !data.image.startsWith("data:image/jpeg;base64,")) {
@@ -154,6 +183,7 @@ export function IntakeChat() {
           conversationId: conversationId(),
           artworkAttached: logoRef.current !== null,
           mockupShown: mockupShownRef.current,
+          itemPhotoAttached: itemPhotoRef.current !== null,
           messages: messagesRef.current
             .filter((message) => message.image === undefined)
             .map(({ role, content }) => ({ role, content })),
@@ -207,6 +237,37 @@ export function IntakeChat() {
     setLogoName(file.name.slice(0, 60));
     void submit("I've attached my logo.");
   }
+
+  async function onItemPhotoChosen(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || busy || done) return;
+    setError(null);
+
+    if (!file.type.startsWith("image/")) {
+      setError("Please attach a photo of your item.");
+      return;
+    }
+    if (file.size > MAX_PHOTO_FILE_BYTES) {
+      setError("That photo is over 25 MB. Please attach a smaller one.");
+      return;
+    }
+
+    try {
+      itemPhotoRef.current = await photoToJpegDataUrl(file);
+    } catch {
+      setError("We couldn't open that photo. Please try a JPG or PNG photo.");
+      return;
+    }
+    // A new photo gets a new preview.
+    lastPreviewKeyRef.current = null;
+    setItemPhotoName(file.name.slice(0, 60));
+    void submit("I've attached a photo of my item.");
+  }
+
+  const uploadButtonClass = `flex h-12 cursor-pointer items-center gap-2 rounded-lg border border-line-strong px-3.5 text-sm font-semibold transition-colors hover:border-lime hover:text-lime ${
+    busy ? "pointer-events-none opacity-50" : ""
+  }`;
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-charcoal shadow-2xl shadow-black/50">
@@ -265,18 +326,20 @@ export function IntakeChat() {
 
       {done ? (
         <p className="border-t border-line bg-ink/40 p-5 text-sm text-slate sm:px-8">
-          Thanks. Your request is with our team, and a person will send your final quote.
+          Thanks. Our crew is reviewing your request now. We&apos;ll reach out if anything needs a change, then send
+          your quote.
         </p>
       ) : (
         <form onSubmit={onSend} className="flex flex-wrap items-center gap-3 border-t border-line bg-ink/40 p-5 sm:px-8">
-          <label
-            className={`flex h-12 cursor-pointer items-center gap-2 rounded-lg border border-line-strong px-3.5 text-sm font-semibold transition-colors hover:border-lime hover:text-lime ${
-              busy ? "pointer-events-none opacity-50" : ""
-            }`}
-          >
+          <label className={uploadButtonClass}>
             <ImagePlus aria-hidden="true" className="size-4" />
             {logoName ? "Change logo" : "Add logo"}
             <input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={onLogoChosen} className="sr-only" />
+          </label>
+          <label className={uploadButtonClass}>
+            <Camera aria-hidden="true" className="size-4" />
+            {itemPhotoName ? "Change item photo" : "Add item photo"}
+            <input type="file" accept="image/*" disabled={busy} onChange={onItemPhotoChosen} className="sr-only" />
           </label>
           <label htmlFor="intake-message" className="sr-only">
             Your message
@@ -297,7 +360,13 @@ export function IntakeChat() {
         </form>
       )}
 
-      {logoName && !done ? <p className="px-5 pb-3 text-xs text-slate sm:px-8">Logo attached: {logoName}</p> : null}
+      {(logoName || itemPhotoName) && !done ? (
+        <p className="px-5 pb-3 text-xs text-slate sm:px-8">
+          {[logoName ? `Logo attached: ${logoName}` : null, itemPhotoName ? `Item photo attached: ${itemPhotoName}` : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
 
       {error ? (
         <p role="alert" className="px-5 pb-5 text-sm text-destructive sm:px-8">
@@ -306,7 +375,7 @@ export function IntakeChat() {
       ) : null}
 
       <p className="px-5 pb-5 text-xs leading-relaxed text-slate sm:px-8">
-        Your messages and any logo you attach are processed by an AI service to prepare your request and preview. A
+        Your messages and any logo or photo you attach are processed by an AI service to prepare your request and preview. A
         person reviews every request before any quote is final.
       </p>
     </div>

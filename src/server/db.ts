@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS quotes (
   notified_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS quotes_status ON quotes (status, updated_at DESC);
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS garment_source TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS other_charges DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
@@ -139,6 +140,8 @@ export interface QuoteRecord {
   brief: ProjectBrief;
   productCategory: string | null;
   garmentColor: string | null;
+  /** "customer-supplied" or "we-supply". */
+  garmentSource: string | null;
   sizeBreakdown: string | null;
   estimate: PriceEstimate | null;
 }
@@ -153,8 +156,9 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
        id, status, customer_name, customer_email, customer_phone,
        product, product_category, garment_color, quantity, size_breakdown, decoration_method,
        placement, artwork, requested_date, destination_zip, special_requirements, conversation,
-       suggested_style, per_piece_low, per_piece_high, total_low, total_high, setup_fee, rush_percent
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+       suggested_style, per_piece_low, per_piece_high, total_low, total_high, setup_fee, rush_percent,
+       garment_source
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
      ON CONFLICT (id) DO UPDATE SET
        updated_at = now(),
        status = CASE WHEN quotes.status IN ('approved', 'paid', 'rejected') THEN quotes.status ELSE excluded.status END,
@@ -179,7 +183,8 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
        total_low = excluded.total_low,
        total_high = excluded.total_high,
        setup_fee = excluded.setup_fee,
-       rush_percent = excluded.rush_percent`,
+       rush_percent = excluded.rush_percent,
+       garment_source = excluded.garment_source`,
     [
       record.conversationId,
       record.status,
@@ -205,10 +210,12 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
       estimate?.totalHigh ?? null,
       estimate?.setupFee ?? null,
       estimate?.rushPercent ?? null,
+      record.garmentSource,
     ],
   );
 
-  if (record.status === "awaiting-approval") {
+  // No blank-garment order when the customer brings their own items.
+  if (record.status === "awaiting-approval" && record.garmentSource !== "customer-supplied") {
     // The blank-garment order this quote would need. Nothing is sent anywhere.
     await database.query(
       `INSERT INTO garment_orders (quote_id, status, style, color, quantity, size_breakdown)
@@ -235,9 +242,16 @@ export async function countMockups(quoteId: string): Promise<number> {
   return result.rows[0]?.total ?? 0;
 }
 
-/** Stores the customer's logo (replacing any earlier one) and adds the new preview. */
-export async function saveMockupFiles(quoteId: string, logoPng: Buffer, mockupJpeg: Buffer): Promise<void> {
+/** Stores the customer's logo and item photo (replacing any earlier ones) and adds the new preview. */
+export async function saveMockupFiles(quoteId: string, logoPng: Buffer, mockupJpeg: Buffer, itemJpeg: Buffer | null): Promise<void> {
   const database = await pool();
+  if (itemJpeg !== null) {
+    await database.query(
+      `INSERT INTO quote_files (quote_id, file_name, kind, content_type, bytes) VALUES ($1, 'item-photo.jpg', 'item', 'image/jpeg', $2)
+       ON CONFLICT (quote_id, file_name) DO UPDATE SET bytes = excluded.bytes, created_at = now()`,
+      [quoteId, itemJpeg],
+    );
+  }
   await database.query(
     `INSERT INTO quote_files (quote_id, file_name, kind, content_type, bytes) VALUES ($1, 'logo.png', 'logo', 'image/png', $2)
      ON CONFLICT (quote_id, file_name) DO UPDATE SET bytes = excluded.bytes, created_at = now()`,
@@ -286,6 +300,7 @@ export interface QuoteRow {
   product: string | null;
   product_category: string | null;
   garment_color: string | null;
+  garment_source: string | null;
   quantity: number | null;
   size_breakdown: string | null;
   decoration_method: string | null;
@@ -329,12 +344,12 @@ export interface GarmentOrderRow {
 
 export interface QuoteFileRow {
   file_name: string;
-  kind: "logo" | "mockup";
+  kind: "logo" | "mockup" | "item";
 }
 
 // Timestamps are returned as ISO text so rows are plain data.
 const QUOTE_COLUMNS = `
-  id::text, status, customer_name, customer_email, customer_phone, product, product_category, garment_color,
+  id::text, status, customer_name, customer_email, customer_phone, product, product_category, garment_color, garment_source,
   quantity, size_breakdown, decoration_method, placement, artwork, requested_date, destination_zip,
   special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
   setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total, other_charges,

@@ -12,17 +12,28 @@ import { describeOpenAiError } from "./intake-agent";
  * told it is approximate and the team confirms the final proof.
  */
 
-export interface MockupSpec {
+/** A preview on a garment we would supply, drawn from a description. */
+export interface OurGarmentSpec {
+  kind: "our-garment";
   category: Exclude<ProductCategory, "other">;
   color: string;
   placement: string | null;
   method: DecorationMethod | null;
 }
 
+/** A preview on the customer's own item, drawn onto the photo they sent. */
+export interface CustomerItemSpec {
+  kind: "customer-item";
+  placement: string;
+  method: DecorationMethod | null;
+}
+
+export type MockupSpec = OurGarmentSpec | CustomerItemSpec;
+
 const OPENAI_IMAGES_URL = `${process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1"}/images/edits`;
 const REQUEST_TIMEOUT_MS = 150_000;
 
-const GARMENT_LABELS: Record<MockupSpec["category"], string> = {
+const GARMENT_LABELS: Record<OurGarmentSpec["category"], string> = {
   tshirts: "crew neck cotton t-shirt",
   "performance-tees": "athletic performance t-shirt",
   polos: "short sleeve polo shirt",
@@ -30,25 +41,43 @@ const GARMENT_LABELS: Record<MockupSpec["category"], string> = {
   hoodies: "pullover hoodie",
 };
 
+const KEEP_LOGO_EXACT =
+  "Reproduce the logo exactly as provided: the same shapes, letters, spelling, proportions and colors. Do not add, remove, redraw or restyle any part of it.";
+
+function decorationPhrase(method: DecorationMethod): string {
+  return method === "embroidery" ? "as embroidery, stitched with visible thread texture" : "as a flat, full-color printed transfer";
+}
+
 export function buildMockupPrompt(spec: MockupSpec): string {
+  if (spec.kind === "customer-item") {
+    return [
+      "The first image is a photo of the customer's own item. The second image is their logo.",
+      `Show the same item from the first image with the logo applied ${decorationPhrase(spec.method ?? "embroidery")}, on the ${spec.placement}, at a realistic size for that placement.`,
+      "Keep the item exactly as photographed: the same product, color, material, shape and details. Present it as a clean product photo on a plain light gray studio background with soft, even lighting.",
+      KEEP_LOGO_EXACT,
+      "No other text, logos, watermarks, people or props.",
+    ].join(" ");
+  }
+
   const garment = GARMENT_LABELS[spec.category];
   const placement = spec.placement ?? (spec.category === "hats" ? "front panel" : "left chest");
   const method = spec.method ?? (spec.category === "hats" || spec.category === "polos" ? "embroidery" : "dtf");
-  const decoration =
-    method === "embroidery"
-      ? "as embroidery, stitched with visible thread texture"
-      : "as a flat, full-color printed transfer";
+  const decoration = decorationPhrase(method);
 
   return [
     `Create a photorealistic product mockup photo of one ${spec.color} ${garment}, front view, centered on a plain light gray studio background with soft, even lighting.`,
     `Apply the logo from the provided image ${decoration}, on the ${placement}, at a realistic size for that placement.`,
-    "Reproduce the logo exactly as provided: the same shapes, letters, spelling, proportions and colors. Do not add, remove, redraw or restyle any part of it.",
+    KEEP_LOGO_EXACT,
     "No other text, logos, brand labels, watermarks, people or props.",
   ].join(" ");
 }
 
-/** Returns the generated image as base64 (JPEG). */
-export async function generateMockup(logoPngBase64: string, spec: MockupSpec): Promise<string> {
+/**
+ * Returns the generated image as base64 (JPEG). For a customer-item spec, pass the photo of
+ * their item (JPEG, base64); it goes to the image model ahead of the logo.
+ */
+export async function generateMockup(logoPngBase64: string, spec: MockupSpec, itemJpegBase64?: string): Promise<string> {
+  if (spec.kind === "customer-item" && !itemJpegBase64) throw new Error("Item photo is required for a customer-item preview");
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
   const model = process.env.OPENAI_IMAGE_MODEL;
@@ -62,7 +91,10 @@ export async function generateMockup(logoPngBase64: string, spec: MockupSpec): P
     body: JSON.stringify({
       // No model set means OpenAI's current default image model.
       ...(model ? { model } : {}),
-      images: [{ image_url: `data:image/png;base64,${logoPngBase64}` }],
+      images: [
+        ...(spec.kind === "customer-item" ? [{ image_url: `data:image/jpeg;base64,${itemJpegBase64}` }] : []),
+        { image_url: `data:image/png;base64,${logoPngBase64}` },
+      ],
       prompt: buildMockupPrompt(spec),
       size: "1024x1024",
       quality: "medium",

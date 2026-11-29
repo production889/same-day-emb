@@ -14,6 +14,9 @@ What exists now:
 
 - `POST /api/intake` runs one chat turn (`gpt-6-luna` by default, `OPENAI_MODEL` to change).
 - `POST /api/mockup` draws a preview, at most 3 per chat (`OPENAI_IMAGE_MODEL` to pick the image model).
+- The chat asks whether the customer is bringing their own items. If so, it asks for a photo of
+  the item, the preview is drawn onto that photo (item photo plus logo go to the image model),
+  no price estimate is shown (the rate card includes a garment), and no garment order is drafted.
 - Every chat turn is saved to Postgres (`DATABASE_URL`, `src/server/db.ts`): `quotes`
   (customer, job, estimate, status), `quote_files` (logo and preview images, stored as bytes),
   `garment_orders` (a draft of the blank order, never sent anywhere yet) and `rate_limits`.

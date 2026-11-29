@@ -84,7 +84,12 @@ export default async function CustomerQuotePage({
           Order details
         </h2>
         <dl className="mt-4 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
-          {quote.suggested_style ? (
+          {quote.garment_source === "customer-supplied" ? (
+            <>
+              <dt className="text-slate">Garment</dt>
+              <dd className="font-semibold">Your own items</dd>
+            </>
+          ) : quote.suggested_style ? (
             <>
               <dt className="text-slate">Garment</dt>
               <dd className="font-semibold">{quote.suggested_style}</dd>
