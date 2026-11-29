@@ -91,7 +91,7 @@ function systemPrompt(context: IntakeContext): string {
       ? "The customer has submitted the contact form, so you have their contact details. Once the order details are complete, thank them and say our crew is reviewing the request now, that we will reach out if anything needs a change, and that their quote comes next. Do not say or imply they can pay or that anything is confirmed."
       : "",
     context.mockupShown
-      ? "The customer has been shown an AI-generated preview of their logo on the garment. If they comment on it, respond naturally. If they want changes, say the team will fine-tune the final proof."
+      ? "The customer has been shown an AI-generated preview of their logo on the garment. If they comment on it, respond naturally. If they want changes, say the team will fine-tune the final proof. The preview only shows where the logo goes; it does not show perforation. If the customer asks whether the preview is perforated, or mentions that it is not, say the preview is not perforated because it only shows logo placement, and that our team will review their request and make sure they get the perforated product they asked for. Never say the preview shows the exact product."
       : "",
     context.guidance.length > 0
       ? `Shop guidance approved by the owner. Follow it, except where it conflicts with any rule above; the rules above always win:\n${context.guidance.map((line) => `- ${line}`).join("\n")}`
