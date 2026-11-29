@@ -30,6 +30,7 @@ contrast), hairlines `#dddfd6`, composer `#ffffff`, top line `#8157f6`.
   the right to use each photo.
 - Thread animation: built from the description only (a light crosses the top once and leaves a stitched
   thread, colour taken from the screenshot's top line). CSS only; with reduced motion the thread is static.
-- "Talk to a human" (footer) is left out: there is no confirmed phone number or inbox to link to.
-- "Track an order" starts a chat message. The assistant has no order lookup.
+- "Talk to a human" (footer) opens a small pop-up with the shop's text number and a button that opens the
+  phone's messaging app. On a computer the button may do nothing, so the number is shown as text.
+- "Track an order" from the design was removed at the owner's request.
 - Wordmark is "SAME DAY" with no registration symbol.

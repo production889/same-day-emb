@@ -53,6 +53,9 @@ export const landing = {
   galleryTitle: "Good things. Made yours.",
   galleryNote: "From first stitch to final print.",
   footerLine: "Small details. Big impression.",
+  /** The shop's text line, from the owner. `textHref` opens the phone's messaging app. */
+  textNumber: "909-264-4894",
+  textHref: "sms:+19092644894",
 } as const;
 
 /** Suggested prompts under the composer. Each one starts the conversation with `message`. */
@@ -60,7 +63,6 @@ export const starterPrompts: ReadonlyArray<{ label: string; message: string }> =
   { label: "Get a quote", message: "I'd like to get a quote." },
   { label: "Can you meet my deadline?", message: "Can you meet my deadline?" },
   { label: "Explore services", message: "What services do you offer?" },
-  { label: "Track an order", message: "I'd like to check on an existing order." },
 ];
 
 export const descriptionPlaceholder =

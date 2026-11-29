@@ -90,11 +90,35 @@ export function Landing() {
                   Services
                 </a>
               </li>
-              {/* "Talk to a human" from the design is left out until there is a confirmed phone number or inbox to link to. */}
+              <li>
+                <button type="button" popoverTarget="talk-to-a-human" className="min-h-11 rounded-sm hover:underline">
+                  Talk to a human
+                </button>
+              </li>
             </ul>
           </nav>
         </div>
       </footer>
+
+      {/* Native popover: opens and closes without any script. */}
+      <div
+        id="talk-to-a-human"
+        popover="auto"
+        className="landing m-auto w-[min(22rem,calc(100vw-2.5rem))] rounded-2xl border border-line bg-charcoal p-6 text-center text-foreground shadow-[0_20px_60px_-15px_rgb(33_37_31/0.35)] backdrop:bg-[rgb(33_37_31/0.35)]"
+      >
+        <p className="text-[0.6875rem] font-semibold tracking-[0.14em] uppercase">Talk to a human</p>
+        <p className="mt-3 text-sm text-slate">Text us and a person on our team will reply.</p>
+        <p className="landing-wordmark mt-4 text-2xl">{landing.textNumber}</p>
+        <a
+          href={landing.textHref}
+          className="mt-5 flex h-12 items-center justify-center rounded-xl bg-lime text-sm font-semibold text-ink hover:bg-lime-deep"
+        >
+          Send a text
+        </a>
+        <button type="button" popoverTarget="talk-to-a-human" popoverTargetAction="hide" className="mt-2 min-h-11 text-sm text-slate hover:underline">
+          Close
+        </button>
+      </div>
     </div>
   );
 }
