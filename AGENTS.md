@@ -19,8 +19,11 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
 - Never add, print, or change secrets, environment variables, or hosting settings. If a task needs one,
   stop and say which.
 - Never run a chat, a quote, or an email against a Vercel preview or the live site. Preview builds share
-  the production database and send real email. Use a local Postgres and stand-ins for OpenAI, Resend, and
-  Stripe (`OPENAI_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`).
+  the production database and send real email.
+- Functional tests run only through `npm run test:functional`. It needs `TEST_DATABASE_URL` pointing at
+  a Postgres on this machine whose name contains "test", starts its own stand-ins for OpenAI, Resend and
+  Stripe, and gives the site an environment built from scratch. If the configuration is missing it stops.
+  Do not add a fallback, and do not point a test at `DATABASE_URL`.
 - The AI never states a price. Prices come from `src/config/pricing.ts` and the owner's approval.
 - A person approves every quote before a customer can pay.
 
@@ -37,8 +40,15 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
 
 ### Before you say a task is done
 
-Run `npm run check` (type check, lint, unit tests, production build). All four must pass. Say what you
-tested, what you did not test, and what is a stand-in.
+Run `npm run check` (type check, lint, unit tests, production build). All four must pass. If the change
+touches the chat, quotes, email or payment, also run `npm run test:functional`. Say what you tested, what
+you did not test, and what is a stand-in.
+
+### Automatic corrections
+
+The reviewer may send a pull request back to the builder at most twice. After that the pull request gets
+the `needs-owner-review` label and both agents stop until the owner removes it. Do not remove that label
+or the `agent-correction-` labels yourself.
 
 ### Commits
 

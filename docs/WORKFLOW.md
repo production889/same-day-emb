@@ -2,75 +2,114 @@
 
 How work moves through this repository without anyone pasting prompts between tools.
 
+**Status: switched off.** The builder and reviewer do nothing until the owner completes "Owner
+activation" below. "Checks" is the only workflow that runs today.
+
 ## The loop
 
-1. The owner writes a task in `tasks/` (format in `tasks/README.md`) and sets it to `ready`, or opens a
-   GitHub issue that mentions `@claude`.
+1. A person on the allow-list starts the builder: by running the Builder workflow for a task file, or by
+   mentioning `@claude` in an issue or pull request. Nothing starts by itself (`tasks/README.md`).
 2. The builder (Claude Code) works on a branch, runs `npm run check`, pushes, and opens a pull request.
-3. "Checks" runs the type check, lint, unit tests, and build on the branch.
-4. The reviewer comments on the pull request. A comment that mentions `@claude` sends the work back to
-   the builder.
-5. The owner looks at the Vercel preview link on the pull request and merges. Nothing else merges.
+3. "Checks" runs the type check, lint, unit tests, build, and the functional tests.
+4. The reviewer reads the pull request and posts one comment with its findings and a verdict.
+5. If the verdict is "changes requested", the reviewer asks the builder for a correction. This happens at
+   most twice per pull request. Then the pull request gets the `needs-owner-review` label and both agents
+   stop until the owner removes it.
+6. The owner looks at the Vercel preview link and merges. Nothing else merges.
 
 Rules for both roles are in `AGENTS.md`.
 
-## What is in this branch
+## Who can start the builder
 
-| File | What it does | Works today |
-|---|---|---|
-| `AGENTS.md`, `CLAUDE.md` | Shared rules every agent reads | Yes |
-| `tasks/` | The task queue | Yes |
-| `.github/workflows/checks.yml` | Checks on every branch push and pull request | Yes, once on GitHub |
-| `.github/workflows/builder.yml` | Builder, started by an `@claude` mention | After owner setup |
-| `.github/workflows/reviewer.yml` | Reviewer on each pull request | After owner setup |
+`scripts/agents/guard.mjs` runs before Claude does, always from the main branch, and stops the run
+unless all of these hold. The rules are in `scripts/agents/decide.mjs` and are unit-tested.
+
+| Check | Where it is set |
+|---|---|
+| Agents are switched on | Repository variable `AGENTS_ENABLED` = `true` |
+| A Claude secret exists | Repository secret (see activation) |
+| The person is on the allow-list | Repository variable `AGENT_ALLOWED_USERS`, GitHub logins separated by commas |
+| For a mention: written by a person, not a bot, who has write access, and contains `@claude` | GitHub |
+| For a correction: asked for by the reviewer workflow or an allowed person, and fewer than two so far | Labels `agent-correction-1`, `agent-correction-2` |
+| The owner is not reviewing | No `needs-owner-review` label |
+
+## What stops loops and duplicates
+
+- Comments written by bots never start the builder, so the agents cannot start each other by commenting.
+- The reviewer starts a correction through a direct workflow call, and the guard counts those: two, then
+  the owner.
+- One builder run at a time per issue, pull request or task; a second request waits.
+- One review per pull request; a newer push replaces a review still running.
+- The reviewer ignores drafts, pull requests from other copies of the repository, and label changes.
+
+## How the reviewer posts
+
+Claude in the reviewer has four tools: read, search, list, and write a file. It cannot post, push, or run
+commands. It writes `agent-review/findings.md` and `agent-review/verdict.txt`; a plain workflow step
+posts the findings with the workflow's own GitHub token (`pull-requests: write`). If no verdict is
+written, the run fails and nothing is posted.
+
+To prove the posting permission without any AI or secret, add the label `agent-selftest` to a pull
+request from a branch of this repository, or run the Reviewer workflow by hand with "selftest" ticked.
+It posts one test comment.
+
+## Test isolation
+
+- `npm run test:functional` (`scripts/functional/run.mjs`) is the only way functional tests run.
+- It stops before starting anything unless `TEST_DATABASE_URL` is set, points at this machine, and names
+  a database containing "test". `DATABASE_URL` is never used as a fallback.
+- It starts its own stand-ins for OpenAI, Resend and Stripe on this machine and gives the site an
+  environment built from scratch, so a real key in the caller's environment does not reach the site.
+- In "Checks" it runs against a throwaway Postgres that exists only for that run. No secret is involved.
+- Vercel preview builds still share the production database and real email. That is a hosting setting
+  only the owner can change; until then the rule in `AGENTS.md` (never use the chat on a preview) stands.
 
 ## Commands
 
 ```
-npm ci              # install exactly what the lock file lists
-npm run check       # type check, lint, unit tests, production build
-npm run typecheck   # each part on its own
-npm run lint
-npm run test
-npm run build
-npm run dev         # local site at http://localhost:3000
+npm ci                    # install exactly what the lock file lists
+npm run check             # type check, lint, unit tests, production build
+npm run build && TEST_DATABASE_URL=postgres://USER@127.0.0.1:5432/sde_functional_test npm run test:functional
+npm run dev               # local site at http://localhost:3000
 ```
 
-Local runs need `.env.local` (see `.env.example`). To test without real services, point `DATABASE_URL`
-at a local Postgres and set `OPENAI_BASE_URL`, `RESEND_BASE_URL`, and `STRIPE_BASE_URL` to a local
-stand-in server.
+## Owner activation (one time, in this order)
 
-## Owner setup (one time)
-
-These need the repository owner. No agent can do them.
+These need the repository owner. No agent can or may do them.
 
 1. Regain GitHub sign-in for the account that administers `production889/same-day-emb`.
-2. Install the Claude GitHub App on this repository: https://github.com/apps/claude
-3. Add one repository secret under Settings, Secrets and variables, Actions:
-   - `CLAUDE_CODE_OAUTH_TOKEN`: uses a Claude subscription. Create it by running `claude setup-token` in
-     a terminal. Or
+2. Merge this branch. GitHub runs the mention and manual workflows only from the main branch.
+3. Run the reviewer self-test (above) and confirm the test comment appears.
+4. Install the Claude GitHub App on this repository: https://github.com/apps/claude
+5. Add one repository secret under Settings, Secrets and variables, Actions:
+   - `CLAUDE_CODE_OAUTH_TOKEN`: uses a Claude subscription. Create it by running `claude setup-token`. Or
    - `ANTHROPIC_API_KEY`: from the Claude Console, billed per use.
-4. Under Settings, Branches, protect `main`: require a pull request and require the "Checks" job to pass.
-   This is what makes "never merge" a rule GitHub enforces.
-5. Merge this branch.
+6. Under Settings, Branches, protect `main`: require a pull request and require "Checks" to pass. This is
+   what makes "never merge" a rule GitHub enforces.
+7. Under Settings, Actions, General, leave "Allow GitHub Actions to create and approve pull requests"
+   on only if the builder should open pull requests itself.
+8. Add two repository variables under Settings, Secrets and variables, Actions, Variables:
+   - `AGENT_ALLOWED_USERS`: the GitHub logins allowed to start the builder.
+   - `AGENTS_ENABLED`: `true`. This is the on switch. Delete it or set it to anything else to stop both
+     agents at once.
 
-Costs: GitHub Actions minutes for every run, plus Claude usage (subscription or API). A long builder run
-is capped at 45 minutes and 60 turns in `builder.yml`.
+Costs: GitHub Actions minutes for every run, plus Claude usage (subscription or API). The builder is
+capped at 45 minutes per run and the reviewer at 20.
+
+## Not yet proven
+
+None of the builder or reviewer steps has run, because they cannot run before activation. The first
+activation should be watched. In particular:
+
+- Whether Claude Code in these workflows accepts runs started by `github-actions[bot]` with the
+  `allowed_bots` setting as written.
+- Whether the tool allow-lists are enough for the builder to commit, push and open a pull request.
+- The workflow files were checked as valid YAML only, not with a workflow linter.
 
 ## Using ChatGPT as the reviewer
 
 ChatGPT has no way into this repository on its own. Two options:
 
-- Give ChatGPT GitHub access to this repository through its own GitHub connection. It then reads pull
-  requests and comments on them; a comment that mentions `@claude` goes to the builder.
-- Keep the Claude reviewer in `reviewer.yml` for code, and use ChatGPT for the design comparison, with
-  the owner pasting the preview link.
-
-## Known limits
-
-- Vercel preview builds share the production database and real email. Agents must not use the chat on a
-  preview.
-- There are no automated browser tests in the repository yet. Visual checks are done by the builder in a
-  local browser and by the reviewer on the preview.
-- GitHub runs issue-comment workflows only from the default branch, so the builder and reviewer start
-  working only after this branch is merged.
+- Give ChatGPT GitHub access to this repository through its own GitHub connection. It reads pull requests
+  and comments on them. Its comments start the builder only if it posts as a person on the allow-list.
+- Keep the Claude reviewer for code, and use ChatGPT for the design comparison with the preview link.
