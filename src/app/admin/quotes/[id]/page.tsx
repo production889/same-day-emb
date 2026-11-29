@@ -134,10 +134,38 @@ export default async function AdminQuotePage({
               <dt className={termClass}>Ship to ZIP</dt>
               <dd className="font-semibold">{quote.destination_zip ?? "Not given"}</dd>
             </dl>
-            <details className="mt-5">
-              <summary className="cursor-pointer text-sm font-semibold text-lime">What the customer wrote</summary>
-              <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate">{quote.conversation ?? "Nothing saved."}</p>
-            </details>
+          </section>
+
+          <section aria-labelledby="chat-heading" className={cardClass}>
+            <h2 id="chat-heading" className="text-lg font-semibold">
+              Full conversation
+            </h2>
+            {quote.transcript && quote.transcript.length > 0 ? (
+              <ol className="mt-4 flex max-h-[36rem] flex-col gap-2.5 overflow-y-auto pr-1">
+                {quote.transcript.map((turn, index) => (
+                  <li
+                    key={index}
+                    className={
+                      turn.role === "user"
+                        ? "ml-6 rounded-xl bg-raised px-3.5 py-2.5"
+                        : "mr-6 rounded-xl border border-line px-3.5 py-2.5 text-slate"
+                    }
+                  >
+                    <span className="block text-xs font-semibold tracking-wider uppercase">
+                      {turn.role === "user" ? "Customer" : "Assistant"}
+                    </span>
+                    <span className="mt-1 block text-sm leading-relaxed whitespace-pre-line">{turn.content}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <>
+                <p className="mt-3 text-sm text-slate">
+                  This chat was saved before full conversations were recorded, so only the customer&apos;s side is here.
+                </p>
+                <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate">{quote.conversation ?? "Nothing saved."}</p>
+              </>
+            )}
           </section>
         </div>
 

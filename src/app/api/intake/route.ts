@@ -117,6 +117,7 @@ export async function POST(request: NextRequest) {
         garmentColor,
         garmentSource: result.garmentSource,
         sizeBreakdown: result.sizeBreakdown,
+        transcript: [...messages, { role: "assistant", content: result.reply }],
         estimate,
       });
     } catch (error) {

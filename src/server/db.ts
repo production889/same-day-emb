@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS quotes (
 );
 CREATE INDEX IF NOT EXISTS quotes_status ON quotes (status, updated_at DESC);
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS garment_source TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS transcript JSONB;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS other_charges DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
@@ -144,6 +145,13 @@ export interface QuoteRecord {
   garmentSource: string | null;
   sizeBreakdown: string | null;
   estimate: PriceEstimate | null;
+  /** The whole conversation so far, both sides, oldest first. */
+  transcript: TranscriptTurn[];
+}
+
+export interface TranscriptTurn {
+  role: "user" | "assistant";
+  content: string;
 }
 
 /** Creates or updates the chat's quote row. An owner decision (approved / paid / rejected) is never overwritten. */
@@ -157,8 +165,8 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
        product, product_category, garment_color, quantity, size_breakdown, decoration_method,
        placement, artwork, requested_date, destination_zip, special_requirements, conversation,
        suggested_style, per_piece_low, per_piece_high, total_low, total_high, setup_fee, rush_percent,
-       garment_source
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+       garment_source, transcript
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb)
      ON CONFLICT (id) DO UPDATE SET
        updated_at = now(),
        status = CASE WHEN quotes.status IN ('approved', 'paid', 'rejected') THEN quotes.status ELSE excluded.status END,
@@ -184,7 +192,8 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
        total_high = excluded.total_high,
        setup_fee = excluded.setup_fee,
        rush_percent = excluded.rush_percent,
-       garment_source = excluded.garment_source`,
+       garment_source = excluded.garment_source,
+       transcript = excluded.transcript`,
     [
       record.conversationId,
       record.status,
@@ -211,6 +220,7 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
       estimate?.setupFee ?? null,
       estimate?.rushPercent ?? null,
       record.garmentSource,
+      JSON.stringify(record.transcript),
     ],
   );
 
@@ -309,7 +319,10 @@ export interface QuoteRow {
   requested_date: string | null;
   destination_zip: string | null;
   special_requirements: string | null;
+  /** Only what the customer typed. Kept for quotes saved before full transcripts. */
   conversation: string | null;
+  /** The whole conversation, both sides. Null on quotes saved before this was recorded. */
+  transcript: TranscriptTurn[] | null;
   suggested_style: string | null;
   per_piece_low: number | null;
   per_piece_high: number | null;
@@ -353,7 +366,7 @@ const QUOTE_COLUMNS = `
   quantity, size_breakdown, decoration_method, placement, artwork, requested_date, destination_zip,
   special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
   setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total, other_charges,
-  public_token, stripe_session_id, amount_paid,
+  public_token, stripe_session_id, amount_paid, transcript,
   to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
   to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS paid_at,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
