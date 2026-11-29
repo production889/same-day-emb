@@ -6,14 +6,13 @@ import { runIntakeTurn } from "@/server/ai/intake-agent";
 import type { MockupSpec } from "@/server/ai/mockup";
 import { claimOwnerNotification, getQuote, releaseOwnerNotification, saveQuote } from "@/server/db";
 import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
-import { clientKey, createRateLimiter } from "@/server/rate-limit";
+import { LIMITS, isLimited } from "@/server/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_TURNS = 40;
 const MAX_MESSAGE_LENGTH = 1000;
-const isOverLimit = createRateLimiter(12, 60_000);
 
 const bodySchema = z
   .object({
@@ -42,18 +41,25 @@ function plainWords(value: string | null): string | null {
 async function alertOwner(conversationId: string): Promise<void> {
   if (!isOwnerEmailConfigured()) return;
   try {
-    if (!claimOwnerNotification(conversationId)) return;
-    const quote = getQuote(conversationId);
+    if (!(await claimOwnerNotification(conversationId))) return;
+    const quote = await getQuote(conversationId);
     const sent = quote !== null && (await sendOwnerQuoteEmail(quote));
-    if (!sent) releaseOwnerNotification(conversationId);
+    if (!sent) await releaseOwnerNotification(conversationId);
   } catch (error) {
-    releaseOwnerNotification(conversationId);
+    await releaseOwnerNotification(conversationId).catch(() => undefined);
     console.error("owner email failed:", error instanceof Error ? error.name : "unknown error");
   }
 }
 
 export async function POST(request: NextRequest) {
-  if (isOverLimit(clientKey(request.headers))) {
+  let limited: boolean;
+  try {
+    limited = await isLimited(LIMITS.chatTurn, request.headers);
+  } catch (error) {
+    console.error("rate limit check failed:", error instanceof Error ? error.message : "unknown error");
+    return NextResponse.json({ error: "Sorry, something went wrong on our end. Please try again in a moment." }, { status: 503 });
+  }
+  if (limited) {
     return NextResponse.json(
       { error: "You're sending messages too quickly. Please wait a minute and try again." },
       { status: 429 },
@@ -94,7 +100,7 @@ export async function POST(request: NextRequest) {
 
     // Every turn is saved, so a chat that stops halfway still leaves a lead.
     try {
-      saveQuote({
+      await saveQuote({
         conversationId,
         status: result.complete ? "awaiting-approval" : "in-progress",
         contact: result.contact,

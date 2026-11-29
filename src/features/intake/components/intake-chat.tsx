@@ -37,6 +37,8 @@ const OPENING: ChatMessage = {
 const GENERIC_ERROR = "Something went wrong. Please try again.";
 const MAX_LOGO_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_LOGO_PIXELS = 1024;
+/** The server accepts logos up to 3 MB; base64 text is a third larger than the bytes. */
+const MAX_LOGO_DATA_URL_CHARS = 3_900_000;
 const MAX_PREVIEWS = 3;
 const LOGO_TYPES = ["image/png", "image/jpeg"];
 
@@ -56,15 +58,23 @@ function newConversationId(): string {
 /** Redraws the logo as a PNG no larger than 1024px. Keeps uploads small and strips anything that is not pixels. */
 async function logoToPngDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_LOGO_PIXELS / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Canvas is not available");
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL("image/png");
+  try {
+    // Shrink further if a very detailed image is still too large to upload.
+    for (const maxPixels of [MAX_LOGO_PIXELS, 768, 512]) {
+      const scale = Math.min(1, maxPixels / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas is not available");
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/png");
+      if (dataUrl.length <= MAX_LOGO_DATA_URL_CHARS) return dataUrl;
+    }
+    throw new Error("Logo is too detailed to upload");
+  } finally {
+    bitmap.close();
+  }
 }
 
 export function IntakeChat() {

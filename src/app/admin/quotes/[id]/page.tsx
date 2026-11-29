@@ -31,15 +31,14 @@ export default async function AdminQuotePage({
 }) {
   await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
-  const quote = id.success ? getQuote(id.data) : null;
+  const quote = id.success ? await getQuote(id.data) : null;
   if (quote === null) notFound();
 
   const { error } = await searchParams;
   const message = error ? ERRORS[error] : undefined;
-  const files = listQuoteFiles(quote.id);
+  const [files, order] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id)]);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
-  const order = getGarmentOrder(quote.id);
   const fileUrl = (name: string) => `/admin/files/${quote.id}/${name}`;
 
   return (

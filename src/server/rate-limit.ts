@@ -1,23 +1,35 @@
 import "server-only";
 
-/**
- * Small in-memory rate limiter. It resets when the server restarts and does
- * not work across several servers, so it is for local testing only. Replace
- * with a shared store (and a bot check) before launch.
- */
-export function createRateLimiter(maxRequests: number, windowMs: number) {
-  const recent = new Map<string, number[]>();
+import { isOverRateLimit } from "./db";
 
-  return function isOverLimit(key: string, now: number = Date.now()): boolean {
-    if (recent.size > 10_000) recent.clear();
-    const times = (recent.get(key) ?? []).filter((time) => now - time < windowMs);
-    const limited = times.length >= maxRequests;
-    if (!limited) times.push(now);
-    recent.set(key, times);
-    return limited;
-  };
+/**
+ * Rate limits counted in the database, so they hold across every server
+ * instance. Each limit also has a site-wide daily ceiling: the last line of
+ * defence against a flood of requests running up the AI bill. Add a bot check
+ * before running paid ads to the site.
+ */
+
+interface Limit {
+  bucket: string;
+  /** Per visitor (IP address). */
+  perVisitor: { max: number; windowSeconds: number };
+  /** For the whole site, per day. */
+  dailyCeiling: number;
 }
+
+export const LIMITS = {
+  chatTurn: { bucket: "chat", perVisitor: { max: 12, windowSeconds: 60 }, dailyCeiling: 5_000 },
+  mockup: { bucket: "mockup", perVisitor: { max: 10, windowSeconds: 3_600 }, dailyCeiling: 300 },
+  signIn: { bucket: "sign-in", perVisitor: { max: 5, windowSeconds: 900 }, dailyCeiling: 200 },
+} as const satisfies Record<string, Limit>;
 
 export function clientKey(headers: Headers): string {
   return headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
+/** Counts this request and returns true when the visitor or the whole site is over the limit. */
+export async function isLimited(limit: Limit, headers: Headers): Promise<boolean> {
+  const overVisitor = await isOverRateLimit(limit.bucket, clientKey(headers), limit.perVisitor.max, limit.perVisitor.windowSeconds);
+  if (overVisitor) return true;
+  return isOverRateLimit(`${limit.bucket}:site`, "all", limit.dailyCeiling, 86_400);
 }

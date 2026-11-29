@@ -14,14 +14,22 @@ What exists now:
 
 - `POST /api/intake` runs one chat turn (`gpt-6-luna` by default, `OPENAI_MODEL` to change).
 - `POST /api/mockup` draws a preview, at most 3 per chat (`OPENAI_IMAGE_MODEL` to pick the image model).
-- Every chat turn is saved to a local SQLite database, `data/sde.db` (`src/server/db.ts`):
-  `quotes` (customer, job, estimate, status), `quote_files`, and `garment_orders`
-  (a draft of the blank order, never sent anywhere yet). Logos and previews are under
-  `data/uploads/`. `npm run quotes` lists saved quotes. This is local-only storage.
-- Environment: `OPENAI_API_KEY` in `.env.local`. `OPENAI_BASE_URL` exists for tests only.
+- Every chat turn is saved to Postgres (`DATABASE_URL`, `src/server/db.ts`): `quotes`
+  (customer, job, estimate, status), `quote_files` (logo and preview images, stored as bytes),
+  `garment_orders` (a draft of the blank order, never sent anywhere yet) and `rate_limits`.
+  Tables are created on first use. `npm run quotes` lists saved quotes.
+- Rate limits are counted in the database (`src/server/rate-limit.ts`): per visitor, plus a
+  site-wide daily ceiling on chat turns, previews and sign-in attempts.
+- Back office at `/admin` (`src/app/admin/`): quotes list, quote detail, approve with a final
+  price, reject. Owner sign-in is one password (`ADMIN_PASSWORD`, 12+ characters) and a signed
+  cookie (`src/server/auth.ts`). Approving saves the price only: it does not email the customer
+  or order garments yet.
+- Owner alert email through Resend when a quote is ready (`src/server/notify.ts`). Skipped when
+  its settings are unset.
+- Settings are listed in `.env.example`. `OPENAI_BASE_URL` and `RESEND_BASE_URL` exist for
+  tests only.
 
-Still missing before real customers: a database and the owner approval page,
-shared rate limits and a bot check, a hard spend cap, a privacy-policy notice,
+Still missing before real customers: a bot check, a spend cap set on the OpenAI account, a privacy-policy notice,
 provider retention and training settings verified, the prompt-injection test
 corpus, and live distributor data (SanMar, S&S) in place of the mock rate card.
 

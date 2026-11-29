@@ -1,8 +1,6 @@
 import "server-only";
 
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { Pool } from "pg";
 
 import type { PriceEstimate } from "@/domain/pricing";
 import type { ProjectBrief } from "@/domain/project";
@@ -10,36 +8,26 @@ import type { ProjectBrief } from "@/domain/project";
 import type { CustomerContact } from "./ai/intake-agent";
 
 /**
- * Local SQLite database at data/sde.db (built into Node, nothing to install).
+ * Postgres storage (DATABASE_URL), the same database locally and when hosted.
  *
  *   quotes          one row per chat: customer, job details, estimate, status
- *   quote_files     logo and preview images saved for a chat
+ *   quote_files     the logo and AI preview images for a chat, stored as bytes
  *   garment_orders  the blank-garment order a quote would need. Nothing is
- *                   sent to a distributor yet: rows stay "draft-not-sent"
- *                   until the SanMar / S&S connection and owner approval exist.
+ *                   sent to a distributor yet: rows stay "draft-not-sent".
+ *   rate_limits     request counters shared by every server instance
  *
- * This file lives on the machine running the site and holds customer contact
- * details. Move to a hosted database before the site goes public.
+ * Images live in the database to avoid a separate storage service. That is
+ * fine at low volume; move them to object storage if the table grows large.
  */
 
 export type QuoteStatus = "in-progress" | "awaiting-approval" | "approved" | "rejected";
-
-export interface QuoteRecord {
-  conversationId: string;
-  status: Extract<QuoteStatus, "in-progress" | "awaiting-approval">;
-  contact: CustomerContact;
-  brief: ProjectBrief;
-  productCategory: string | null;
-  garmentColor: string | null;
-  sizeBreakdown: string | null;
-  estimate: PriceEstimate | null;
-}
+export const QUOTE_STATUSES = ["awaiting-approval", "in-progress", "approved", "rejected"] as const;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS quotes (
-  id TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   status TEXT NOT NULL,
   customer_name TEXT,
   customer_email TEXT,
@@ -57,22 +45,30 @@ CREATE TABLE IF NOT EXISTS quotes (
   special_requirements TEXT,
   conversation TEXT,
   suggested_style TEXT,
-  per_piece_low REAL,
-  per_piece_high REAL,
-  total_low REAL,
-  total_high REAL,
-  setup_fee REAL,
-  rush_percent REAL
+  per_piece_low DOUBLE PRECISION,
+  per_piece_high DOUBLE PRECISION,
+  total_low DOUBLE PRECISION,
+  total_high DOUBLE PRECISION,
+  setup_fee DOUBLE PRECISION,
+  rush_percent DOUBLE PRECISION,
+  final_per_piece DOUBLE PRECISION,
+  final_setup_fee DOUBLE PRECISION,
+  final_total DOUBLE PRECISION,
+  decided_at TIMESTAMPTZ,
+  notified_at TIMESTAMPTZ
 );
+CREATE INDEX IF NOT EXISTS quotes_status ON quotes (status, updated_at DESC);
 CREATE TABLE IF NOT EXISTS quote_files (
-  quote_id TEXT NOT NULL,
+  quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,
   kind TEXT NOT NULL,
-  created_at TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  bytes BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (quote_id, file_name)
 );
 CREATE TABLE IF NOT EXISTS garment_orders (
-  quote_id TEXT PRIMARY KEY,
+  quote_id UUID PRIMARY KEY REFERENCES quotes (id) ON DELETE CASCADE,
   status TEXT NOT NULL,
   distributor TEXT,
   style TEXT,
@@ -80,86 +76,106 @@ CREATE TABLE IF NOT EXISTS garment_orders (
   quantity INTEGER,
   size_breakdown TEXT,
   distributor_order_ref TEXT,
-  updated_at TEXT NOT NULL
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS quotes_status ON quotes (status, updated_at);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket TEXT NOT NULL,
+  key TEXT NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (bucket, key, window_start)
+);
 `;
 
-/** Columns added after the first version. SQLite has no "ADD COLUMN IF NOT EXISTS", so check first. */
-const LATER_QUOTE_COLUMNS: ReadonlyArray<[name: string, type: string]> = [
-  ["final_per_piece", "REAL"],
-  ["final_setup_fee", "REAL"],
-  ["final_total", "REAL"],
-  ["decided_at", "TEXT"],
-  ["notified_at", "TEXT"],
-];
+// One pool and one schema check per server process, kept across hot reloads in development.
+const globalStore = globalThis as typeof globalThis & { sdePool?: Pool; sdeSchemaReady?: Promise<void> };
 
-function addMissingColumns(database: DatabaseSync): void {
-  const existing = new Set(database.prepare("PRAGMA table_info(quotes)").all().map((column) => String(column.name)));
-  for (const [name, type] of LATER_QUOTE_COLUMNS) {
-    if (!existing.has(name)) database.exec(`ALTER TABLE quotes ADD COLUMN ${name} ${type}`);
-  }
+function sslOption(connectionString: string): boolean | { rejectUnauthorized: false } {
+  const host = new URL(connectionString).hostname;
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return false;
+  // DATABASE_SSL=no-verify keeps the connection encrypted but stops checking the server's
+  // certificate. Use it only if the host's certificate cannot be verified, and know the risk.
+  return process.env.DATABASE_SSL === "no-verify" ? { rejectUnauthorized: false } : true;
 }
 
-// Reuse one connection across hot reloads in development.
-const globalStore = globalThis as typeof globalThis & { sdeDatabase?: DatabaseSync };
-
-function db(): DatabaseSync {
-  if (!globalStore.sdeDatabase) {
-    const dir = path.join(process.cwd(), "data");
-    mkdirSync(dir, { recursive: true });
-    const database = new DatabaseSync(path.join(dir, "sde.db"));
-    database.exec("PRAGMA journal_mode = WAL;");
-    database.exec(SCHEMA);
-    addMissingColumns(database);
-    globalStore.sdeDatabase = database;
+async function pool(): Promise<Pool> {
+  if (!globalStore.sdePool) {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) throw new Error("DATABASE_URL is not set");
+    globalStore.sdePool = new Pool({
+      connectionString,
+      ssl: sslOption(connectionString),
+      max: 3,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    });
   }
-  return globalStore.sdeDatabase;
+  const database = globalStore.sdePool;
+  globalStore.sdeSchemaReady ??= database.query(SCHEMA).then(
+    () => undefined,
+    (error: unknown) => {
+      globalStore.sdeSchemaReady = undefined; // try again on the next request
+      throw error;
+    },
+  );
+  await globalStore.sdeSchemaReady;
+  return database;
+}
+
+// ---------------------------------------------------------------------------
+// Written by the chat
+// ---------------------------------------------------------------------------
+
+export interface QuoteRecord {
+  conversationId: string;
+  status: Extract<QuoteStatus, "in-progress" | "awaiting-approval">;
+  contact: CustomerContact;
+  brief: ProjectBrief;
+  productCategory: string | null;
+  garmentColor: string | null;
+  sizeBreakdown: string | null;
+  estimate: PriceEstimate | null;
 }
 
 /** Creates or updates the chat's quote row. An owner decision (approved / rejected) is never overwritten. */
-export function saveQuote(record: QuoteRecord): void {
-  const now = new Date().toISOString();
+export async function saveQuote(record: QuoteRecord): Promise<void> {
+  const database = await pool();
   const { brief, contact, estimate } = record;
 
-  db()
-    .prepare(
-      `INSERT INTO quotes (
-        id, created_at, updated_at, status, customer_name, customer_email, customer_phone,
-        product, product_category, garment_color, quantity, size_breakdown, decoration_method,
-        placement, artwork, requested_date, destination_zip, special_requirements, conversation,
-        suggested_style, per_piece_low, per_piece_high, total_low, total_high, setup_fee, rush_percent
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (id) DO UPDATE SET
-        updated_at = excluded.updated_at,
-        status = CASE WHEN quotes.status IN ('approved', 'rejected') THEN quotes.status ELSE excluded.status END,
-        customer_name = excluded.customer_name,
-        customer_email = excluded.customer_email,
-        customer_phone = excluded.customer_phone,
-        product = excluded.product,
-        product_category = excluded.product_category,
-        garment_color = excluded.garment_color,
-        quantity = excluded.quantity,
-        size_breakdown = excluded.size_breakdown,
-        decoration_method = excluded.decoration_method,
-        placement = excluded.placement,
-        artwork = excluded.artwork,
-        requested_date = excluded.requested_date,
-        destination_zip = excluded.destination_zip,
-        special_requirements = excluded.special_requirements,
-        conversation = excluded.conversation,
-        suggested_style = excluded.suggested_style,
-        per_piece_low = excluded.per_piece_low,
-        per_piece_high = excluded.per_piece_high,
-        total_low = excluded.total_low,
-        total_high = excluded.total_high,
-        setup_fee = excluded.setup_fee,
-        rush_percent = excluded.rush_percent`,
-    )
-    .run(
+  await database.query(
+    `INSERT INTO quotes (
+       id, status, customer_name, customer_email, customer_phone,
+       product, product_category, garment_color, quantity, size_breakdown, decoration_method,
+       placement, artwork, requested_date, destination_zip, special_requirements, conversation,
+       suggested_style, per_piece_low, per_piece_high, total_low, total_high, setup_fee, rush_percent
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+     ON CONFLICT (id) DO UPDATE SET
+       updated_at = now(),
+       status = CASE WHEN quotes.status IN ('approved', 'rejected') THEN quotes.status ELSE excluded.status END,
+       customer_name = excluded.customer_name,
+       customer_email = excluded.customer_email,
+       customer_phone = excluded.customer_phone,
+       product = excluded.product,
+       product_category = excluded.product_category,
+       garment_color = excluded.garment_color,
+       quantity = excluded.quantity,
+       size_breakdown = excluded.size_breakdown,
+       decoration_method = excluded.decoration_method,
+       placement = excluded.placement,
+       artwork = excluded.artwork,
+       requested_date = excluded.requested_date,
+       destination_zip = excluded.destination_zip,
+       special_requirements = excluded.special_requirements,
+       conversation = excluded.conversation,
+       suggested_style = excluded.suggested_style,
+       per_piece_low = excluded.per_piece_low,
+       per_piece_high = excluded.per_piece_high,
+       total_low = excluded.total_low,
+       total_high = excluded.total_high,
+       setup_fee = excluded.setup_fee,
+       rush_percent = excluded.rush_percent`,
+    [
       record.conversationId,
-      now,
-      now,
       record.status,
       contact.name,
       contact.email,
@@ -183,44 +199,75 @@ export function saveQuote(record: QuoteRecord): void {
       estimate?.totalHigh ?? null,
       estimate?.setupFee ?? null,
       estimate?.rushPercent ?? null,
-    );
+    ],
+  );
 
   if (record.status === "awaiting-approval") {
     // The blank-garment order this quote would need. Nothing is sent anywhere.
-    db()
-      .prepare(
-        `INSERT INTO garment_orders (quote_id, status, distributor, style, color, quantity, size_breakdown, updated_at)
-         VALUES (?, 'draft-not-sent', NULL, ?, ?, ?, ?, ?)
-         ON CONFLICT (quote_id) DO UPDATE SET
-           style = excluded.style, color = excluded.color, quantity = excluded.quantity,
-           size_breakdown = excluded.size_breakdown, updated_at = excluded.updated_at
-         WHERE garment_orders.status = 'draft-not-sent'`,
-      )
-      .run(
-        record.conversationId,
-        estimate?.suggestedStyle ?? null,
-        record.garmentColor,
-        brief.quantity,
-        record.sizeBreakdown,
-        now,
-      );
+    await database.query(
+      `INSERT INTO garment_orders (quote_id, status, style, color, quantity, size_breakdown)
+       VALUES ($1, 'draft-not-sent', $2, $3, $4, $5)
+       ON CONFLICT (quote_id) DO UPDATE SET
+         style = excluded.style, color = excluded.color, quantity = excluded.quantity,
+         size_breakdown = excluded.size_breakdown, updated_at = now()
+       WHERE garment_orders.status = 'draft-not-sent'`,
+      [record.conversationId, estimate?.suggestedStyle ?? null, record.garmentColor, brief.quantity, record.sizeBreakdown],
+    );
   }
 }
 
-export function recordQuoteFile(conversationId: string, fileName: string, kind: "logo" | "mockup"): void {
-  db()
-    .prepare(
-      `INSERT INTO quote_files (quote_id, file_name, kind, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (quote_id, file_name) DO UPDATE SET created_at = excluded.created_at`,
-    )
-    .run(conversationId, fileName, kind, new Date().toISOString());
+export async function quoteExists(id: string): Promise<boolean> {
+  const result = await (await pool()).query("SELECT 1 FROM quotes WHERE id = $1", [id]);
+  return result.rowCount === 1;
+}
+
+export async function countMockups(quoteId: string): Promise<number> {
+  const result = await (await pool()).query<{ total: number }>(
+    "SELECT count(*)::int AS total FROM quote_files WHERE quote_id = $1 AND kind = 'mockup'",
+    [quoteId],
+  );
+  return result.rows[0]?.total ?? 0;
+}
+
+/** Stores the customer's logo (replacing any earlier one) and adds the new preview. */
+export async function saveMockupFiles(quoteId: string, logoPng: Buffer, mockupJpeg: Buffer): Promise<void> {
+  const database = await pool();
+  await database.query(
+    `INSERT INTO quote_files (quote_id, file_name, kind, content_type, bytes) VALUES ($1, 'logo.png', 'logo', 'image/png', $2)
+     ON CONFLICT (quote_id, file_name) DO UPDATE SET bytes = excluded.bytes, created_at = now()`,
+    [quoteId, logoPng],
+  );
+  await database.query(
+    `INSERT INTO quote_files (quote_id, file_name, kind, content_type, bytes)
+     SELECT $1, 'mockup-' || (count(*) + 1) || '.jpg', 'mockup', 'image/jpeg', $2
+       FROM quote_files WHERE quote_id = $1 AND kind = 'mockup'`,
+    [quoteId, mockupJpeg],
+  );
+}
+
+/**
+ * Counts one request against a shared limit and reports whether it is over.
+ * Fixed windows: at most `limit` requests per `windowSeconds` for this bucket and key.
+ */
+export async function isOverRateLimit(bucket: string, key: string, limit: number, windowSeconds: number): Promise<boolean> {
+  const database = await pool();
+  const result = await database.query<{ count: number }>(
+    `INSERT INTO rate_limits (bucket, key, window_start, count)
+     VALUES ($1, $2, to_timestamp(floor(extract(epoch FROM now()) / $3) * $3), 1)
+     ON CONFLICT (bucket, key, window_start) DO UPDATE SET count = rate_limits.count + 1
+     RETURNING count`,
+    [bucket, key.slice(0, 100), windowSeconds],
+  );
+  // Occasionally clear out old counters.
+  if (Math.random() < 0.01) {
+    void database.query("DELETE FROM rate_limits WHERE window_start < now() - interval '2 days'").catch(() => undefined);
+  }
+  return (result.rows[0]?.count ?? 0) > limit;
 }
 
 // ---------------------------------------------------------------------------
 // Back office reads and decisions. Callers must check the admin session first.
 // ---------------------------------------------------------------------------
-
-export const QUOTE_STATUSES = ["awaiting-approval", "in-progress", "approved", "rejected"] as const;
 
 export interface QuoteRow {
   id: string;
@@ -271,67 +318,97 @@ export interface QuoteFileRow {
   kind: "logo" | "mockup";
 }
 
-export function listQuotes(status: QuoteStatus): QuoteRow[] {
-  return db()
-    .prepare("SELECT * FROM quotes WHERE status = ? ORDER BY updated_at DESC LIMIT 200")
-    .all(status) as unknown as QuoteRow[];
+// Timestamps are returned as ISO text so rows are plain data.
+const QUOTE_COLUMNS = `
+  id::text, status, customer_name, customer_email, customer_phone, product, product_category, garment_color,
+  quantity, size_breakdown, decoration_method, placement, artwork, requested_date, destination_zip,
+  special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
+  setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total,
+  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+  to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
+  to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS decided_at,
+  to_char(notified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS notified_at`;
+
+export async function listQuotes(status: QuoteStatus): Promise<QuoteRow[]> {
+  const result = await (await pool()).query<QuoteRow>(
+    `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE status = $1 ORDER BY updated_at DESC LIMIT 200`,
+    [status],
+  );
+  return result.rows;
 }
 
-export function countQuotesByStatus(): Record<QuoteStatus, number> {
+export async function countQuotesByStatus(): Promise<Record<QuoteStatus, number>> {
   const counts: Record<QuoteStatus, number> = { "awaiting-approval": 0, "in-progress": 0, approved: 0, rejected: 0 };
-  for (const row of db().prepare("SELECT status, count(*) AS total FROM quotes GROUP BY status").all()) {
+  const result = await (await pool()).query<{ status: string; total: number }>(
+    "SELECT status, count(*)::int AS total FROM quotes GROUP BY status",
+  );
+  for (const row of result.rows) {
     const status = QUOTE_STATUSES.find((option) => option === row.status);
-    if (status) counts[status] = Number(row.total);
+    if (status) counts[status] = row.total;
   }
   return counts;
 }
 
-export function getQuote(id: string): QuoteRow | null {
-  return (db().prepare("SELECT * FROM quotes WHERE id = ?").get(id) as unknown as QuoteRow | undefined) ?? null;
+export async function getQuote(id: string): Promise<QuoteRow | null> {
+  const result = await (await pool()).query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM quotes WHERE id = $1`, [id]);
+  return result.rows[0] ?? null;
 }
 
-export function getGarmentOrder(quoteId: string): GarmentOrderRow | null {
-  const row = db().prepare("SELECT * FROM garment_orders WHERE quote_id = ?").get(quoteId);
-  return (row as unknown as GarmentOrderRow | undefined) ?? null;
+export async function getGarmentOrder(quoteId: string): Promise<GarmentOrderRow | null> {
+  const result = await (await pool()).query<GarmentOrderRow>(
+    "SELECT quote_id::text, status, distributor, style, color, quantity, size_breakdown FROM garment_orders WHERE quote_id = $1",
+    [quoteId],
+  );
+  return result.rows[0] ?? null;
 }
 
-export function listQuoteFiles(quoteId: string): QuoteFileRow[] {
-  return db()
-    .prepare("SELECT file_name, kind FROM quote_files WHERE quote_id = ? ORDER BY file_name")
-    .all(quoteId) as unknown as QuoteFileRow[];
+export async function listQuoteFiles(quoteId: string): Promise<QuoteFileRow[]> {
+  const result = await (await pool()).query<QuoteFileRow>(
+    "SELECT file_name, kind FROM quote_files WHERE quote_id = $1 ORDER BY created_at, file_name",
+    [quoteId],
+  );
+  return result.rows;
+}
+
+export async function getQuoteFile(quoteId: string, fileName: string): Promise<{ contentType: string; bytes: Buffer } | null> {
+  const result = await (await pool()).query<{ content_type: string; bytes: Buffer }>(
+    "SELECT content_type, bytes FROM quote_files WHERE quote_id = $1 AND file_name = $2",
+    [quoteId, fileName],
+  );
+  const row = result.rows[0];
+  return row ? { contentType: row.content_type, bytes: row.bytes } : null;
 }
 
 /** Records the owner's decision. Only a quote that is awaiting approval can be decided. Returns false otherwise. */
-export function decideQuote(
+export async function decideQuote(
   id: string,
   decision: { approved: true; perPiece: number; setupFee: number } | { approved: false },
-): boolean {
-  const now = new Date().toISOString();
-  if (!decision.approved) {
-    const result = db()
-      .prepare("UPDATE quotes SET status = 'rejected', decided_at = ?, updated_at = ? WHERE id = ? AND status = 'awaiting-approval'")
-      .run(now, now, id);
-    return result.changes === 1;
-  }
-  const result = db()
-    .prepare(
-      `UPDATE quotes SET status = 'approved', decided_at = ?, updated_at = ?,
-              final_per_piece = ?, final_setup_fee = ?,
-              final_total = round(? * coalesce(quantity, 0) + ?, 2)
-        WHERE id = ? AND status = 'awaiting-approval'`,
-    )
-    .run(now, now, decision.perPiece, decision.setupFee, decision.perPiece, decision.setupFee, id);
-  return result.changes === 1;
+): Promise<boolean> {
+  const database = await pool();
+  const result = decision.approved
+    ? await database.query(
+        `UPDATE quotes SET status = 'approved', decided_at = now(), updated_at = now(),
+                final_per_piece = $2::numeric, final_setup_fee = $3::numeric,
+                final_total = round(($2::numeric * coalesce(quantity, 0) + $3::numeric), 2)
+          WHERE id = $1 AND status = 'awaiting-approval'`,
+        [id, decision.perPiece, decision.setupFee],
+      )
+    : await database.query(
+        "UPDATE quotes SET status = 'rejected', decided_at = now(), updated_at = now() WHERE id = $1 AND status = 'awaiting-approval'",
+        [id],
+      );
+  return result.rowCount === 1;
 }
 
 /** Marks the owner alert as sent. Returns true only for the first caller, so one quote sends one email. */
-export function claimOwnerNotification(id: string): boolean {
-  const result = db()
-    .prepare("UPDATE quotes SET notified_at = ? WHERE id = ? AND notified_at IS NULL AND status = 'awaiting-approval'")
-    .run(new Date().toISOString(), id);
-  return result.changes === 1;
+export async function claimOwnerNotification(id: string): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET notified_at = now() WHERE id = $1 AND notified_at IS NULL AND status = 'awaiting-approval'",
+    [id],
+  );
+  return result.rowCount === 1;
 }
 
-export function releaseOwnerNotification(id: string): void {
-  db().prepare("UPDATE quotes SET notified_at = NULL WHERE id = ?").run(id);
+export async function releaseOwnerNotification(id: string): Promise<void> {
+  await (await pool()).query("UPDATE quotes SET notified_at = NULL WHERE id = $1", [id]);
 }

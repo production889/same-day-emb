@@ -16,8 +16,7 @@ export default async function AdminQuotesPage({ searchParams }: { searchParams: 
   await requireAdmin();
   const requested = (await searchParams).status;
   const status: QuoteStatus = QUOTE_STATUSES.find((option) => option === requested) ?? "awaiting-approval";
-  const counts = countQuotesByStatus();
-  const quotes = listQuotes(status);
+  const [counts, quotes] = await Promise.all([countQuotesByStatus(), listQuotes(status)]);
 
   return (
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">

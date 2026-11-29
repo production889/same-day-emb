@@ -6,10 +6,7 @@ import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
 import { decideQuote } from "@/server/db";
-import { clientKey, createRateLimiter } from "@/server/rate-limit";
-
-// Five password attempts per 15 minutes per address.
-const isSignInLimited = createRateLimiter(5, 15 * 60_000);
+import { LIMITS, isLimited } from "@/server/rate-limit";
 
 const quoteId = z.uuid();
 const approvalSchema = z.object({
@@ -19,7 +16,7 @@ const approvalSchema = z.object({
 });
 
 export async function signInAction(formData: FormData): Promise<void> {
-  if (isSignInLimited(clientKey(await headers()))) redirect(`${ADMIN_SIGN_IN_PATH}?error=limited`);
+  if (await isLimited(LIMITS.signIn, await headers())) redirect(`${ADMIN_SIGN_IN_PATH}?error=limited`);
 
   const password = formData.get("password");
   if (typeof password !== "string" || !isCorrectPassword(password)) redirect(`${ADMIN_SIGN_IN_PATH}?error=wrong`);
@@ -44,7 +41,7 @@ export async function approveQuoteAction(formData: FormData): Promise<void> {
     const id = quoteId.safeParse(formData.get("id"));
     redirect(id.success ? `/admin/quotes/${id.data}?error=price` : "/admin");
   }
-  const saved = decideQuote(parsed.data.id, {
+  const saved = await decideQuote(parsed.data.id, {
     approved: true,
     perPiece: parsed.data.perPiece,
     setupFee: parsed.data.setupFee,
@@ -56,6 +53,6 @@ export async function rejectQuoteAction(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = quoteId.safeParse(formData.get("id"));
   if (!id.success) redirect("/admin");
-  const saved = decideQuote(id.data, { approved: false });
+  const saved = await decideQuote(id.data, { approved: false });
   redirect(`/admin/quotes/${id.data}${saved ? "" : "?error=state"}`);
 }
