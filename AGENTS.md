@@ -18,8 +18,10 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
   the live site within about a minute.
 - Never add, print, or change secrets, environment variables, or hosting settings. If a task needs one,
   stop and say which.
-- Never run a chat, a quote, or an email against a Vercel preview or the live site. Preview builds share
-  the production database and send real email.
+- Never run a chat, a quote, or an email against the live site. Vercel preview builds have no database
+  or service settings (checked 2026-11-28: `DATABASE_URL` is not set there), so the chat does not work on
+  a preview; previews are for looking at pages only. If the owner ever adds settings to previews, treat
+  them like the live site unless they point at a separate test database.
 - Functional tests run only through `npm run test:functional`. It needs `TEST_DATABASE_URL` pointing at
   a Postgres on this machine whose name contains "test", starts its own stand-ins for OpenAI, Resend and
   Stripe, and gives the site an environment built from scratch. If the configuration is missing it stops.

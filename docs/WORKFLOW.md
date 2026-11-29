@@ -61,8 +61,9 @@ It posts one test comment.
 - It starts its own stand-ins for OpenAI, Resend and Stripe on this machine and gives the site an
   environment built from scratch, so a real key in the caller's environment does not reach the site.
 - In "Checks" it runs against a throwaway Postgres that exists only for that run. No secret is involved.
-- Vercel preview builds still share the production database and real email. That is a hosting setting
-  only the owner can change; until then the rule in `AGENTS.md` (never use the chat on a preview) stands.
+- Vercel preview builds have no database setting (checked 2026-11-28), so the chat fails there and a
+  preview cannot touch production data. Previews are for looking at pages. An earlier version of this
+  file said previews share the production database; that was wrong.
 
 ## Commands
 
