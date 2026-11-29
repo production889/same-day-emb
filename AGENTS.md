@@ -7,3 +7,39 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Rules for every agent working in this repository
+
+These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports this file.
+
+### Hard limits
+
+- Work on a branch. Never push to `main` and never merge. The owner merges; a push to `main` deploys to
+  the live site within about a minute.
+- Never add, print, or change secrets, environment variables, or hosting settings. If a task needs one,
+  stop and say which.
+- Never run a chat, a quote, or an email against a Vercel preview or the live site. Preview builds share
+  the production database and send real email. Use a local Postgres and stand-ins for OpenAI, Resend, and
+  Stripe (`OPENAI_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`).
+- The AI never states a price. Prices come from `src/config/pricing.ts` and the owner's approval.
+- A person approves every quote before a customer can pay.
+
+### Code rules
+
+- Read the Next.js note at the top of this file before writing code.
+- The site has a strict Content Security Policy (`src/proxy.ts`): no inline `style` attributes, no
+  third-party scripts, and fonts and images are served from this site only. `next/image` sets an inline
+  style, so use a plain `img`.
+- Leave `src/server/`, `src/app/api/`, `src/app/admin/`, `src/app/q/`, and `src/domain/` alone unless the
+  task says otherwise.
+- Landing page styles stay scoped to `.landing` (see `docs/LANDING.md`).
+- Do not invent assets, copy, phone numbers, or design values. List what is missing instead.
+
+### Before you say a task is done
+
+Run `npm run check` (type check, lint, unit tests, production build). All four must pass. Say what you
+tested, what you did not test, and what is a stand-in.
+
+### Commits
+
+Plain-language subject line, a short body saying why, one topic per commit.
