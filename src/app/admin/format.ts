@@ -3,14 +3,16 @@ import type { QuoteRow, QuoteStatus } from "@/server/db";
 export const STATUS_LABELS: Record<QuoteStatus, string> = {
   "awaiting-approval": "Awaiting approval",
   "in-progress": "Chat in progress",
-  approved: "Approved",
+  approved: "Approved, not paid",
+  paid: "Paid",
   rejected: "Rejected",
 };
 
 export const STATUS_BADGE_CLASSES: Record<QuoteStatus, string> = {
   "awaiting-approval": "bg-notice/15 text-notice",
   "in-progress": "bg-raised text-slate",
-  approved: "bg-lime/15 text-lime",
+  approved: "bg-notice/15 text-notice",
+  paid: "bg-lime/15 text-lime",
   rejected: "bg-danger/15 text-danger",
 };
 

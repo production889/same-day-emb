@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { QuoteRow } from "./db";
+import { customerQuoteUrl, siteUrl } from "./site-url";
 
 /**
  * Owner alert email, sent through Resend when a chat finishes and a quote is
@@ -30,7 +31,6 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
   const from = process.env.NOTIFY_EMAIL_FROM;
   if (!apiKey || !to || !from) return false;
 
-  const siteUrl = (process.env.SITE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
   const job = `${quote.quantity ?? "?"} ${oneLine(quote.garment_color, "")} ${oneLine(quote.product, "items")}`.replace(/\s+/g, " ");
   const text = [
     `New quote waiting for your approval.`,
@@ -42,7 +42,7 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
     `Needed by: ${oneLine(quote.requested_date, "not given")}`,
     `Estimate shown: ${money(quote.total_low)} to ${money(quote.total_high)}`,
     ``,
-    `Review and approve: ${siteUrl}/admin/quotes/${quote.id}`,
+    `Review and approve: ${siteUrl()}/admin/quotes/${quote.id}`,
   ].join("\n");
 
   const response = await fetch(RESEND_URL, {
@@ -54,6 +54,62 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
   if (!response.ok) {
     // Status only: the response body can repeat request details.
     console.error("owner email failed: Resend returned status", response.status);
+    return false;
+  }
+  return true;
+}
+
+export function isCustomerEmailConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY && (process.env.QUOTE_EMAIL_FROM || process.env.NOTIFY_EMAIL_FROM));
+}
+
+/**
+ * Emails the approved quote to the customer, with a link to their quote page.
+ * Sent from QUOTE_EMAIL_FROM (or NOTIFY_EMAIL_FROM); replies go to QUOTE_REPLY_TO (or NOTIFY_EMAIL_TO).
+ * Returns true when Resend accepted the email.
+ */
+export async function sendCustomerQuoteEmail(quote: QuoteRow): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.QUOTE_EMAIL_FROM || process.env.NOTIFY_EMAIL_FROM;
+  const replyTo = process.env.QUOTE_REPLY_TO || process.env.NOTIFY_EMAIL_TO;
+  if (!apiKey || !from || !quote.customer_email || !quote.public_token) return false;
+
+  const firstName = oneLine(quote.customer_name, "").split(" ")[0];
+  const job = `${quote.quantity ?? ""} ${oneLine(quote.garment_color, "")} ${oneLine(quote.product, "items")}`.replace(/\s+/g, " ").trim();
+  const lines = [
+    firstName ? `Hi ${firstName},` : "Hi,",
+    "",
+    "Thanks for your request. Your quote from Same Day Embroidery is ready.",
+    "",
+    `Order: ${job}`,
+    `Price each: ${money(quote.final_per_piece)}`,
+  ];
+  if (quote.final_setup_fee) lines.push(`Setup fee: ${money(quote.final_setup_fee)}`);
+  if (quote.other_charges) lines.push(`Shipping, tax and other charges: ${money(quote.other_charges)}`);
+  lines.push(
+    `Total: ${money(quote.final_total)}`,
+    "",
+    `View your quote and preview, and pay online: ${customerQuoteUrl(quote.public_token)}`,
+    "",
+    "Questions? Just reply to this email.",
+    "",
+    "Same Day Embroidery",
+  );
+
+  const response = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: [quote.customer_email],
+      ...(replyTo ? { reply_to: replyTo } : {}),
+      subject: `Your quote from Same Day Embroidery: ${job}`,
+      text: lines.join("\n"),
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    console.error("customer quote email failed: Resend returned status", response.status);
     return false;
   }
   return true;

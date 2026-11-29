@@ -7,8 +7,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { requireAdmin } from "@/server/auth";
 import { getGarmentOrder, getQuote, listQuoteFiles } from "@/server/db";
+import { isCustomerEmailConfigured } from "@/server/notify";
+import { syncPayment } from "@/server/payments";
+import { customerQuoteUrl } from "@/server/site-url";
+import { isStripeConfigured } from "@/server/stripe";
 
-import { approveQuoteAction, rejectQuoteAction } from "../../actions";
+import { approveQuoteAction, rejectQuoteAction, resendQuoteEmailAction } from "../../actions";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -16,6 +20,12 @@ export const metadata: Metadata = { title: "Quote" };
 const ERRORS: Record<string, string> = {
   price: "Enter a price each above zero and a setup fee of zero or more.",
   state: "This quote was already decided, or the chat is still in progress.",
+};
+
+const NOTICES: Record<string, string> = {
+  emailed: "Quote email sent.",
+  "not-emailed":
+    "The quote was not emailed. Either the customer gave no email address, email is not set up, or the send failed. Copy the customer link below and send it yourself.",
 };
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
@@ -27,15 +37,19 @@ export default async function AdminQuotePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string }>;
 }) {
   await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
-  const quote = id.success ? await getQuote(id.data) : null;
-  if (quote === null) notFound();
+  const found = id.success ? await getQuote(id.data) : null;
+  if (found === null) notFound();
+  // Ask Stripe whether an approved quote has been paid since we last looked.
+  const quote = await syncPayment(found);
 
-  const { error } = await searchParams;
+  const { error, notice } = await searchParams;
   const message = error ? ERRORS[error] : undefined;
+  const noticeText = notice ? NOTICES[notice] : undefined;
+  const customerLink = quote.public_token ? customerQuoteUrl(quote.public_token) : null;
   const [files, order] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id)]);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
@@ -61,6 +75,12 @@ export default async function AdminQuotePage({
       {message ? (
         <p role="alert" className="mt-6 rounded-lg border border-danger px-4 py-3 text-danger">
           {message}
+        </p>
+      ) : null}
+
+      {noticeText ? (
+        <p role="status" className="mt-6 rounded-lg border border-line-strong px-4 py-3">
+          {noticeText}
         </p>
       ) : null}
 
@@ -158,7 +178,7 @@ export default async function AdminQuotePage({
 
             {quote.status === "awaiting-approval" ? (
               <>
-                <form id="approve-form" action={approveQuoteAction} className="mt-5 grid grid-cols-2 gap-4">
+                <form id="approve-form" action={approveQuoteAction} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <input type="hidden" name="id" value={quote.id} />
                   <label className="flex flex-col gap-1.5 text-sm text-slate">
                     Price each (USD)
@@ -168,10 +188,14 @@ export default async function AdminQuotePage({
                     Setup fee (USD)
                     <Input name="setupFee" type="number" inputMode="decimal" min="0" max="10000" step="0.01" required defaultValue={(quote.setup_fee ?? 0).toFixed(2)} className={fieldClass} />
                   </label>
+                  <label className="flex flex-col gap-1.5 text-sm text-slate">
+                    Shipping and tax (USD)
+                    <Input name="otherCharges" type="number" inputMode="decimal" min="0" max="100000" step="0.01" defaultValue="0.00" className={fieldClass} />
+                  </label>
                 </form>
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Button type="submit" form="approve-form" size="xl">
-                    Approve
+                    Approve and send quote
                   </Button>
                   <form action={rejectQuoteAction}>
                     <input type="hidden" name="id" value={quote.id} />
@@ -181,16 +205,49 @@ export default async function AdminQuotePage({
                   </form>
                 </div>
                 <p className="mt-4 text-sm text-slate">
-                  Approving saves your final price. It does not email the customer or order anything yet.
+                  The total is price each times quantity, plus the setup fee, plus shipping and tax. Nothing adds tax
+                  for you.{" "}
+                  {isCustomerEmailConfigured() && quote.customer_email
+                    ? `Approving emails the quote to ${quote.customer_email}`
+                    : "Approving creates a customer link for you to send, because the quote can't be emailed"}
+                  {isStripeConfigured() ? ", with a pay button." : ". Online payment is not set up yet."} No garments are
+                  ordered.
                 </p>
               </>
-            ) : quote.status === "approved" ? (
-              <p className="mt-4 text-xl font-semibold">
-                {money(quote.final_total)} final
-                <span className="block text-sm font-normal text-slate">
-                  {money(quote.final_per_piece)} each, {money(quote.final_setup_fee)} setup. Approved {quote.decided_at ? timestamp(quote.decided_at) : ""}.
-                </span>
-              </p>
+            ) : quote.status === "approved" || quote.status === "paid" ? (
+              <>
+                <p className="mt-4 text-xl font-semibold">
+                  {money(quote.final_total)} final
+                  <span className="block text-sm font-normal text-slate">
+                    {money(quote.final_per_piece)} each, {money(quote.final_setup_fee)} setup, {money(quote.other_charges ?? 0)}{" "}
+                    shipping and tax. Approved {quote.decided_at ? timestamp(quote.decided_at) : ""}.
+                  </span>
+                </p>
+                <p className={`mt-4 font-semibold ${quote.status === "paid" ? "text-lime" : "text-notice"}`}>
+                  {quote.status === "paid"
+                    ? `Paid ${money(quote.amount_paid)}${quote.paid_at ? ` on ${timestamp(quote.paid_at)}` : ""}.`
+                    : "Not paid yet."}
+                </p>
+                <p className="mt-2 text-sm text-slate">
+                  {quote.emailed_at ? `Quote emailed to ${quote.customer_email} on ${timestamp(quote.emailed_at)}.` : "Quote not emailed."}
+                </p>
+                {customerLink ? (
+                  <p className="mt-4 text-sm text-slate">
+                    Customer link:{" "}
+                    <a href={customerLink} className="font-semibold break-all text-lime hover:underline">
+                      {customerLink}
+                    </a>
+                  </p>
+                ) : null}
+                {quote.status === "approved" && quote.customer_email ? (
+                  <form action={resendQuoteEmailAction} className="mt-4">
+                    <input type="hidden" name="id" value={quote.id} />
+                    <Button type="submit" size="md" variant="outline">
+                      {quote.emailed_at ? "Send quote email again" : "Send quote email"}
+                    </Button>
+                  </form>
+                ) : null}
+              </>
             ) : quote.status === "rejected" ? (
               <p className="mt-4 text-slate">Rejected {quote.decided_at ? timestamp(quote.decided_at) : ""}.</p>
             ) : (

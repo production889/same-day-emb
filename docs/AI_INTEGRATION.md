@@ -22,12 +22,16 @@ What exists now:
   site-wide daily ceiling on chat turns, previews and sign-in attempts.
 - Back office at `/admin` (`src/app/admin/`): quotes list, quote detail, approve with a final
   price, reject. Owner sign-in is one password (`ADMIN_PASSWORD`, 12+ characters) and a signed
-  cookie (`src/server/auth.ts`). Approving saves the price only: it does not email the customer
-  or order garments yet.
+  cookie (`src/server/auth.ts`).
+- Approving sets the final price (price each, setup fee, shipping and tax), creates the customer's
+  quote page at `/q/<token>` (`src/app/q/`), and emails the link to the customer through Resend.
+  With `STRIPE_SECRET_KEY` set, the page has a pay button that opens Stripe Checkout
+  (`src/server/stripe.ts`). Payment is confirmed by asking Stripe for the session status whenever
+  the quote is viewed (`src/server/payments.ts`); there is no webhook. No garments are ordered.
 - Owner alert email through Resend when a quote is ready (`src/server/notify.ts`). Skipped when
   its settings are unset.
 - Settings are listed in `.env.example`. `OPENAI_BASE_URL` and `RESEND_BASE_URL` exist for
-  tests only.
+  tests only, as does `STRIPE_BASE_URL`.
 
 Still missing before real customers: a bot check, a spend cap set on the OpenAI account, a privacy-policy notice,
 provider retention and training settings verified, the prompt-injection test

@@ -21,6 +21,7 @@ export const LIMITS = {
   chatTurn: { bucket: "chat", perVisitor: { max: 12, windowSeconds: 60 }, dailyCeiling: 5_000 },
   mockup: { bucket: "mockup", perVisitor: { max: 10, windowSeconds: 3_600 }, dailyCeiling: 300 },
   signIn: { bucket: "sign-in", perVisitor: { max: 5, windowSeconds: 900 }, dailyCeiling: 200 },
+  pay: { bucket: "pay", perVisitor: { max: 10, windowSeconds: 600 }, dailyCeiling: 1_000 },
 } as const satisfies Record<string, Limit>;
 
 export function clientKey(headers: Headers): string {

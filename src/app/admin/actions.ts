@@ -1,11 +1,14 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
+
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { decideQuote } from "@/server/db";
+import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, type QuoteRow } from "@/server/db";
+import { sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 
 const quoteId = z.uuid();
@@ -13,7 +16,20 @@ const approvalSchema = z.object({
   id: quoteId,
   perPiece: z.coerce.number().positive().max(10_000),
   setupFee: z.coerce.number().min(0).max(10_000),
+  otherCharges: z.coerce.number().min(0).max(100_000),
 });
+
+/** Emails the quote to the customer. Returns false when there is no address, email is not set up, or the send failed. */
+async function emailQuote(quote: QuoteRow): Promise<boolean> {
+  try {
+    if (!(await sendCustomerQuoteEmail(quote))) return false;
+    await markQuoteEmailed(quote.id);
+    return true;
+  } catch (error) {
+    console.error("customer quote email failed:", error instanceof Error ? error.name : "unknown error");
+    return false;
+  }
+}
 
 export async function signInAction(formData: FormData): Promise<void> {
   if (await isLimited(LIMITS.signIn, await headers())) redirect(`${ADMIN_SIGN_IN_PATH}?error=limited`);
@@ -36,23 +52,43 @@ export async function approveQuoteAction(formData: FormData): Promise<void> {
     id: formData.get("id"),
     perPiece: formData.get("perPiece"),
     setupFee: formData.get("setupFee"),
+    otherCharges: formData.get("otherCharges") || "0",
   });
   if (!parsed.success) {
     const id = quoteId.safeParse(formData.get("id"));
     redirect(id.success ? `/admin/quotes/${id.data}?error=price` : "/admin");
   }
-  const saved = await decideQuote(parsed.data.id, {
-    approved: true,
-    perPiece: parsed.data.perPiece,
-    setupFee: parsed.data.setupFee,
-  });
-  redirect(`/admin/quotes/${parsed.data.id}${saved ? "" : "?error=state"}`);
+  // Whole cents only, so the total the customer sees matches what Stripe charges.
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  const quote = await approveQuote(
+    parsed.data.id,
+    {
+      perPiece: cents(parsed.data.perPiece),
+      setupFee: cents(parsed.data.setupFee),
+      otherCharges: cents(parsed.data.otherCharges),
+    },
+    randomBytes(32).toString("hex"),
+  );
+  if (quote === null) redirect(`/admin/quotes/${parsed.data.id}?error=state`);
+  const emailed = await emailQuote(quote);
+  redirect(`/admin/quotes/${quote.id}${emailed ? "" : "?notice=not-emailed"}`);
+}
+
+/** Sends the quote email again, for an approved quote that has not been paid. */
+export async function resendQuoteEmailAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  const quote = await getQuote(id.data);
+  if (quote === null || quote.status !== "approved") redirect(`/admin/quotes/${id.data}?error=state`);
+  const emailed = await emailQuote(quote);
+  redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "emailed" : "not-emailed"}`);
 }
 
 export async function rejectQuoteAction(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = quoteId.safeParse(formData.get("id"));
   if (!id.success) redirect("/admin");
-  const saved = await decideQuote(id.data, { approved: false });
+  const saved = await rejectQuote(id.data);
   redirect(`/admin/quotes/${id.data}${saved ? "" : "?error=state"}`);
 }

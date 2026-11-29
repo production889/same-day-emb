@@ -20,8 +20,8 @@ import type { CustomerContact } from "./ai/intake-agent";
  * fine at low volume; move them to object storage if the table grows large.
  */
 
-export type QuoteStatus = "in-progress" | "awaiting-approval" | "approved" | "rejected";
-export const QUOTE_STATUSES = ["awaiting-approval", "in-progress", "approved", "rejected"] as const;
+export type QuoteStatus = "in-progress" | "awaiting-approval" | "approved" | "paid" | "rejected";
+export const QUOTE_STATUSES = ["awaiting-approval", "in-progress", "approved", "paid", "rejected"] as const;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS quotes (
@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS quotes (
   notified_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS quotes_status ON quotes (status, updated_at DESC);
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS other_charges DOUBLE PRECISION;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS stripe_session_id TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION;
 CREATE TABLE IF NOT EXISTS quote_files (
   quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,
@@ -137,7 +143,7 @@ export interface QuoteRecord {
   estimate: PriceEstimate | null;
 }
 
-/** Creates or updates the chat's quote row. An owner decision (approved / rejected) is never overwritten. */
+/** Creates or updates the chat's quote row. An owner decision (approved / paid / rejected) is never overwritten. */
 export async function saveQuote(record: QuoteRecord): Promise<void> {
   const database = await pool();
   const { brief, contact, estimate } = record;
@@ -151,7 +157,7 @@ export async function saveQuote(record: QuoteRecord): Promise<void> {
      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
      ON CONFLICT (id) DO UPDATE SET
        updated_at = now(),
-       status = CASE WHEN quotes.status IN ('approved', 'rejected') THEN quotes.status ELSE excluded.status END,
+       status = CASE WHEN quotes.status IN ('approved', 'paid', 'rejected') THEN quotes.status ELSE excluded.status END,
        customer_name = excluded.customer_name,
        customer_email = excluded.customer_email,
        customer_phone = excluded.customer_phone,
@@ -299,8 +305,16 @@ export interface QuoteRow {
   final_per_piece: number | null;
   final_setup_fee: number | null;
   final_total: number | null;
+  /** Shipping, tax or anything else the owner added at approval. */
+  other_charges: number | null;
   decided_at: string | null;
   notified_at: string | null;
+  /** Unguessable id for the customer's quote page. Set at approval. */
+  public_token: string | null;
+  emailed_at: string | null;
+  stripe_session_id: string | null;
+  paid_at: string | null;
+  amount_paid: number | null;
 }
 
 export interface GarmentOrderRow {
@@ -323,7 +337,10 @@ const QUOTE_COLUMNS = `
   id::text, status, customer_name, customer_email, customer_phone, product, product_category, garment_color,
   quantity, size_breakdown, decoration_method, placement, artwork, requested_date, destination_zip,
   special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
-  setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total,
+  setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total, other_charges,
+  public_token, stripe_session_id, amount_paid,
+  to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
+  to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS paid_at,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
   to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS decided_at,
@@ -338,7 +355,7 @@ export async function listQuotes(status: QuoteStatus): Promise<QuoteRow[]> {
 }
 
 export async function countQuotesByStatus(): Promise<Record<QuoteStatus, number>> {
-  const counts: Record<QuoteStatus, number> = { "awaiting-approval": 0, "in-progress": 0, approved: 0, rejected: 0 };
+  const counts: Record<QuoteStatus, number> = { "awaiting-approval": 0, "in-progress": 0, approved: 0, paid: 0, rejected: 0 };
   const result = await (await pool()).query<{ status: string; total: number }>(
     "SELECT status, count(*)::int AS total FROM quotes GROUP BY status",
   );
@@ -379,25 +396,74 @@ export async function getQuoteFile(quoteId: string, fileName: string): Promise<{
   return row ? { contentType: row.content_type, bytes: row.bytes } : null;
 }
 
-/** Records the owner's decision. Only a quote that is awaiting approval can be decided. Returns false otherwise. */
-export async function decideQuote(
-  id: string,
-  decision: { approved: true; perPiece: number; setupFee: number } | { approved: false },
-): Promise<boolean> {
-  const database = await pool();
-  const result = decision.approved
-    ? await database.query(
-        `UPDATE quotes SET status = 'approved', decided_at = now(), updated_at = now(),
-                final_per_piece = $2::numeric, final_setup_fee = $3::numeric,
-                final_total = round(($2::numeric * coalesce(quantity, 0) + $3::numeric), 2)
-          WHERE id = $1 AND status = 'awaiting-approval'`,
-        [id, decision.perPiece, decision.setupFee],
-      )
-    : await database.query(
-        "UPDATE quotes SET status = 'rejected', decided_at = now(), updated_at = now() WHERE id = $1 AND status = 'awaiting-approval'",
-        [id],
-      );
+export interface ApprovalPrice {
+  perPiece: number;
+  setupFee: number;
+  otherCharges: number;
+}
+
+/**
+ * Records an approval with the final price and gives the quote its customer link.
+ * Only a quote that is awaiting approval can be approved. Returns the updated quote, or null.
+ */
+export async function approveQuote(id: string, price: ApprovalPrice, publicToken: string): Promise<QuoteRow | null> {
+  const result = await (await pool()).query<QuoteRow>(
+    `UPDATE quotes SET status = 'approved', decided_at = now(), updated_at = now(),
+            final_per_piece = $2::numeric, final_setup_fee = $3::numeric, other_charges = $4::numeric,
+            final_total = round(($2::numeric * coalesce(quantity, 0) + $3::numeric + $4::numeric), 2),
+            public_token = $5
+      WHERE id = $1 AND status = 'awaiting-approval'
+      RETURNING ${QUOTE_COLUMNS}`,
+    [id, price.perPiece, price.setupFee, price.otherCharges, publicToken],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Only a quote that is awaiting approval can be rejected. Returns false otherwise. */
+export async function rejectQuote(id: string): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET status = 'rejected', decided_at = now(), updated_at = now() WHERE id = $1 AND status = 'awaiting-approval'",
+    [id],
+  );
   return result.rowCount === 1;
+}
+
+// ---------------------------------------------------------------------------
+// Customer quote page, quote email and payment
+// ---------------------------------------------------------------------------
+
+/** Looks up an approved or paid quote by its customer link token. */
+export async function getQuoteByToken(token: string): Promise<QuoteRow | null> {
+  const result = await (await pool()).query<QuoteRow>(
+    `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE public_token = $1 AND status IN ('approved', 'paid')`,
+    [token],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function getLatestMockup(quoteId: string): Promise<{ contentType: string; bytes: Buffer } | null> {
+  const result = await (await pool()).query<{ content_type: string; bytes: Buffer }>(
+    "SELECT content_type, bytes FROM quote_files WHERE quote_id = $1 AND kind = 'mockup' ORDER BY created_at DESC LIMIT 1",
+    [quoteId],
+  );
+  const row = result.rows[0];
+  return row ? { contentType: row.content_type, bytes: row.bytes } : null;
+}
+
+export async function markQuoteEmailed(id: string): Promise<void> {
+  await (await pool()).query("UPDATE quotes SET emailed_at = now() WHERE id = $1", [id]);
+}
+
+export async function setStripeSession(id: string, sessionId: string): Promise<void> {
+  await (await pool()).query("UPDATE quotes SET stripe_session_id = $2 WHERE id = $1 AND status = 'approved'", [id, sessionId]);
+}
+
+/** Marks an approved quote as paid. Safe to call more than once. */
+export async function markQuotePaid(id: string, amountPaid: number): Promise<void> {
+  await (await pool()).query(
+    "UPDATE quotes SET status = 'paid', paid_at = now(), updated_at = now(), amount_paid = $2 WHERE id = $1 AND status = 'approved'",
+    [id, amountPaid],
+  );
 }
 
 /** Marks the owner alert as sent. Returns true only for the first caller, so one quote sends one email. */
