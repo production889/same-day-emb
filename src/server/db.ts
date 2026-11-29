@@ -86,6 +86,23 @@ CREATE TABLE IF NOT EXISTS garment_orders (
   distributor_order_ref TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS reviews (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  period_days INTEGER NOT NULL,
+  chats_reviewed INTEGER NOT NULL,
+  summary TEXT NOT NULL,
+  findings JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review_suggestions (
+  id BIGSERIAL PRIMARY KEY,
+  review_id BIGINT NOT NULL REFERENCES reviews (id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  guidance TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_at TIMESTAMPTZ
+);
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -505,4 +522,113 @@ export async function claimOwnerNotification(id: string): Promise<boolean> {
 
 export async function releaseOwnerNotification(id: string): Promise<void> {
   await (await pool()).query("UPDATE quotes SET notified_at = NULL WHERE id = $1", [id]);
+}
+
+// ---------------------------------------------------------------------------
+// Conversation reviews and owner-approved guidance for the assistant
+// ---------------------------------------------------------------------------
+
+export interface ReviewChat {
+  status: QuoteStatus;
+  transcript: TranscriptTurn[];
+}
+
+/** Recent chats with a saved transcript, newest first. */
+export async function listChatsForReview(days: number, limit: number): Promise<ReviewChat[]> {
+  const result = await (await pool()).query<ReviewChat>(
+    `SELECT status, transcript FROM quotes
+      WHERE transcript IS NOT NULL AND updated_at > now() - make_interval(days => $1)
+      ORDER BY updated_at DESC LIMIT $2`,
+    [days, limit],
+  );
+  return result.rows;
+}
+
+export interface ReviewFindings {
+  unansweredQuestions: string[];
+  dropOffPoints: string[];
+}
+
+export interface NewSuggestion {
+  title: string;
+  guidance: string;
+  reason: string;
+}
+
+export async function createReview(
+  periodDays: number,
+  chatsReviewed: number,
+  summary: string,
+  findings: ReviewFindings,
+  suggestions: NewSuggestion[],
+): Promise<number> {
+  const database = await pool();
+  const review = await database.query<{ id: string }>(
+    "INSERT INTO reviews (period_days, chats_reviewed, summary, findings) VALUES ($1, $2, $3, $4::jsonb) RETURNING id::text",
+    [periodDays, chatsReviewed, summary, JSON.stringify(findings)],
+  );
+  const reviewId = Number(review.rows[0]?.id);
+  for (const suggestion of suggestions) {
+    await database.query("INSERT INTO review_suggestions (review_id, title, guidance, reason) VALUES ($1, $2, $3, $4)", [
+      reviewId,
+      suggestion.title,
+      suggestion.guidance,
+      suggestion.reason,
+    ]);
+  }
+  return reviewId;
+}
+
+export type SuggestionStatus = "pending" | "approved" | "dismissed";
+
+export interface SuggestionRow {
+  id: number;
+  review_id: number;
+  title: string;
+  guidance: string;
+  reason: string;
+  status: SuggestionStatus;
+}
+
+export interface ReviewRow {
+  id: number;
+  created_at: string;
+  period_days: number;
+  chats_reviewed: number;
+  summary: string;
+  findings: ReviewFindings;
+  suggestions: SuggestionRow[];
+}
+
+export async function listReviews(limit: number): Promise<ReviewRow[]> {
+  const database = await pool();
+  const reviews = await database.query<Omit<ReviewRow, "suggestions">>(
+    `SELECT id::int, period_days, chats_reviewed, summary, findings,
+            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+       FROM reviews ORDER BY created_at DESC LIMIT $1`,
+    [limit],
+  );
+  if (reviews.rows.length === 0) return [];
+  const suggestions = await database.query<SuggestionRow>(
+    "SELECT id::int, review_id::int, title, guidance, reason, status FROM review_suggestions WHERE review_id = ANY($1::bigint[]) ORDER BY id",
+    [reviews.rows.map((review) => review.id)],
+  );
+  return reviews.rows.map((review) => ({
+    ...review,
+    suggestions: suggestions.rows.filter((suggestion) => suggestion.review_id === review.id),
+  }));
+}
+
+/** Approve, dismiss, or (for an approved one) switch off a suggestion. */
+export async function decideSuggestion(id: number, status: Exclude<SuggestionStatus, "pending">): Promise<void> {
+  await (await pool()).query("UPDATE review_suggestions SET status = $2, decided_at = now() WHERE id = $1", [id, status]);
+}
+
+/** Guidance the owner approved, newest first. The assistant reads these in every chat. */
+export async function listActiveGuidance(): Promise<SuggestionRow[]> {
+  const result = await (await pool()).query<SuggestionRow>(
+    `SELECT id::int, review_id::int, title, guidance, reason, status FROM review_suggestions
+      WHERE status = 'approved' ORDER BY decided_at DESC LIMIT 30`,
+  );
+  return result.rows;
 }

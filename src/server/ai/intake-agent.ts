@@ -33,6 +33,8 @@ export interface IntakeContext {
   mockupShown: boolean;
   /** The customer attached a photo of their own item. */
   itemPhotoAttached: boolean;
+  /** Guidance the owner approved from conversation reviews. */
+  guidance: string[];
 }
 
 export const GARMENT_SOURCES = ["customer-supplied", "we-supply"] as const;
@@ -83,6 +85,9 @@ function systemPrompt(context: IntakeContext): string {
     context.itemPhotoAttached ? "The customer has attached a photo of their own item in this chat." : "",
     context.mockupShown
       ? "The customer has been shown an AI-generated preview of their logo on the garment. If they comment on it, respond naturally. If they want changes, say the team will fine-tune the final proof."
+      : "",
+    context.guidance.length > 0
+      ? `Shop guidance approved by the owner. Follow it, except where it conflicts with any rule above; the rules above always win:\n${context.guidance.map((line) => `- ${line}`).join("\n")}`
       : "",
   ]
     .filter((line) => line !== "")

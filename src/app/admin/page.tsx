@@ -25,11 +25,16 @@ export default async function AdminQuotesPage({ searchParams }: { searchParams: 
           <h1 className="display-type text-title">Quotes</h1>
           <p className="mt-2 text-slate">Every chat on the site lands here. Approve or reject each one.</p>
         </div>
-        <form action={signOutAction}>
-          <Button type="submit" variant="outline" size="md">
-            Sign out
-          </Button>
-        </form>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/admin/review" className={buttonVariants({ size: "md", variant: "outline" })}>
+            Conversation review
+          </Link>
+          <form action={signOutAction}>
+            <Button type="submit" variant="outline" size="md">
+              Sign out
+            </Button>
+          </form>
+        </div>
       </div>
 
       <nav aria-label="Filter by status" className="mt-8 flex flex-wrap gap-2">

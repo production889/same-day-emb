@@ -31,6 +31,12 @@ What exists now:
   With `STRIPE_SECRET_KEY` set, the page has a pay button that opens Stripe Checkout
   (`src/server/stripe.ts`). Payment is confirmed by asking Stripe for the session status whenever
   the quote is viewed (`src/server/payments.ts`); there is no webhook. No garments are ordered.
+- Both sides of every chat are saved with the quote and shown in the back office.
+- Conversation review (`src/server/ai/review.ts`, `/admin/review`): an AI reads the last 7 days of
+  chats and reports unanswered questions, drop-off points and suggested guidance. Suggestions do
+  nothing until the owner approves them; approved guidance is added to the assistant's instructions
+  below the fixed rules, and can be removed. Guidance that mentions a price is discarded in code.
+  It runs on demand, and weekly through `vercel.json` when `CRON_SECRET` is set.
 - Owner alert email through Resend when a quote is ready (`src/server/notify.ts`). Skipped when
   its settings are unset.
 - Settings are listed in `.env.example`. `OPENAI_BASE_URL` and `RESEND_BASE_URL` exist for

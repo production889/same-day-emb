@@ -4,7 +4,7 @@ import { z } from "zod";
 import { estimateQuote } from "@/domain/pricing";
 import { runIntakeTurn } from "@/server/ai/intake-agent";
 import type { MockupSpec } from "@/server/ai/mockup";
-import { claimOwnerNotification, getQuote, releaseOwnerNotification, saveQuote } from "@/server/db";
+import { claimOwnerNotification, getQuote, listActiveGuidance, releaseOwnerNotification, saveQuote } from "@/server/db";
 import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 
@@ -81,7 +81,11 @@ export async function POST(request: NextRequest) {
   const { conversationId, artworkAttached, mockupShown, itemPhotoAttached, messages } = parsed.data;
 
   try {
-    const result = await runIntakeTurn(messages, { artworkAttached, mockupShown, itemPhotoAttached });
+    // Owner-approved guidance is optional: the chat still works if it cannot be loaded.
+    const guidance = await listActiveGuidance()
+      .then((rows) => rows.map((row) => row.guidance))
+      .catch(() => []);
+    const result = await runIntakeTurn(messages, { artworkAttached, mockupShown, itemPhotoAttached, guidance });
     const { brief, productCategory, garmentColor } = result;
     const ownItems = result.garmentSource === "customer-supplied";
 

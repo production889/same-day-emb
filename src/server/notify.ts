@@ -59,6 +59,36 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
   return true;
 }
 
+/** Tells the owner a new conversation review is ready. Returns true when Resend accepted the email. */
+export async function sendOwnerReviewEmail(chatsReviewed: number, suggestionCount: number): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const to = process.env.NOTIFY_EMAIL_TO;
+  const from = process.env.NOTIFY_EMAIL_FROM;
+  if (!apiKey || !to || !from) return false;
+
+  const response = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: `Weekly chat review: ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"} to look at`,
+      text: [
+        `This week's review of ${chatsReviewed} chat${chatsReviewed === 1 ? "" : "s"} is ready.`,
+        `It has ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"} for you to approve or dismiss. Nothing changes until you approve it.`,
+        "",
+        `Open the review: ${siteUrl()}/admin/review`,
+      ].join("\n"),
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    console.error("review email failed: Resend returned status", response.status);
+    return false;
+  }
+  return true;
+}
+
 export function isCustomerEmailConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY && (process.env.QUOTE_EMAIL_FROM || process.env.NOTIFY_EMAIL_FROM));
 }
