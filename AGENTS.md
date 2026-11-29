@@ -14,8 +14,9 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
 
 ### Hard limits
 
-- Work on a branch. Never push to `main` and never merge. The owner merges; a push to `main` deploys to
-  the live site within about a minute.
+- Work on a branch. Automated agents never push to `main` and never merge. In a live session with the
+  owner, merge only when the owner says "merge" for that branch. A push to `main` deploys to the live
+  site within about a minute.
 - Never add, print, or change secrets, environment variables, or hosting settings. If a task needs one,
   stop and say which.
 - Never run a chat, a quote, or an email against the live site. Vercel preview builds have no database

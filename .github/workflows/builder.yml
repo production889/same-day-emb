@@ -130,7 +130,18 @@ jobs:
             --max-turns 40
             --allowedTools "Read,Glob,Grep,Edit,Write,Bash(npm ci),Bash(npm run check),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run test),Bash(npm run build),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD),Bash(gh pr view:*)"
 
-      # Pushes made inside a workflow do not start other workflows, so ask for the review directly.
-      - name: Ask the reviewer to look again
-        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'correction'
-        run: gh workflow run reviewer.yml --ref "${{ github.event.repository.default_branch }}" -f pr="$PR_NUMBER"
+      # Pushes and pull requests made inside a workflow do not start other workflows, so start the
+      # checks and the review directly. If they were started anyway, the duplicate is cancelled.
+      - name: Start checks and review
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          branch=$(git rev-parse --abbrev-ref HEAD)
+          if [[ "$branch" == "$DEFAULT_BRANCH" || "$branch" == "HEAD" ]]; then
+            echo "The builder did not leave a work branch checked out. Nothing to check." && exit 0
+          fi
+          gh workflow run checks.yml --ref "$branch"
+          pr="$PR_NUMBER"
+          if [[ -z "$pr" ]]; then pr=$(gh pr view "$branch" --json number --jq .number 2>/dev/null || true); fi
+          if [[ -n "$pr" ]]; then gh workflow run reviewer.yml --ref "$DEFAULT_BRANCH" -f pr="$pr"; fi

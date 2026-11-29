@@ -4,6 +4,9 @@ on:
   push:
     branches-ignore: [main]
   pull_request:
+  # The builder starts this by hand for its own branches: pushes made inside a workflow do not start
+  # other workflows.
+  workflow_dispatch:
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true

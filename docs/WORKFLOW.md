@@ -10,7 +10,8 @@ activation" below. "Checks" is the only workflow that runs today.
 1. A person on the allow-list starts the builder: by running the Builder workflow for a task file, or by
    mentioning `@claude` in an issue or pull request. Nothing starts by itself (`tasks/README.md`).
 2. The builder (Claude Code) works on a branch, runs `npm run check`, pushes, and opens a pull request.
-3. "Checks" runs the type check, lint, unit tests, build, and the functional tests.
+3. "Checks" runs the type check, lint, unit tests, build, and the functional tests. The builder starts
+   Checks and the review for its own branches, because pushes made inside a workflow do not start them.
 4. The reviewer reads the pull request and posts one comment with its findings and a verdict.
 5. If the verdict is "changes requested", the reviewer asks the builder for a correction. This happens at
    most twice per pull request. Then the pull request gets the `needs-owner-review` label and both agents
@@ -85,10 +86,13 @@ These need the repository owner. No agent can or may do them.
 5. Add one repository secret under Settings, Secrets and variables, Actions:
    - `CLAUDE_CODE_OAUTH_TOKEN`: uses a Claude subscription. Create it by running `claude setup-token`. Or
    - `ANTHROPIC_API_KEY`: from the Claude Console, billed per use.
-6. Under Settings, Branches, protect `main`: require a pull request and require "Checks" to pass. This is
-   what makes "never merge" a rule GitHub enforces.
-7. Under Settings, Actions, General, leave "Allow GitHub Actions to create and approve pull requests"
-   on only if the builder should open pull requests itself.
+6. Under Settings, Branches, add a rule for `main`: tick "Require a pull request before merging" and
+   "Require status checks to pass", and select the checks named `check` and `functional`. This is what
+   makes "never merge" a rule GitHub enforces. After this, nothing can push straight to `main`, including
+   a Claude chat session acting on your "merge"; merging is then done with the Merge button on the pull
+   request, so finish step 1 first.
+7. Under Settings, Actions, General, Workflow permissions, tick "Allow GitHub Actions to create and
+   approve pull requests". The builder needs it to open a pull request for a task.
 8. Add two repository variables under Settings, Secrets and variables, Actions, Variables:
    - `AGENT_ALLOWED_USERS`: the GitHub logins allowed to start the builder.
    - `AGENTS_ENABLED`: `true`. This is the on switch. Delete it or set it to anything else to stop both
@@ -106,6 +110,13 @@ activation should be watched. In particular:
   `allowed_bots` setting as written.
 - Whether the tool allow-lists are enough for the builder to commit, push and open a pull request.
 - The workflow files were checked as valid YAML only, not with a workflow linter.
+- Whether Checks started by hand for a branch counts toward the required checks on its pull request.
+
+## Smoke test after activation
+
+`tasks/002-smoke-test.md` is a documentation-only task for the first supervised run. Start it from the
+Actions tab (Builder, Run workflow, mode `task`, task `tasks/002-smoke-test.md`) and watch each stage.
+It uses paid AI time, so it runs only when the owner starts it.
 
 ## Using ChatGPT as the reviewer
 

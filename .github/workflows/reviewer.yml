@@ -18,10 +18,6 @@ on:
         description: "Only post a test comment (no Claude, no secret needed)"
         type: boolean
         default: false
-# One review per pull request. A newer push replaces a review that is still running.
-concurrency:
-  group: reviewer-${{ github.event.pull_request.number || inputs.pr }}
-  cancel-in-progress: true
 permissions: {}
 jobs:
   selftest:
@@ -55,6 +51,11 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One review per pull request. A newer push replaces a review that is still running. Set on this job
+    # only, so adding a label (which starts this workflow but skips this job) cannot cancel a review.
+    concurrency:
+      group: reviewer-${{ github.event.pull_request.number || inputs.pr }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: write
