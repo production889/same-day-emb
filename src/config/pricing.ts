@@ -1,0 +1,79 @@
+/**
+ * Starter rate card — EDIT THESE NUMBERS.
+ *
+ * Drafted in November 2026 from public competitor pricing (4imprint embroidered
+ * polos, Rush Order Tees, Custom Ink and Printful hats, published DTF tee
+ * prices). Every price is per piece, all-in: blank garment plus one decoration
+ * location, standard turnaround. The rush surcharges and the hoodie row had no
+ * good public source and are placeholders.
+ *
+ * The intake chat never invents a price. Code looks the price up here, shows it
+ * to the customer as a starting estimate, and the owner approves or rejects
+ * every quote.
+ */
+
+export const PRODUCT_CATEGORIES = ["tshirts", "performance-tees", "polos", "hats", "hoodies", "other"] as const;
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
+
+/** Quantity tiers: the price applies from `minQuantity` up to the next tier. */
+export const QUANTITY_TIERS = [1, 12, 24, 48, 72, 144] as const;
+
+type TierPrices = readonly [number, number, number, number, number, number];
+
+export interface CategoryRates {
+  /** Garment the estimate assumes, shown to the customer as a suggestion. */
+  suggestedStyle: string;
+  embroidery: TierPrices | null;
+  dtf: TierPrices | null;
+}
+
+//                                                    1-11   12+    24+    48+    72+    144+
+export const RATE_CARD: Record<Exclude<ProductCategory, "other">, CategoryRates> = {
+  tshirts: {
+    suggestedStyle: "Gildan 5000 Heavy Cotton Tee",
+    embroidery: /* left chest */ [24.0, 19.0, 17.0, 15.0, 14.0, 12.5],
+    dtf: /*        one location */ [24.0, 18.0, 15.0, 12.5, 11.0, 9.5],
+  },
+  "performance-tees": {
+    suggestedStyle: "Sport-Tek ST350 Competitor Tee",
+    embroidery: [26.0, 21.0, 19.0, 17.0, 16.0, 14.5],
+    dtf: [26.0, 20.0, 17.0, 14.5, 13.0, 11.5],
+  },
+  polos: {
+    suggestedStyle: "Port Authority K500 Silk Touch Polo",
+    embroidery: [36.0, 29.0, 26.0, 23.0, 21.0, 19.0],
+    dtf: [34.0, 27.0, 24.0, 21.0, 19.0, 17.0],
+  },
+  hats: {
+    // Placeholder style: confirm the cap you actually stock.
+    suggestedStyle: "Richardson 112 Trucker Cap",
+    embroidery: [30.0, 25.0, 22.0, 19.5, 18.0, 16.5],
+    dtf: null, // hats are quoted by hand unless embroidered
+  },
+  hoodies: {
+    // Placeholder style and prices: no public source was used for this row.
+    suggestedStyle: "Gildan 18500 Heavy Blend Hoodie",
+    embroidery: [48.0, 40.0, 36.0, 33.0, 31.0, 28.0],
+    dtf: [48.0, 40.0, 36.0, 33.0, 31.0, 28.0],
+  },
+};
+
+/** One-time embroidery digitizing fee, waived at or above the quantity below. */
+export const DIGITIZING_FEE = 35;
+export const DIGITIZING_WAIVED_AT_QUANTITY = 24;
+
+/**
+ * Rush surcharge by days between today and the in-hands date.
+ * PLACEHOLDERS: set these to what you actually charge.
+ */
+export const RUSH_SURCHARGES: ReadonlyArray<{ maxDaysOut: number; percent: number; label: string }> = [
+  { maxDaysOut: 1, percent: 50, label: "Same-day or next-day rush" },
+  { maxDaysOut: 3, percent: 25, label: "2 to 3 day rush" },
+  { maxDaysOut: 6, percent: 10, label: "4 to 6 day rush" },
+];
+
+/** The estimate is shown as a range: the card price up to this much above it. */
+export const ESTIMATE_RANGE_PERCENT = 15;
+
+/** Time zone used to decide what "today" is for rush pricing. */
+export const BUSINESS_TIME_ZONE = "America/Los_Angeles";

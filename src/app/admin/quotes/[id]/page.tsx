@@ -1,0 +1,231 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { z } from "zod";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { requireAdmin } from "@/server/auth";
+import { getGarmentOrder, getQuote, listQuoteFiles } from "@/server/db";
+
+import { approveQuoteAction, rejectQuoteAction } from "../../actions";
+import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
+
+export const metadata: Metadata = { title: "Quote" };
+
+const ERRORS: Record<string, string> = {
+  price: "Enter a price each above zero and a setup fee of zero or more.",
+  state: "This quote was already decided, or the chat is still in progress.",
+};
+
+const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
+const termClass = "text-slate";
+const fieldClass = "h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-lg font-semibold";
+
+export default async function AdminQuotePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ error?: string }>;
+}) {
+  await requireAdmin();
+  const id = z.uuid().safeParse((await params).id);
+  const quote = id.success ? getQuote(id.data) : null;
+  if (quote === null) notFound();
+
+  const { error } = await searchParams;
+  const message = error ? ERRORS[error] : undefined;
+  const files = listQuoteFiles(quote.id);
+  const mockups = files.filter((file) => file.kind === "mockup");
+  const logo = files.find((file) => file.kind === "logo");
+  const order = getGarmentOrder(quote.id);
+  const fileUrl = (name: string) => `/admin/files/${quote.id}/${name}`;
+
+  return (
+    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
+      <Link href="/admin" className="text-sm font-semibold text-lime hover:underline">
+        Back to quotes
+      </Link>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="display-type text-title">{jobTitle(quote)}</h1>
+          <p className="mt-2 text-slate">
+            {quote.customer_name ? `For ${quote.customer_name}. ` : ""}Last updated {timestamp(quote.updated_at)}.
+          </p>
+        </div>
+        <span className={`inline-flex h-8 items-center rounded-full px-3.5 text-sm font-semibold ${STATUS_BADGE_CLASSES[quote.status]}`}>
+          {STATUS_LABELS[quote.status]}
+        </span>
+      </div>
+
+      {message ? (
+        <p role="alert" className="mt-6 rounded-lg border border-danger px-4 py-3 text-danger">
+          {message}
+        </p>
+      ) : null}
+
+      <div className="mt-8 flex flex-wrap items-start gap-6">
+        <div className="flex min-w-0 flex-[1_1_22rem] flex-col gap-6">
+          <section aria-labelledby="preview-heading" className={cardClass}>
+            <h2 id="preview-heading" className="text-lg font-semibold">
+              Preview the customer saw
+            </h2>
+            {mockups.length === 0 ? (
+              <p className="mt-4 text-slate">No preview was made in this chat.</p>
+            ) : (
+              <div className="mt-4 flex flex-col gap-4">
+                {mockups.map((file) => (
+                  // Served by our own signed-in route; next/image adds nothing here.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={file.file_name} src={fileUrl(file.file_name)} alt="AI-generated preview shown to the customer" className="w-full rounded-xl" />
+                ))}
+                <p className="text-sm text-slate">
+                  The customer was told this preview is approximate and that the final proof comes from your team.
+                </p>
+              </div>
+            )}
+            {logo ? (
+              <a href={fileUrl(logo.file_name)} download className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}>
+                Download logo
+              </a>
+            ) : null}
+          </section>
+
+          <section aria-labelledby="customer-heading" className={cardClass}>
+            <h2 id="customer-heading" className="text-lg font-semibold">
+              Customer
+            </h2>
+            <dl className="mt-4 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
+              <dt className={termClass}>Name</dt>
+              <dd className="font-semibold">{quote.customer_name ?? "Not given"}</dd>
+              <dt className={termClass}>Email</dt>
+              <dd className="font-semibold break-words">{quote.customer_email ?? "Not given"}</dd>
+              <dt className={termClass}>Phone</dt>
+              <dd className="font-semibold">{quote.customer_phone ?? "Not given"}</dd>
+              <dt className={termClass}>Ship to ZIP</dt>
+              <dd className="font-semibold">{quote.destination_zip ?? "Not given"}</dd>
+            </dl>
+            <details className="mt-5">
+              <summary className="cursor-pointer text-sm font-semibold text-lime">What the customer wrote</summary>
+              <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate">{quote.conversation ?? "Nothing saved."}</p>
+            </details>
+          </section>
+        </div>
+
+        <div className="flex min-w-0 flex-[999_1_32rem] flex-col gap-6">
+          <section aria-labelledby="job-heading" className={cardClass}>
+            <h2 id="job-heading" className="text-lg font-semibold">
+              Job
+            </h2>
+            <dl className="mt-4 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
+              <dt className={termClass}>Product</dt>
+              <dd className="font-semibold">{quote.product ?? "Not given"}</dd>
+              <dt className={termClass}>Suggested garment</dt>
+              <dd className="font-semibold">{quote.suggested_style ?? "None"}</dd>
+              <dt className={termClass}>Color</dt>
+              <dd className="font-semibold">{quote.garment_color ?? "Not given"}</dd>
+              <dt className={termClass}>Quantity</dt>
+              <dd className="font-semibold">{quote.quantity ?? "Not given"}</dd>
+              <dt className={termClass}>Sizes</dt>
+              <dd className="font-semibold">{quote.size_breakdown ?? "Not given"}</dd>
+              <dt className={termClass}>Decoration</dt>
+              <dd className="font-semibold">{decorationLine(quote)}</dd>
+              <dt className={termClass}>Artwork</dt>
+              <dd className="font-semibold">{quote.artwork ?? "Not given"}</dd>
+              <dt className={termClass}>Needed by</dt>
+              <dd className="font-semibold">
+                {calendarDay(quote.requested_date)}
+                {quote.rush_percent ? <span className="font-medium text-notice"> · rush +{quote.rush_percent}%</span> : null}
+              </dd>
+              {quote.special_requirements ? (
+                <>
+                  <dt className={termClass}>Notes</dt>
+                  <dd className="font-semibold">{quote.special_requirements}</dd>
+                </>
+              ) : null}
+            </dl>
+          </section>
+
+          <section aria-labelledby="price-heading" className={`${cardClass} border-lime`}>
+            <h2 id="price-heading" className="text-lg font-semibold">
+              Price
+            </h2>
+            <p className="mt-2 text-slate">
+              {quote.per_piece_low !== null
+                ? `The customer saw a starting estimate of ${money(quote.per_piece_low)} to ${money(quote.per_piece_high)} each.`
+                : "The customer was not shown an estimate."}
+            </p>
+
+            {quote.status === "awaiting-approval" ? (
+              <>
+                <form id="approve-form" action={approveQuoteAction} className="mt-5 grid grid-cols-2 gap-4">
+                  <input type="hidden" name="id" value={quote.id} />
+                  <label className="flex flex-col gap-1.5 text-sm text-slate">
+                    Price each (USD)
+                    <Input name="perPiece" type="number" inputMode="decimal" min="0.01" max="10000" step="0.01" required defaultValue={quote.per_piece_low?.toFixed(2) ?? ""} className={fieldClass} />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm text-slate">
+                    Setup fee (USD)
+                    <Input name="setupFee" type="number" inputMode="decimal" min="0" max="10000" step="0.01" required defaultValue={(quote.setup_fee ?? 0).toFixed(2)} className={fieldClass} />
+                  </label>
+                </form>
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <Button type="submit" form="approve-form" size="xl">
+                    Approve
+                  </Button>
+                  <form action={rejectQuoteAction}>
+                    <input type="hidden" name="id" value={quote.id} />
+                    <Button type="submit" size="xl" variant="destructive">
+                      Reject
+                    </Button>
+                  </form>
+                </div>
+                <p className="mt-4 text-sm text-slate">
+                  Approving saves your final price. It does not email the customer or order anything yet.
+                </p>
+              </>
+            ) : quote.status === "approved" ? (
+              <p className="mt-4 text-xl font-semibold">
+                {money(quote.final_total)} final
+                <span className="block text-sm font-normal text-slate">
+                  {money(quote.final_per_piece)} each, {money(quote.final_setup_fee)} setup. Approved {quote.decided_at ? timestamp(quote.decided_at) : ""}.
+                </span>
+              </p>
+            ) : quote.status === "rejected" ? (
+              <p className="mt-4 text-slate">Rejected {quote.decided_at ? timestamp(quote.decided_at) : ""}.</p>
+            ) : (
+              <p className="mt-4 text-slate">The chat isn&apos;t finished, so there is nothing to approve yet.</p>
+            )}
+          </section>
+
+          <section aria-labelledby="order-heading" className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="order-heading" className="text-lg font-semibold">
+                Garment order
+              </h2>
+              <span className="inline-flex h-7 items-center rounded-full bg-raised px-3 text-xs font-semibold text-slate">
+                {order ? "Draft, not sent" : "No draft yet"}
+              </span>
+            </div>
+            {order ? (
+              <dl className="mt-4 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
+                <dt className={termClass}>Style</dt>
+                <dd className="font-semibold">{order.style ?? "Not chosen"}</dd>
+                <dt className={termClass}>Color</dt>
+                <dd className="font-semibold">{order.color ?? "Not given"}</dd>
+                <dt className={termClass}>Quantity</dt>
+                <dd className="font-semibold">{order.quantity ?? "Not given"}</dd>
+                <dt className={termClass}>Sizes</dt>
+                <dd className="font-semibold">{order.size_breakdown ?? "Not given"}</dd>
+              </dl>
+            ) : null}
+            <p className="mt-4 text-sm text-slate">
+              SanMar and S&amp;S aren&apos;t connected yet, so blanks are ordered by hand for now.
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

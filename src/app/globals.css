@@ -1,0 +1,202 @@
+@import "tailwindcss";
+@import "../styles/shadcn.css";
+
+/*
+ * Same Day EMB design tokens.
+ *
+ * Edit the brand tokens in :root to re-theme the whole site. Everything else
+ * (shadcn/ui semantic variables, Tailwind utilities) derives from them.
+ * See docs/DESIGN_SYSTEM.md.
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Brand tokens */
+  --sde-ink: #0d1117; /* page background */
+  --sde-charcoal: #161b22; /* cards, panels */
+  --sde-raised: #1f2630; /* controls on top of cards */
+  --sde-line: #2b333f; /* subtle borders */
+  --sde-line-strong: #6b7686; /* control borders, 3.8:1 on charcoal */
+  --sde-lime: #daf762; /* accent */
+  --sde-lime-deep: #b9d44a; /* accent, pressed/hover */
+  --sde-white: #f4f6f8; /* primary text */
+  --sde-slate: #9aa6b5; /* secondary text, 7:1 on charcoal */
+  --sde-danger: #ff9485; /* errors, 8:1 on charcoal */
+  --sde-notice: #f5c56b; /* prototype / pending notices */
+
+  /* shadcn/ui semantic variables, mapped onto the brand tokens */
+  --background: var(--sde-ink);
+  --foreground: var(--sde-white);
+  --card: var(--sde-charcoal);
+  --card-foreground: var(--sde-white);
+  --popover: var(--sde-charcoal);
+  --popover-foreground: var(--sde-white);
+  --primary: var(--sde-lime);
+  --primary-foreground: var(--sde-ink);
+  --secondary: var(--sde-raised);
+  --secondary-foreground: var(--sde-white);
+  --muted: var(--sde-raised);
+  --muted-foreground: var(--sde-slate);
+  --accent: var(--sde-raised);
+  --accent-foreground: var(--sde-white);
+  --destructive: var(--sde-danger);
+  --border: var(--sde-line);
+  --input: var(--sde-line-strong);
+  --ring: var(--sde-lime);
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-ink: var(--sde-ink);
+  --color-charcoal: var(--sde-charcoal);
+  --color-raised: var(--sde-raised);
+  --color-line: var(--sde-line);
+  --color-line-strong: var(--sde-line-strong);
+  --color-lime: var(--sde-lime);
+  --color-lime-deep: var(--sde-lime-deep);
+  --color-slate: var(--sde-slate);
+  --color-danger: var(--sde-danger);
+  --color-notice: var(--sde-notice);
+
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+
+  /* Type scale: 1.25 ratio from a 16px base, display sizes fluid. */
+  --text-display: clamp(2.375rem, 0.6rem + 6.4vw, 5.5rem);
+  --text-display--line-height: 0.95;
+  --text-title: clamp(1.875rem, 1.3rem + 2.4vw, 3.25rem);
+  --text-title--line-height: 1.05;
+
+  --animate-sew: sew 1.4s cubic-bezier(0.65, 0, 0.35, 1) 0.25s both;
+  --animate-rise: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+
+  @keyframes sew {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans;
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    scroll-padding-top: 5.5rem;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /* One visible, consistent keyboard focus indicator everywhere. */
+  :focus-visible {
+    outline: 2px solid var(--sde-lime);
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--sde-lime);
+    color: var(--sde-ink);
+  }
+
+  ::placeholder {
+    color: #8793a3;
+    opacity: 1;
+  }
+
+  /* Native date picker icon is black by default; make it visible on dark. */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.85);
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Expanded cut of Archivo used for headlines and the wordmark. */
+  .display-type {
+    font-stretch: 125%;
+    font-weight: 800;
+    letter-spacing: -0.035em;
+  }
+
+  /* Running stitch. Colour comes from the element's text colour. */
+  .stitch-rule {
+    height: 2px;
+    border-radius: 1px;
+    background-image: repeating-linear-gradient(
+      90deg,
+      currentColor 0 10px,
+      transparent 10px 17px
+    );
+  }
+
+  .stitch-rule-bold {
+    height: clamp(3px, 0.07em, 6px);
+    background-image: repeating-linear-gradient(
+      90deg,
+      currentColor 0 0.32em,
+      transparent 0.32em 0.5em
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

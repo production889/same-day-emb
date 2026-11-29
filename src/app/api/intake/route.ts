@@ -1,0 +1,124 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+
+import { estimateQuote } from "@/domain/pricing";
+import { runIntakeTurn } from "@/server/ai/intake-agent";
+import type { MockupSpec } from "@/server/ai/mockup";
+import { claimOwnerNotification, getQuote, releaseOwnerNotification, saveQuote } from "@/server/db";
+import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
+import { clientKey, createRateLimiter } from "@/server/rate-limit";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const MAX_TURNS = 40;
+const MAX_MESSAGE_LENGTH = 1000;
+const isOverLimit = createRateLimiter(12, 60_000);
+
+const bodySchema = z
+  .object({
+    conversationId: z.uuid(),
+    artworkAttached: z.boolean(),
+    mockupShown: z.boolean(),
+    messages: z
+      .array(
+        z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
+        }),
+      )
+      .min(1)
+      .max(MAX_TURNS),
+  })
+  .refine((body) => body.messages.at(-1)?.role === "user", "The last message must be from the customer");
+
+/** Words that will go into the image prompt: letters, digits and basic punctuation only. */
+function plainWords(value: string | null): string | null {
+  const cleaned = (value ?? "").replace(/[^A-Za-z0-9 ,/&'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim();
+  return cleaned === "" ? null : cleaned;
+}
+
+/** Emails the owner once per finished quote. A failed send is logged and can be retried by the next turn. */
+async function alertOwner(conversationId: string): Promise<void> {
+  if (!isOwnerEmailConfigured()) return;
+  try {
+    if (!claimOwnerNotification(conversationId)) return;
+    const quote = getQuote(conversationId);
+    const sent = quote !== null && (await sendOwnerQuoteEmail(quote));
+    if (!sent) releaseOwnerNotification(conversationId);
+  } catch (error) {
+    releaseOwnerNotification(conversationId);
+    console.error("owner email failed:", error instanceof Error ? error.name : "unknown error");
+  }
+}
+
+export async function POST(request: NextRequest) {
+  if (isOverLimit(clientKey(request.headers))) {
+    return NextResponse.json(
+      { error: "You're sending messages too quickly. Please wait a minute and try again." },
+      { status: 429 },
+    );
+  }
+
+  let json: unknown;
+  try {
+    json = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  const parsed = bodySchema.safeParse(json);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+  }
+  const { conversationId, artworkAttached, mockupShown, messages } = parsed.data;
+
+  try {
+    const result = await runIntakeTurn(messages, { artworkAttached, mockupShown });
+    const { brief, productCategory, garmentColor } = result;
+
+    const estimate = estimateQuote({
+      category: productCategory,
+      decorationMethod: brief.decorationMethod,
+      quantity: brief.quantity,
+      requestedDate: brief.requestedDate,
+    });
+
+    // Enough detail to draw a preview: a garment we know, its color, and where the logo goes.
+    const color = plainWords(garmentColor);
+    const placement = plainWords(brief.placement);
+    const mockupSpec: MockupSpec | null =
+      productCategory !== null && productCategory !== "other" && color !== null && placement !== null
+        ? { category: productCategory, color, placement, method: brief.decorationMethod }
+        : null;
+
+    // Every turn is saved, so a chat that stops halfway still leaves a lead.
+    try {
+      saveQuote({
+        conversationId,
+        status: result.complete ? "awaiting-approval" : "in-progress",
+        contact: result.contact,
+        brief,
+        productCategory,
+        garmentColor,
+        sizeBreakdown: result.sizeBreakdown,
+        estimate,
+      });
+    } catch (error) {
+      console.error("quote save failed:", error instanceof Error ? error.message : "unknown error");
+      // A finished request that was not saved must not look finished to the customer.
+      if (result.complete) throw new Error("Finished quote could not be saved");
+    }
+
+    if (result.complete) await alertOwner(conversationId);
+
+    return NextResponse.json({ reply: result.reply, complete: result.complete, estimate, mockupSpec });
+  } catch (error) {
+    // Logs our own error text, never the customer's messages.
+    console.error("intake turn failed:", error instanceof Error ? error.message : "unknown error");
+    return NextResponse.json(
+      { error: "Sorry, something went wrong on our end. Please try again in a moment." },
+      { status: 502 },
+    );
+  }
+}
