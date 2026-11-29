@@ -119,7 +119,7 @@ export async function sendCustomerQuoteEmail(quote: QuoteRow): Promise<boolean> 
   lines.push(
     `Total: ${money(quote.final_total)}`,
     "",
-    `View your quote and preview, and pay online: ${customerQuoteUrl(quote.public_token)}`,
+    `View your quote and preview, then approve it online: ${customerQuoteUrl(quote.public_token)}`,
     "",
     "Questions? Just reply to this email.",
     "",

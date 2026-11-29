@@ -28,7 +28,9 @@ What exists now:
   cookie (`src/server/auth.ts`).
 - Approving sets the final price (price each, setup fee, shipping and tax), creates the customer's
   quote page at `/q/<token>` (`src/app/q/`), and emails the link to the customer through Resend.
-  With `STRIPE_SECRET_KEY` set, the page has a pay button that opens Stripe Checkout
+  The customer first approves the quote there and gives a company name (optional) and billing
+  address, saved on the quote. Payment opens only after that.
+  With `STRIPE_SECRET_KEY` set, the page then has a pay button that opens Stripe Checkout
   (`src/server/stripe.ts`). Payment is confirmed by asking Stripe for the session status whenever
   the quote is viewed (`src/server/payments.ts`); there is no webhook. No garments are ordered.
 - Both sides of every chat are saved with the quote and shown in the back office.

@@ -66,6 +66,13 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS stripe_session_id TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS company_name TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line1 TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line2 TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_city TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_state TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_zip TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_accepted_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS quote_files (
   quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,
@@ -360,6 +367,24 @@ export interface QuoteRow {
   stripe_session_id: string | null;
   paid_at: string | null;
   amount_paid: number | null;
+  /** Filled in by the customer when they approve the quote, before they can pay. */
+  company_name: string | null;
+  billing_line1: string | null;
+  billing_line2: string | null;
+  billing_city: string | null;
+  billing_state: string | null;
+  billing_zip: string | null;
+  /** When the customer approved the quote and gave their billing details. */
+  customer_accepted_at: string | null;
+}
+
+export interface BillingDetails {
+  companyName: string | null;
+  line1: string;
+  line2: string | null;
+  city: string;
+  state: string;
+  zip: string;
 }
 
 export interface GarmentOrderRow {
@@ -384,6 +409,8 @@ const QUOTE_COLUMNS = `
   special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
   setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total, other_charges,
   public_token, stripe_session_id, amount_paid, transcript,
+  company_name, billing_line1, billing_line2, billing_city, billing_state, billing_zip,
+  to_char(customer_accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS customer_accepted_at,
   to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
   to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS paid_at,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
@@ -484,6 +511,20 @@ export async function getQuoteByToken(token: string): Promise<QuoteRow | null> {
     [token],
   );
   return result.rows[0] ?? null;
+}
+
+/**
+ * The customer approves their quote and gives billing details. Allowed until the quote is paid,
+ * so they can correct a mistake. The first approval time is kept.
+ */
+export async function acceptQuote(token: string, billing: BillingDetails): Promise<boolean> {
+  const result = await (await pool()).query(
+    `UPDATE quotes SET company_name = $2, billing_line1 = $3, billing_line2 = $4, billing_city = $5, billing_state = $6,
+       billing_zip = $7, customer_accepted_at = COALESCE(customer_accepted_at, now()), updated_at = now()
+     WHERE public_token = $1 AND status = 'approved'`,
+    [token, billing.companyName, billing.line1, billing.line2, billing.city, billing.state, billing.zip],
+  );
+  return result.rowCount === 1;
 }
 
 export async function getLatestMockup(quoteId: string): Promise<{ contentType: string; bytes: Buffer } | null> {

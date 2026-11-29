@@ -148,6 +148,22 @@ export default async function AdminQuotePage({
               </div>
             </form>
             <p className="mt-4 text-sm text-slate">Ship to ZIP: {quote.destination_zip ?? "not given"}</p>
+            {quote.customer_accepted_at ? (
+              <div className="mt-4 border-t border-line pt-4 text-sm">
+                <p className="font-semibold">Billing details from the customer</p>
+                <p className="mt-1 text-slate">
+                  {quote.company_name ? (
+                    <>
+                      {quote.company_name}
+                      <br />
+                    </>
+                  ) : null}
+                  {[quote.billing_line1, quote.billing_line2].filter(Boolean).join(", ")}
+                  <br />
+                  {quote.billing_city}, {quote.billing_state} {quote.billing_zip}
+                </p>
+              </div>
+            ) : null}
           </section>
 
           <section aria-labelledby="chat-heading" className={cardClass}>
@@ -286,6 +302,11 @@ export default async function AdminQuotePage({
                   {quote.status === "paid"
                     ? `Paid ${money(quote.amount_paid)}${quote.paid_at ? ` on ${timestamp(quote.paid_at)}` : ""}.`
                     : "Not paid yet."}
+                </p>
+                <p className="mt-2 text-sm text-slate">
+                  {quote.customer_accepted_at
+                    ? `Customer approved the quote on ${timestamp(quote.customer_accepted_at)}.`
+                    : "Customer has not approved the quote yet."}
                 </p>
                 <p className="mt-2 text-sm text-slate">
                   {quote.emailed_at ? `Quote emailed to ${quote.customer_email} on ${timestamp(quote.emailed_at)}.` : "Quote not emailed."}
