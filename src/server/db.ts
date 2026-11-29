@@ -674,6 +674,14 @@ export async function decideSuggestion(id: number, status: Exclude<SuggestionSta
   await (await pool()).query("UPDATE review_suggestions SET status = $2, decided_at = now() WHERE id = $1", [id, status]);
 }
 
+/** Approves every suggestion in one review that is still waiting for a decision. */
+export async function approvePendingSuggestions(reviewId: number): Promise<void> {
+  await (await pool()).query(
+    "UPDATE review_suggestions SET status = 'approved', decided_at = now() WHERE review_id = $1 AND status = 'pending'",
+    [reviewId],
+  );
+}
+
 /** Guidance the owner approved, newest first. The assistant reads these in every chat. */
 export async function listActiveGuidance(): Promise<SuggestionRow[]> {
   const result = await (await pool()).query<SuggestionRow>(

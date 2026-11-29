@@ -7,7 +7,7 @@ import { requireAdmin } from "@/server/auth";
 import { listActiveGuidance, listReviews } from "@/server/db";
 
 import { timestamp } from "../format";
-import { decideSuggestionAction, runReviewAction } from "./actions";
+import { approveAllAction, decideSuggestionAction, runReviewAction } from "./actions";
 import { RunReviewButton } from "./run-review-button";
 
 export const metadata: Metadata = { title: "Conversation review" };
@@ -112,7 +112,17 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
               </>
             ) : null}
 
-            <h3 className="mt-5 text-sm font-semibold tracking-wider text-slate uppercase">Suggestions</h3>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold tracking-wider text-slate uppercase">Suggestions</h3>
+              {review.suggestions.filter((suggestion) => suggestion.status === "pending").length > 1 ? (
+                <form action={approveAllAction}>
+                  <input type="hidden" name="reviewId" value={review.id} />
+                  <Button type="submit" size="md">
+                    Approve all
+                  </Button>
+                </form>
+              ) : null}
+            </div>
             {review.suggestions.length === 0 ? (
               <p className="mt-2 text-slate">None from this review.</p>
             ) : (

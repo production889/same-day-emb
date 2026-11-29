@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { runConversationReview } from "@/server/ai/review";
 import { requireAdmin } from "@/server/auth";
-import { decideSuggestion } from "@/server/db";
+import { approvePendingSuggestions, decideSuggestion } from "@/server/db";
 
 const PAGE = "/admin/review";
 
@@ -25,6 +25,14 @@ const decisionSchema = z.object({
   id: z.coerce.number().int().positive(),
   decision: z.enum(["approved", "dismissed"]),
 });
+
+/** Approves every suggestion still waiting in one review. */
+export async function approveAllAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const reviewId = z.coerce.number().int().positive().safeParse(formData.get("reviewId"));
+  if (reviewId.success) await approvePendingSuggestions(reviewId.data);
+  redirect(PAGE);
+}
 
 /** Approve or dismiss a suggestion, or switch off guidance that was approved earlier. */
 export async function decideSuggestionAction(formData: FormData): Promise<void> {
