@@ -20,6 +20,18 @@ const bodySchema = z
     artworkAttached: z.boolean(),
     mockupShown: z.boolean(),
     itemPhotoAttached: z.boolean(),
+    /** From the contact form. Sent with every turn once the customer has filled it in. */
+    contact: z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        email: z.email().max(120),
+        phone: z
+          .string()
+          .trim()
+          .max(30)
+          .refine((value) => value === "" || /^\D*(\d\D*){10,15}$/.test(value)),
+      })
+      .optional(),
     messages: z
       .array(
         z.object({
@@ -79,13 +91,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
   const { conversationId, artworkAttached, mockupShown, itemPhotoAttached, messages } = parsed.data;
+  const formContact = parsed.data.contact
+    ? { name: parsed.data.contact.name, email: parsed.data.contact.email, phone: parsed.data.contact.phone || null }
+    : null;
 
   try {
     // Owner-approved guidance is optional: the chat still works if it cannot be loaded.
     const guidance = await listActiveGuidance()
       .then((rows) => rows.map((row) => row.guidance))
       .catch(() => []);
-    const result = await runIntakeTurn(messages, { artworkAttached, mockupShown, itemPhotoAttached, guidance });
+    const result = await runIntakeTurn(
+      messages,
+      { artworkAttached, mockupShown, itemPhotoAttached, guidance, contactProvided: formContact !== null },
+      formContact,
+    );
     const { brief, productCategory, garmentColor } = result;
     const ownItems = result.garmentSource === "customer-supplied";
 
@@ -132,7 +151,13 @@ export async function POST(request: NextRequest) {
 
     if (result.complete) await alertOwner(conversationId);
 
-    return NextResponse.json({ reply: result.reply, complete: result.complete, estimate, mockupSpec });
+    return NextResponse.json({
+      reply: result.reply,
+      complete: result.complete,
+      needsContact: result.needsContact,
+      estimate,
+      mockupSpec,
+    });
   } catch (error) {
     // Logs our own error text, never the customer's messages.
     console.error("intake turn failed:", error instanceof Error ? error.message : "unknown error");

@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, type QuoteRow } from "@/server/db";
+import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, updateQuoteContact, type QuoteRow } from "@/server/db";
 import { sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 
@@ -72,6 +72,31 @@ export async function approveQuoteAction(formData: FormData): Promise<void> {
   if (quote === null) redirect(`/admin/quotes/${parsed.data.id}?error=state`);
   const emailed = await emailQuote(quote);
   redirect(`/admin/quotes/${quote.id}${emailed ? "" : "?notice=not-emailed"}`);
+}
+
+const contactSchema = z.object({
+  id: quoteId,
+  name: z.string().trim().max(80),
+  email: z.union([z.literal(""), z.email().max(120)]),
+  phone: z.string().trim().max(30),
+});
+
+/** Corrects the customer's name, email or phone on a quote. */
+export async function updateContactAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const parsed = contactSchema.safeParse({
+    id: formData.get("id"),
+    name: formData.get("name") ?? "",
+    email: (formData.get("email") ?? "").toString().trim(),
+    phone: formData.get("phone") ?? "",
+  });
+  if (!parsed.success) {
+    const id = quoteId.safeParse(formData.get("id"));
+    redirect(id.success ? `/admin/quotes/${id.data}?error=contact` : "/admin");
+  }
+  const { id, name, email, phone } = parsed.data;
+  await updateQuoteContact(id, { name: name || null, email: email || null, phone: phone || null });
+  redirect(`/admin/quotes/${id}?notice=contact-saved`);
 }
 
 /** Sends the quote email again, for an approved quote that has not been paid. */

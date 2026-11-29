@@ -12,7 +12,7 @@ import { syncPayment } from "@/server/payments";
 import { customerQuoteUrl } from "@/server/site-url";
 import { isStripeConfigured } from "@/server/stripe";
 
-import { approveQuoteAction, rejectQuoteAction, resendQuoteEmailAction } from "../../actions";
+import { approveQuoteAction, rejectQuoteAction, resendQuoteEmailAction, updateContactAction } from "../../actions";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -20,16 +20,19 @@ export const metadata: Metadata = { title: "Quote" };
 const ERRORS: Record<string, string> = {
   price: "Enter a price each above zero and a setup fee of zero or more.",
   state: "This quote was already decided, or the chat is still in progress.",
+  contact: "That email address doesn't look right. Check it and save again.",
 };
 
 const NOTICES: Record<string, string> = {
   emailed: "Quote email sent.",
+  "contact-saved": "Customer details saved.",
   "not-emailed":
     "The quote was not emailed. Either the customer gave no email address, email is not set up, or the send failed. Copy the customer link below and send it yourself.",
 };
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 const termClass = "text-slate";
+const contactFieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const fieldClass = "h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-lg font-semibold";
 
 export default async function AdminQuotePage({
@@ -124,16 +127,27 @@ export default async function AdminQuotePage({
             <h2 id="customer-heading" className="text-lg font-semibold">
               Customer
             </h2>
-            <dl className="mt-4 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
-              <dt className={termClass}>Name</dt>
-              <dd className="font-semibold">{quote.customer_name ?? "Not given"}</dd>
-              <dt className={termClass}>Email</dt>
-              <dd className="font-semibold break-words">{quote.customer_email ?? "Not given"}</dd>
-              <dt className={termClass}>Phone</dt>
-              <dd className="font-semibold">{quote.customer_phone ?? "Not given"}</dd>
-              <dt className={termClass}>Ship to ZIP</dt>
-              <dd className="font-semibold">{quote.destination_zip ?? "Not given"}</dd>
-            </dl>
+            <form action={updateContactAction} className="mt-4 flex flex-col gap-3">
+              <input type="hidden" name="id" value={quote.id} />
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Name
+                <Input name="name" defaultValue={quote.customer_name ?? ""} maxLength={80} autoComplete="off" className={contactFieldClass} />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Email
+                <Input name="email" type="email" defaultValue={quote.customer_email ?? ""} maxLength={120} autoComplete="off" className={contactFieldClass} />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Phone
+                <Input name="phone" type="tel" defaultValue={quote.customer_phone ?? ""} maxLength={30} autoComplete="off" className={contactFieldClass} />
+              </label>
+              <div>
+                <Button type="submit" size="md" variant="outline">
+                  Save customer details
+                </Button>
+              </div>
+            </form>
+            <p className="mt-4 text-sm text-slate">Ship to ZIP: {quote.destination_zip ?? "not given"}</p>
           </section>
 
           <section aria-labelledby="chat-heading" className={cardClass}>

@@ -20,9 +20,16 @@ interface MockupSpec {
   [detail: string]: string | null;
 }
 
+interface ContactDetails {
+  name: string;
+  email: string;
+  phone: string;
+}
+
 interface IntakeResponse {
   reply?: string;
   complete?: boolean;
+  needsContact?: boolean;
   estimate?: PriceEstimate | null;
   mockupSpec?: MockupSpec | null;
   error?: string;
@@ -112,12 +119,15 @@ export function IntakeChat() {
   const [estimate, setEstimate] = useState<PriceEstimate | null>(null);
   const [logoName, setLogoName] = useState<string | null>(null);
   const [itemPhotoName, setItemPhotoName] = useState<string | null>(null);
+  const [needsContact, setNeedsContact] = useState(false);
+  const [contactDraft, setContactDraft] = useState<ContactDetails>({ name: "", email: "", phone: "" });
 
   // Handlers run across awaits, so the latest values live in refs.
   const messagesRef = useRef<ChatMessage[]>([OPENING]);
   const conversationIdRef = useRef<string | null>(null);
   const logoRef = useRef<string | null>(null);
   const itemPhotoRef = useRef<string | null>(null);
+  const contactRef = useRef<ContactDetails | null>(null);
   const mockupShownRef = useRef(false);
   const previewCountRef = useRef(0);
   const lastPreviewKeyRef = useRef<string | null>(null);
@@ -184,6 +194,7 @@ export function IntakeChat() {
           artworkAttached: logoRef.current !== null,
           mockupShown: mockupShownRef.current,
           itemPhotoAttached: itemPhotoRef.current !== null,
+          ...(contactRef.current ? { contact: contactRef.current } : {}),
           messages: messagesRef.current
             .filter((message) => message.image === undefined)
             .map(({ role, content }) => ({ role, content })),
@@ -195,6 +206,7 @@ export function IntakeChat() {
       push({ role: "assistant", content: data.reply });
       setEstimate(data.estimate ?? null);
       if (data.complete) setDone(true);
+      setNeedsContact(data.needsContact === true);
       if (data.mockupSpec) void drawPreview(data.mockupSpec);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : GENERIC_ERROR);
@@ -236,6 +248,24 @@ export function IntakeChat() {
     lastPreviewKeyRef.current = null;
     setLogoName(file.name.slice(0, 60));
     void submit("I've attached my logo.");
+  }
+
+  function onContactSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || done) return;
+    const contact = { name: contactDraft.name.trim(), email: contactDraft.email.trim(), phone: contactDraft.phone.trim() };
+    const phoneDigits = contact.phone.replace(/\D/g, "").length;
+    if (contact.name === "" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) {
+      setError("Please enter your name and a valid email address.");
+      return;
+    }
+    if (contact.phone !== "" && (phoneDigits < 10 || phoneDigits > 15)) {
+      setError("That phone number doesn't look right. Check it, or leave it blank.");
+      return;
+    }
+    contactRef.current = contact;
+    setNeedsContact(false);
+    void submit("I've added my contact details.");
   }
 
   async function onItemPhotoChosen(event: ChangeEvent<HTMLInputElement>) {
@@ -324,7 +354,63 @@ export function IntakeChat() {
         </section>
       ) : null}
 
-      {done ? (
+      {needsContact && !done ? (
+        <form onSubmit={onContactSubmit} className="border-t border-line bg-ink/40 p-5 sm:px-8">
+          <p className="font-semibold">Where should we send your quote?</p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <label className="flex flex-col gap-1.5 text-sm text-slate">
+              Name
+              <Input
+                value={contactDraft.name}
+                onChange={(event) => setContactDraft({ ...contactDraft, name: event.target.value })}
+                required
+                maxLength={80}
+                autoComplete="name"
+                disabled={busy}
+                className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm text-slate">
+              Email
+              <Input
+                type="email"
+                value={contactDraft.email}
+                onChange={(event) => setContactDraft({ ...contactDraft, email: event.target.value })}
+                required
+                maxLength={120}
+                autoComplete="email"
+                disabled={busy}
+                className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm text-slate">
+              Mobile number (optional)
+              <Input
+                type="tel"
+                value={contactDraft.phone}
+                onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
+                maxLength={30}
+                autoComplete="tel"
+                disabled={busy}
+                className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground"
+              />
+            </label>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-4">
+            <Button type="submit" size="xl" disabled={busy}>
+              {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Send my request"}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setNeedsContact(false)}
+              disabled={busy}
+              className="min-h-11 text-sm font-semibold text-lime hover:underline"
+            >
+              I have more to add first
+            </button>
+          </div>
+        </form>
+      ) : done ? (
         <p className="border-t border-line bg-ink/40 p-5 text-sm text-slate sm:px-8">
           Thanks. Our crew is reviewing your request now. We&apos;ll reach out if anything needs a change, then send
           your quote.

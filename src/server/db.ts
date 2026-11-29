@@ -511,6 +511,15 @@ export async function markQuotePaid(id: string, amountPaid: number): Promise<voi
   );
 }
 
+/** Owner correction of the customer's contact details, at any stage. Empty values are stored as "not given". */
+export async function updateQuoteContact(id: string, contact: CustomerContact): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET customer_name = $2, customer_email = $3, customer_phone = $4, updated_at = now() WHERE id = $1",
+    [id, contact.name, contact.email, contact.phone],
+  );
+  return result.rowCount === 1;
+}
+
 /** Marks the owner alert as sent. Returns true only for the first caller, so one quote sends one email. */
 export async function claimOwnerNotification(id: string): Promise<boolean> {
   const result = await (await pool()).query(

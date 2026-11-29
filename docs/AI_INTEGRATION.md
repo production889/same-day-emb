@@ -8,7 +8,7 @@ section and the older text disagree, this section wins.
 | --- | --- | --- |
 | Prices | The customer never sees a price before human review. | The chat shows a **starting estimate** computed by code from `src/config/pricing.ts` (`src/domain/pricing.ts`). The model still never states a number; a guard in `src/server/ai/intake-agent.ts` replaces any reply that contains one. The owner approves or rejects every quote. |
 | Artwork | Not sent to the AI provider. | The customer's logo is sent to OpenAI's image model to draw a preview mockup (`src/server/ai/mockup.ts`, `POST /api/mockup`). The chat tells the customer this, and labels the preview as approximate. |
-| Contact data | No name, email, or phone sent to the provider. | The chat collects name plus email or phone, so that text passes through the provider. |
+| Contact data | No name, email, or phone sent to the provider. | Name, email, and phone are typed into a form at the end of the chat and go straight to the database, not to the provider (unless a customer types them into the chat anyway). Email is required, phone is optional. The owner can correct all three on the quote page. |
 
 What exists now:
 
