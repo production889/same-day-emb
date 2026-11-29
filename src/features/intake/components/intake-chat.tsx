@@ -1,10 +1,11 @@
 "use client";
 
-import { Camera, ImagePlus, LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { Camera, LoaderCircle, Paperclip } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { landing, starterPrompts } from "@/config/site";
 import type { PriceEstimate } from "@/domain/pricing";
 
 interface ChatMessage {
@@ -89,7 +90,12 @@ async function logoToPngDataUrl(file: File): Promise<string> {
 async function photoToJpegDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   try {
-    for (const [maxPixels, quality] of [[1024, 0.85], [1024, 0.7], [768, 0.7], [512, 0.6]] as const) {
+    for (const [maxPixels, quality] of [
+      [1024, 0.85],
+      [1024, 0.7],
+      [768, 0.7],
+      [512, 0.6],
+    ] as const) {
       const scale = Math.min(1, maxPixels / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -101,7 +107,8 @@ async function photoToJpegDataUrl(file: File): Promise<string> {
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL("image/jpeg", quality);
-      if (dataUrl.startsWith("data:image/jpeg;base64,") && dataUrl.length <= MAX_ITEM_PHOTO_DATA_URL_CHARS) return dataUrl;
+      if (dataUrl.startsWith("data:image/jpeg;base64,") && dataUrl.length <= MAX_ITEM_PHOTO_DATA_URL_CHARS)
+        return dataUrl;
     }
     throw new Error("Photo is too large to upload");
   } finally {
@@ -133,8 +140,11 @@ export function IntakeChat() {
   const lastPreviewKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLLIElement | null>(null);
 
+  // Before the first message the card is only the composer. After it, the conversation opens above.
+  const started = messages.length > 1;
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "nearest" });
+    if (messagesRef.current.length > 1) endRef.current?.scrollIntoView({ block: "nearest" });
   }, [messages, drawing]);
 
   function push(message: ChatMessage) {
@@ -165,7 +175,9 @@ export function IntakeChat() {
       });
       const data = (await response.json()) as { image?: string; error?: string };
       if (!response.ok || typeof data.image !== "string" || !data.image.startsWith("data:image/jpeg;base64,")) {
-        throw new Error(data.error ?? "We couldn't create a preview just now. Our team will send a proof with your quote.");
+        throw new Error(
+          data.error ?? "We couldn't create a preview just now. Our team will send a proof with your quote.",
+        );
       }
       mockupShownRef.current = true;
       push({ role: "assistant", content: "Preview of your logo on the garment", image: data.image });
@@ -223,6 +235,13 @@ export function IntakeChat() {
     void submit(text);
   }
 
+  /** Enter sends, Shift+Enter starts a new line. */
+  function onDraftKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
+
   async function onLogoChosen(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -253,7 +272,11 @@ export function IntakeChat() {
   function onContactSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || done) return;
-    const contact = { name: contactDraft.name.trim(), email: contactDraft.email.trim(), phone: contactDraft.phone.trim() };
+    const contact = {
+      name: contactDraft.name.trim(),
+      email: contactDraft.email.trim(),
+      phone: contactDraft.phone.trim(),
+    };
     const phoneDigits = contact.phone.replace(/\D/g, "").length;
     if (contact.name === "" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) {
       setError("Please enter your name and a valid email address.");
@@ -295,175 +318,248 @@ export function IntakeChat() {
     void submit("I've attached a photo of my item.");
   }
 
-  const uploadButtonClass = `flex h-12 cursor-pointer items-center gap-2 rounded-lg border border-line-strong px-3.5 text-sm font-semibold transition-colors hover:border-lime hover:text-lime ${
+  const uploadButtonClass = `flex min-h-11 cursor-pointer items-center gap-2 rounded-lg pr-2 text-sm text-slate transition-colors hover:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-lime ${
     busy ? "pointer-events-none opacity-50" : ""
   }`;
+  const panelClass = "border-t border-line p-5 sm:px-6";
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-charcoal shadow-2xl shadow-black/50">
-      <ol aria-live="polite" className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto p-5 sm:p-8">
-        {messages.map((message, index) => (
-          <li
-            key={index}
-            className={
-              message.role === "user"
-                ? "ml-auto max-w-[85%] rounded-xl bg-lime px-4 py-3 text-ink"
-                : "mr-auto max-w-[85%] rounded-xl border border-line-strong bg-raised/60 px-4 py-3"
-            }
+    <>
+      <div className="overflow-hidden rounded-2xl border border-line bg-charcoal shadow-[0_10px_40px_-12px_rgb(33_37_31/0.18)]">
+        {started ? (
+          <ol
+            aria-live="polite"
+            className="flex max-h-[30rem] flex-col gap-3 overflow-y-auto p-5 text-[0.9375rem] leading-relaxed sm:p-6"
           >
-            {message.image ? (
-              <figure>
-                {/* A data URL from our own server; next/image adds nothing here. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={message.image} alt={message.content} className="w-full max-w-sm rounded-lg" />
-                <figcaption className="mt-2 text-xs leading-relaxed text-slate">
-                  AI-generated preview. Colors, size and small details are approximate. Our team sends the final proof.
-                </figcaption>
-              </figure>
-            ) : (
-              message.content
-            )}
-          </li>
-        ))}
-        {drawing ? (
-          <li className="mr-auto flex items-center gap-2.5 rounded-xl border border-line-strong bg-raised/60 px-4 py-3 text-slate">
-            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-            Creating a preview of your logo. This can take up to a minute.
-          </li>
+            {messages.map((message, index) => (
+              <li
+                key={index}
+                className={
+                  message.role === "user"
+                    ? "ml-auto max-w-[85%] animate-rise rounded-2xl rounded-br-md bg-lime px-4 py-2.5 text-ink"
+                    : "mr-auto max-w-[85%] animate-rise rounded-2xl rounded-bl-md bg-raised px-4 py-2.5"
+                }
+              >
+                {message.image ? (
+                  <figure>
+                    {/* A data URL from our own server; next/image adds nothing here. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={message.image} alt={message.content} className="w-full max-w-sm rounded-lg" />
+                    <figcaption className="mt-2 text-xs leading-relaxed text-slate">
+                      AI-generated preview. Colors, size and small details are approximate. Our team sends the final
+                      proof.
+                    </figcaption>
+                  </figure>
+                ) : (
+                  message.content
+                )}
+              </li>
+            ))}
+            {busy ? (
+              <li className="mr-auto flex items-center gap-2.5 rounded-2xl rounded-bl-md bg-raised px-4 py-2.5 text-slate">
+                <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                <span className="sr-only">Writing a reply</span>
+              </li>
+            ) : null}
+            {drawing ? (
+              <li className="mr-auto flex items-center gap-2.5 rounded-2xl rounded-bl-md bg-raised px-4 py-2.5 text-slate">
+                <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                Creating a preview of your logo. This can take up to a minute.
+              </li>
+            ) : null}
+            <li ref={endRef} aria-hidden="true" />
+          </ol>
         ) : null}
-        <li ref={endRef} aria-hidden="true" />
-      </ol>
 
-      {estimate ? (
-        <section aria-label="Starting estimate" className="border-t border-line bg-ink/40 p-5 sm:px-8">
-          <p className="text-sm font-semibold text-lime">Starting estimate</p>
-          <p className="mt-1 text-xl font-semibold">
-            {dollars.format(estimate.perPieceLow)} to {dollars.format(estimate.perPieceHigh)} each
-          </p>
-          <p className="mt-1 text-sm text-slate">
-            About {wholeDollars.format(estimate.totalLow)} to {wholeDollars.format(estimate.totalHigh)} for{" "}
-            {estimate.quantity} pieces, with {estimate.decorationMethod === "embroidery" ? "embroidery" : "a DTF print"}{" "}
-            in one location. Suggested garment: {estimate.suggestedStyle}.
-            {estimate.setupFee > 0 ? ` Includes a one-time ${wholeDollars.format(estimate.setupFee)} digitizing fee.` : ""}
-            {estimate.rushLabel ? ` ${estimate.rushLabel} pricing (+${estimate.rushPercent}%) is included.` : ""}
-          </p>
-          <p className="mt-2 text-xs leading-relaxed text-slate">
-            This is an estimate, not a final price. A person reviews your request and confirms the price and timing
-            before you pay anything.
-          </p>
-        </section>
-      ) : null}
+        {estimate ? (
+          <section aria-label="Starting estimate" className={`${panelClass} bg-ink/60`}>
+            <p className="text-xs font-semibold tracking-[0.08em] uppercase">Starting estimate</p>
+            <p className="mt-1 text-xl font-semibold">
+              {dollars.format(estimate.perPieceLow)} to {dollars.format(estimate.perPieceHigh)} each
+            </p>
+            <p className="mt-1 text-sm text-slate">
+              About {wholeDollars.format(estimate.totalLow)} to {wholeDollars.format(estimate.totalHigh)} for{" "}
+              {estimate.quantity} pieces, with{" "}
+              {estimate.decorationMethod === "embroidery" ? "embroidery" : "a DTF print"} in one location. Suggested
+              garment: {estimate.suggestedStyle}.
+              {estimate.setupFee > 0
+                ? ` Includes a one-time ${wholeDollars.format(estimate.setupFee)} digitizing fee.`
+                : ""}
+              {estimate.rushLabel ? ` ${estimate.rushLabel} pricing (+${estimate.rushPercent}%) is included.` : ""}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-slate">
+              This is an estimate, not a final price. A person reviews your request and confirms the price and timing
+              before you pay anything.
+            </p>
+          </section>
+        ) : null}
 
-      {needsContact && !done ? (
-        <form onSubmit={onContactSubmit} className="border-t border-line bg-ink/40 p-5 sm:px-8">
-          <p className="font-semibold">Where should we send your quote?</p>
-          <div className="mt-4 grid gap-4 sm:grid-cols-3">
-            <label className="flex flex-col gap-1.5 text-sm text-slate">
-              Name
-              <Input
-                value={contactDraft.name}
-                onChange={(event) => setContactDraft({ ...contactDraft, name: event.target.value })}
-                required
-                maxLength={80}
-                autoComplete="name"
+        {needsContact && !done ? (
+          <form onSubmit={onContactSubmit} className={panelClass}>
+            <p className="font-semibold">Where should we send your quote?</p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Name
+                <Input
+                  value={contactDraft.name}
+                  onChange={(event) => setContactDraft({ ...contactDraft, name: event.target.value })}
+                  required
+                  maxLength={80}
+                  autoComplete="name"
+                  disabled={busy}
+                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Email
+                <Input
+                  type="email"
+                  value={contactDraft.email}
+                  onChange={(event) => setContactDraft({ ...contactDraft, email: event.target.value })}
+                  required
+                  maxLength={120}
+                  autoComplete="email"
+                  disabled={busy}
+                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Mobile number (optional)
+                <Input
+                  type="tel"
+                  value={contactDraft.phone}
+                  onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
+                  maxLength={30}
+                  autoComplete="tel"
+                  disabled={busy}
+                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                />
+              </label>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-4">
+              <Button type="submit" size="xl" disabled={busy}>
+                {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Send my request"}
+              </Button>
+              <button
+                type="button"
+                onClick={() => setNeedsContact(false)}
                 disabled={busy}
-                className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground"
-              />
+                className="min-h-11 text-sm font-semibold underline-offset-4 hover:underline"
+              >
+                I have more to add first
+              </button>
+            </div>
+          </form>
+        ) : done ? (
+          <p className={`${panelClass} text-sm text-slate`}>
+            Thanks. Our crew is reviewing your request now. We&apos;ll reach out if anything needs a change, then send
+            your quote.
+          </p>
+        ) : (
+          <form
+            onSubmit={onSend}
+            className={started ? "border-t border-line px-5 pt-4 pb-4 sm:px-6" : "px-5 pt-5 pb-4 sm:px-6"}
+          >
+            <label htmlFor="intake-message" className="sr-only">
+              {started ? "Your message" : "Tell us what you need made, and when"}
             </label>
-            <label className="flex flex-col gap-1.5 text-sm text-slate">
-              Email
-              <Input
-                type="email"
-                value={contactDraft.email}
-                onChange={(event) => setContactDraft({ ...contactDraft, email: event.target.value })}
-                required
-                maxLength={120}
-                autoComplete="email"
-                disabled={busy}
-                className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground"
-              />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm text-slate">
-              Mobile number (optional)
-              <Input
-                type="tel"
-                value={contactDraft.phone}
-                onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
-                maxLength={30}
-                autoComplete="tel"
-                disabled={busy}
-                className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground"
-              />
-            </label>
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-4">
-            <Button type="submit" size="xl" disabled={busy}>
-              {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Send my request"}
-            </Button>
-            <button
-              type="button"
-              onClick={() => setNeedsContact(false)}
+            <textarea
+              id="intake-message"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onDraftKeyDown}
+              rows={started ? 1 : 2}
+              maxLength={1000}
               disabled={busy}
-              className="min-h-11 text-sm font-semibold text-lime hover:underline"
-            >
-              I have more to add first
-            </button>
-          </div>
-        </form>
-      ) : done ? (
-        <p className="border-t border-line bg-ink/40 p-5 text-sm text-slate sm:px-8">
-          Thanks. Our crew is reviewing your request now. We&apos;ll reach out if anything needs a change, then send
-          your quote.
-        </p>
-      ) : (
-        <form onSubmit={onSend} className="flex flex-wrap items-center gap-3 border-t border-line bg-ink/40 p-5 sm:px-8">
-          <label className={uploadButtonClass}>
-            <ImagePlus aria-hidden="true" className="size-4" />
-            {logoName ? "Change logo" : "Add logo"}
-            <input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={onLogoChosen} className="sr-only" />
-          </label>
-          <label className={uploadButtonClass}>
-            <Camera aria-hidden="true" className="size-4" />
-            {itemPhotoName ? "Change item photo" : "Add item photo"}
-            <input type="file" accept="image/*" disabled={busy} onChange={onItemPhotoChosen} className="sr-only" />
-          </label>
-          <label htmlFor="intake-message" className="sr-only">
-            Your message
-          </label>
-          <Input
-            id="intake-message"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            maxLength={1000}
-            disabled={busy}
-            autoComplete="off"
-            placeholder="Type your message"
-            className="h-12 min-w-40 flex-1 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base"
-          />
-          <Button type="submit" size="xl" disabled={busy || draft.trim() === ""}>
-            {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Send"}
-          </Button>
-        </form>
+              autoComplete="off"
+              placeholder={started ? "Type your message" : landing.composerPlaceholder}
+              className="block field-sizing-content max-h-40 min-h-[1.75rem] w-full resize-none bg-transparent text-base leading-7 outline-none disabled:opacity-60"
+            />
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-center gap-x-4">
+                <label className={uploadButtonClass}>
+                  <Paperclip aria-hidden="true" className="size-[1.125rem] -rotate-45 text-foreground" />
+                  {logoName ? "Change artwork" : "Upload artwork"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    disabled={busy}
+                    onChange={onLogoChosen}
+                    className="sr-only"
+                  />
+                </label>
+                {started ? (
+                  <label className={uploadButtonClass}>
+                    <Camera aria-hidden="true" className="size-[1.125rem] text-foreground" />
+                    {itemPhotoName ? "Change item photo" : "Add item photo"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={busy}
+                      onChange={onItemPhotoChosen}
+                      className="sr-only"
+                    />
+                  </label>
+                ) : null}
+              </div>
+              <Button
+                type="submit"
+                size="md"
+                disabled={busy || draft.trim() === ""}
+                className="ml-auto h-11 px-5 text-[0.8125rem] disabled:opacity-100"
+              >
+                {busy ? (
+                  <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                ) : started ? (
+                  "Send"
+                ) : (
+                  "Let\u2019s talk"
+                )}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {(logoName || itemPhotoName) && !done ? (
+          <p className="px-5 pb-3 text-xs text-slate sm:px-6">
+            {[
+              logoName ? `Logo attached: ${logoName}` : null,
+              itemPhotoName ? `Item photo attached: ${itemPhotoName}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        ) : null}
+
+        {error ? (
+          <p role="alert" className="px-5 pb-4 text-sm text-destructive sm:px-6">
+            {error}
+          </p>
+        ) : null}
+      </div>
+
+      {started ? null : (
+        <ul aria-label="Suggested ways to start" className="mt-5 flex flex-wrap justify-center gap-2">
+          {starterPrompts.map((prompt) => (
+            <li key={prompt.label}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void submit(prompt.message)}
+                className="min-h-10 rounded-full border border-line bg-ink px-3.5 text-[0.8125rem] font-medium transition-colors hover:border-line-strong hover:bg-charcoal disabled:opacity-50"
+              >
+                {prompt.label}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
 
-      {(logoName || itemPhotoName) && !done ? (
-        <p className="px-5 pb-3 text-xs text-slate sm:px-8">
-          {[logoName ? `Logo attached: ${logoName}` : null, itemPhotoName ? `Item photo attached: ${itemPhotoName}` : null]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      ) : null}
-
-      {error ? (
-        <p role="alert" className="px-5 pb-5 text-sm text-destructive sm:px-8">
-          {error}
-        </p>
-      ) : null}
-
-      <p className="px-5 pb-5 text-xs leading-relaxed text-slate sm:px-8">
-        Your messages and any logo or photo you attach are processed by an AI service to prepare your request and preview. A
-        person reviews every request before any quote is final.
+      <p className="mt-5 text-center text-[0.75rem] text-slate">{landing.assurance}</p>
+      <p className="mx-auto mt-2 max-w-xl text-center text-[0.6875rem] leading-relaxed text-slate">
+        Your messages and any logo or photo you attach are processed by an AI service to prepare your request and
+        preview.
       </p>
-    </div>
+    </>
   );
 }

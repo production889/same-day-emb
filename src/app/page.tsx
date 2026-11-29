@@ -1,15 +1,9 @@
-import { Hero } from "@/components/home/hero";
-import { Businesses, ClosingCta, HowItWorks, Network, Services } from "@/components/home/sections";
+import type { Viewport } from "next";
+
+import { Landing } from "@/components/home/landing";
+
+export const viewport: Viewport = { themeColor: "#f5f4ef", colorScheme: "light" };
 
 export default function HomePage() {
-  return (
-    <>
-      <Hero />
-      <HowItWorks />
-      <Services />
-      <Network />
-      <Businesses />
-      <ClosingCta />
-    </>
-  );
+  return <Landing />;
 }

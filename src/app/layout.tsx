@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { connection } from "next/server";
 
+import { HideOnHome } from "@/components/layout/hide-on-home";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { site } from "@/config/site";
@@ -47,11 +48,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         >
           Skip to main content
         </a>
-        <SiteHeader />
+        <HideOnHome>
+          <SiteHeader />
+        </HideOnHome>
         <main id="main" className="flex-1">
           {children}
         </main>
-        <SiteFooter />
+        <HideOnHome>
+          <SiteFooter />
+        </HideOnHome>
       </body>
     </html>
   );

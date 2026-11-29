@@ -28,12 +28,7 @@ export interface NavItem {
  * These point at homepage sections for now. Milestone 4 adds the full pages;
  * switch each href to its route (see docs/ARCHITECTURE.md, route map).
  */
-export const primaryNav: readonly NavItem[] = [
-  { label: "How It Works", href: "/#how-it-works" },
-  { label: "Services", href: "/#services" },
-  { label: "Our Network", href: "/#network" },
-  { label: "For Businesses", href: "/#businesses" },
-];
+export const primaryNav: readonly NavItem[] = [{ label: "Services", href: "/#services" }];
 
 export const signInHref = "/sign-in";
 export const startProjectHref = "/#start";
@@ -43,6 +38,29 @@ export const examplePrompts: readonly string[] = [
   "200 rush event shirts",
   "30 embroidered company polos",
   "Last-minute corporate merchandise",
+];
+
+/** Landing page copy, from the approved design. */
+export const landing = {
+  wordmark: "Same Day",
+  headerNote: "Embroidery & Print",
+  eyebrow: "Custom embroidery & printed apparel",
+  headline: ["What do you need", "made—and when?"],
+  supporting: "A quick question. A big idea. A last-minute deadline. Start here.",
+  composerPlaceholder: "I need 50 shirts with my logo for an event next Friday...",
+  assurance: "AI-assisted, human-backed. Pricing and turnaround confirmed by our team.",
+  promises: ["Rush options available", "Proof before production", "Real people, real craft"],
+  galleryTitle: "Good things. Made yours.",
+  galleryNote: "From first stitch to final print.",
+  footerLine: "Small details. Big impression.",
+} as const;
+
+/** Suggested prompts under the composer. Each one starts the conversation with `message`. */
+export const starterPrompts: ReadonlyArray<{ label: string; message: string }> = [
+  { label: "Get a quote", message: "I'd like to get a quote." },
+  { label: "Can you meet my deadline?", message: "Can you meet my deadline?" },
+  { label: "Explore services", message: "What services do you offer?" },
+  { label: "Track an order", message: "I'd like to check on an existing order." },
 ];
 
 export const descriptionPlaceholder =

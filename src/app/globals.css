@@ -186,6 +186,107 @@
   }
 }
 
+/*
+ * Landing page theme (approved Framer design, colours measured from the design screenshot).
+ * Everything is scoped to .landing, so the back office and customer quote pages keep the dark theme.
+ */
+.landing {
+  --sde-ink: #f5f4ef; /* page background */
+  --sde-charcoal: #ffffff; /* composer card */
+  --sde-raised: #efeee8; /* assistant bubbles, quiet fills */
+  --sde-line: #dddfd6; /* hairlines */
+  --sde-line-strong: #8b8f85; /* control borders, 3.2:1 on white */
+  --sde-lime: #21251f; /* the accent on this page is the dark ink */
+  --sde-lime-deep: #000000;
+  --sde-white: #21251f; /* primary text */
+  --sde-slate: #646960; /* secondary text, 5.5:1 on the page background */
+  --sde-danger: #b3261e;
+  --sde-notice: #7a5200;
+  --landing-thread: #8157f6;
+
+  --background: var(--sde-ink);
+  --foreground: var(--sde-white);
+  --card: var(--sde-charcoal);
+  --card-foreground: var(--sde-white);
+  --popover: var(--sde-charcoal);
+  --popover-foreground: var(--sde-white);
+  --primary: var(--sde-lime);
+  --primary-foreground: var(--sde-ink);
+  --secondary: var(--sde-raised);
+  --secondary-foreground: var(--sde-white);
+  --muted: var(--sde-raised);
+  --muted-foreground: var(--sde-slate);
+  --accent: var(--sde-raised);
+  --accent-foreground: var(--sde-white);
+  --destructive: var(--sde-danger);
+  --border: var(--sde-line);
+  --input: var(--sde-line-strong);
+  --ring: var(--sde-lime);
+
+  color-scheme: light;
+}
+
+/* Overscroll and browser chrome match the page while the landing page is showing. */
+html:has(.landing) {
+  background: #f5f4ef;
+  color-scheme: light;
+}
+
+.landing ::placeholder {
+  color: #6b7167;
+}
+
+/* Stand-in for Switzer 700 (see docs/LANDING.md): Archivo at normal width. */
+.landing-wordmark {
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.landing-headline {
+  font-size: clamp(2.5rem, 1.1rem + 5.2vw, 4.0625rem);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+
+/*
+ * Light-to-thread: a soft light crosses the top of the page once and leaves a stitched thread behind.
+ * CSS only. With reduced motion the thread is simply there.
+ */
+.landing-thread {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  color: var(--landing-thread);
+  background-image: repeating-linear-gradient(90deg, currentColor 0 10px, transparent 10px 15px);
+  animation: sew 1.8s cubic-bezier(0.65, 0, 0.35, 1) 0.2s both;
+}
+
+.landing-thread::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 22%;
+  background: linear-gradient(90deg, transparent, #ffffff 70%, transparent);
+  animation: thread-light 1.8s cubic-bezier(0.65, 0, 0.35, 1) 0.2s both;
+}
+
+@keyframes thread-light {
+  from {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(455%);
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
