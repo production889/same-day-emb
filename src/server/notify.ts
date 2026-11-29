@@ -59,6 +59,59 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
   return true;
 }
 
+/**
+ * Tells the owner a customer approved their quote and entered billing details, so a payment link can be
+ * sent. `updated` is true when the customer had already approved and is correcting their details.
+ * Returns true when Resend accepted the email.
+ */
+export async function sendOwnerBillingEmail(quote: QuoteRow, updated: boolean): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const to = process.env.NOTIFY_EMAIL_TO;
+  const from = process.env.NOTIFY_EMAIL_FROM;
+  if (!apiKey || !to || !from) return false;
+
+  const name = oneLine(quote.customer_name, "A customer");
+  const job = `${quote.quantity ?? "?"} ${oneLine(quote.garment_color, "")} ${oneLine(quote.product, "items")}`.replace(/\s+/g, " ");
+  const address = [
+    oneLine(quote.company_name, ""),
+    [oneLine(quote.billing_line1, ""), oneLine(quote.billing_line2, "")].filter(Boolean).join(", "),
+    `${oneLine(quote.billing_city, "")}, ${oneLine(quote.billing_state, "")} ${oneLine(quote.billing_zip, "")}`.trim(),
+  ].filter(Boolean);
+  const text = [
+    updated
+      ? `${name} updated the billing details on their approved quote.`
+      : `${name} approved their quote and entered billing details. Next step: send them a payment link.`,
+    ``,
+    `Customer: ${name}`,
+    `Email: ${oneLine(quote.customer_email, "not given")}`,
+    `Phone: ${oneLine(quote.customer_phone, "not given")}`,
+    `Job: ${job}`,
+    `Total to charge: ${money(quote.final_total)}`,
+    ``,
+    `Billing address:`,
+    ...address,
+    ``,
+    `Open the quote: ${siteUrl()}/admin/quotes/${quote.id}`,
+  ].join("\n");
+
+  const response = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: `${updated ? "Billing details updated" : "Ready for payment link"}: ${job} for ${name}`,
+      text,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    console.error("billing email failed: Resend returned status", response.status);
+    return false;
+  }
+  return true;
+}
+
 /** Tells the owner a new conversation review is ready. Returns true when Resend accepted the email. */
 export async function sendOwnerReviewEmail(chatsReviewed: number, suggestionCount: number): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
