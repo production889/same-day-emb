@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { acceptQuote, getQuoteByToken } from "@/server/db";
+import { isOwnerEmailConfigured, sendOwnerBillingEmail } from "@/server/notify";
 import { checkoutUrlFor } from "@/server/payments";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 import { isStripeConfigured } from "@/server/stripe";
@@ -24,6 +25,17 @@ const billingSchema = z.object({
     .transform((value) => value.toUpperCase()),
   zip: z.string().trim().regex(/^\d{5}(-\d{4})?$/),
 });
+
+/** Emails the owner that billing details arrived. A failed send is logged and never blocks the customer. */
+async function alertOwnerOfBilling(token: string, updated: boolean): Promise<void> {
+  if (!isOwnerEmailConfigured()) return;
+  try {
+    const quote = await getQuoteByToken(token);
+    if (quote !== null) await sendOwnerBillingEmail(quote, updated);
+  } catch (error) {
+    console.error("billing email failed:", error instanceof Error ? error.name : "unknown error");
+  }
+}
 
 /** The customer approves the quote and gives the billing details we need before payment. */
 export async function acceptQuoteAction(formData: FormData): Promise<void> {
@@ -45,7 +57,9 @@ export async function acceptQuoteAction(formData: FormData): Promise<void> {
   if (!parsed.success) redirect(`${page}?error=details`);
 
   const { companyName, line1, line2, city, state, zip } = parsed.data;
+  const before = await getQuoteByToken(token);
   const saved = await acceptQuote(token, { companyName: companyName || null, line1, line2: line2 || null, city, state, zip });
+  if (saved) await alertOwnerOfBilling(token, before?.customer_accepted_at != null);
   // Not saved means the quote is already paid or the link is no longer valid; the page explains which.
   redirect(saved ? `${page}?approved=1` : page);
 }
