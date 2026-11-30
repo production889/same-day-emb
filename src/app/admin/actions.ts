@@ -7,9 +7,10 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, updateQuoteContact, type QuoteRow } from "@/server/db";
-import { sendCustomerQuoteEmail } from "@/server/notify";
+import { approveQuote, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
+import { isStripeConfigured } from "@/server/stripe";
 
 const quoteId = z.uuid();
 const approvalSchema = z.object({
@@ -99,6 +100,28 @@ export async function updateContactAction(formData: FormData): Promise<void> {
   redirect(`/admin/quotes/${id}?notice=contact-saved`);
 }
 
+/**
+ * The owner's go-ahead on payment: releases the payment link (it starts working, and shows in the
+ * customer's chat and on their quote page) and emails it to the customer.
+ */
+export async function sendPaymentLinkAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  if (!isStripeConfigured()) redirect(`/admin/quotes/${id.data}?error=stripe`);
+  const quote = await getQuote(id.data);
+  if (quote === null || quote.status !== "approved" || !(await markPaymentLinkSent(quote.id))) {
+    redirect(`/admin/quotes/${id.data}?error=state`);
+  }
+  let emailed = false;
+  try {
+    emailed = await sendCustomerPaymentLinkEmail(quote);
+  } catch (error) {
+    console.error("payment link email failed:", error instanceof Error ? error.name : "unknown error");
+  }
+  redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "link-sent" : "link-released"}`);
+}
+
 /** Sends the quote email again, for an approved quote that has not been paid. */
 export async function resendQuoteEmailAction(formData: FormData): Promise<void> {
   await requireAdmin();
@@ -108,6 +131,38 @@ export async function resendQuoteEmailAction(formData: FormData): Promise<void> 
   if (quote === null || quote.status !== "approved") redirect(`/admin/quotes/${id.data}?error=state`);
   const emailed = await emailQuote(quote);
   redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "emailed" : "not-emailed"}`);
+}
+
+const markPaidSchema = z.object({
+  id: quoteId,
+  amount: z.coerce.number().positive().max(1_000_000),
+  note: z.string().trim().max(120),
+});
+
+/** Records a payment the owner took outside the site's pay button. */
+export async function markPaidAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const parsed = markPaidSchema.safeParse({
+    id: formData.get("id"),
+    amount: formData.get("amount"),
+    note: formData.get("note") ?? "",
+  });
+  if (!parsed.success) {
+    const id = quoteId.safeParse(formData.get("id"));
+    redirect(id.success ? `/admin/quotes/${id.data}?error=paid-amount` : "/admin");
+  }
+  const saved = await markQuotePaidByOwner(parsed.data.id, parsed.data.amount, parsed.data.note || "Recorded by owner");
+  redirect(`/admin/quotes/${parsed.data.id}?${saved ? "notice=marked-paid" : "error=state"}`);
+}
+
+/** Deletes a request for good. The form carries a ticked "I understand" box, so one stray click cannot do it. */
+export async function deleteQuoteAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  if (formData.get("confirm") !== "yes") redirect(`/admin/quotes/${id.data}?error=delete-confirm`);
+  const deleted = await deleteQuote(id.data);
+  redirect(deleted ? "/admin?notice=deleted" : `/admin/quotes/${id.data}?error=delete-paid`);
 }
 
 export async function rejectQuoteAction(formData: FormData): Promise<void> {

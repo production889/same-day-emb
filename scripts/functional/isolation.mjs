@@ -50,6 +50,7 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     OPENAI_BASE_URL: `${standInOrigin}/v1`,
     RESEND_API_KEY: "test-key-not-real",
     RESEND_BASE_URL: standInOrigin,
+    STRIPE_SECRET_KEY: "test-key-not-real",
     STRIPE_BASE_URL: standInOrigin,
     NOTIFY_EMAIL_TO: "owner@example.test",
     NOTIFY_EMAIL_FROM: "Functional test <test@example.test>",

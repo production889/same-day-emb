@@ -66,6 +66,8 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS stripe_session_id TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_note TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS payment_link_sent_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS company_name TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line1 TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line2 TEXT;
@@ -367,6 +369,8 @@ export interface QuoteRow {
   stripe_session_id: string | null;
   paid_at: string | null;
   amount_paid: number | null;
+  /** Set when the owner marked the quote paid by hand: how the customer paid. Null for Stripe Checkout. */
+  paid_note: string | null;
   /** Filled in by the customer when they approve the quote, before they can pay. */
   company_name: string | null;
   billing_line1: string | null;
@@ -376,6 +380,8 @@ export interface QuoteRow {
   billing_zip: string | null;
   /** When the customer approved the quote and gave their billing details. */
   customer_accepted_at: string | null;
+  /** When the owner released the payment link to the customer. Null means the customer cannot pay yet. */
+  payment_link_sent_at: string | null;
 }
 
 export interface BillingDetails {
@@ -408,9 +414,10 @@ const QUOTE_COLUMNS = `
   quantity, size_breakdown, decoration_method, placement, artwork, requested_date, destination_zip,
   special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
   setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total, other_charges,
-  public_token, stripe_session_id, amount_paid, transcript,
+  public_token, stripe_session_id, amount_paid, paid_note, transcript,
   company_name, billing_line1, billing_line2, billing_city, billing_state, billing_zip,
   to_char(customer_accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS customer_accepted_at,
+  to_char(payment_link_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS payment_link_sent_at,
   to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
   to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS paid_at,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
@@ -500,6 +507,15 @@ export async function rejectQuote(id: string): Promise<boolean> {
   return result.rowCount === 1;
 }
 
+/**
+ * Removes a request for good, with its conversation, images and draft garment order. A paid order is
+ * a record of a payment and cannot be deleted.
+ */
+export async function deleteQuote(id: string): Promise<boolean> {
+  const result = await (await pool()).query("DELETE FROM quotes WHERE id = $1 AND status <> 'paid'", [id]);
+  return result.rowCount === 1;
+}
+
 // ---------------------------------------------------------------------------
 // Customer quote page, quote email and payment
 // ---------------------------------------------------------------------------
@@ -545,11 +561,54 @@ export async function setStripeSession(id: string, sessionId: string): Promise<v
 }
 
 /** Marks an approved quote as paid. Safe to call more than once. */
-export async function markQuotePaid(id: string, amountPaid: number): Promise<void> {
-  await (await pool()).query(
+/** Records a Stripe payment. Returns true only the first time, so follow-up alerts are sent once. */
+export async function markQuotePaid(id: string, amountPaid: number): Promise<boolean> {
+  const result = await (await pool()).query(
     "UPDATE quotes SET status = 'paid', paid_at = now(), updated_at = now(), amount_paid = $2 WHERE id = $1 AND status = 'approved'",
     [id, amountPaid],
   );
+  return result.rowCount === 1;
+}
+
+/** The owner releases the payment link. The first release time is kept when it is sent again. */
+export async function markPaymentLinkSent(id: string): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET payment_link_sent_at = COALESCE(payment_link_sent_at, now()), updated_at = now() WHERE id = $1 AND status = 'approved'",
+    [id],
+  );
+  return result.rowCount === 1;
+}
+
+/** Billing details the customer typed on Stripe's payment page. Only fills in what Stripe returned. */
+export async function saveBillingFromPayment(id: string, billing: Partial<BillingDetails>): Promise<void> {
+  await (await pool()).query(
+    `UPDATE quotes SET company_name = COALESCE($2, company_name), billing_line1 = COALESCE($3, billing_line1),
+       billing_line2 = COALESCE($4, billing_line2), billing_city = COALESCE($5, billing_city),
+       billing_state = COALESCE($6, billing_state), billing_zip = COALESCE($7, billing_zip), updated_at = now()
+     WHERE id = $1`,
+    [id, billing.companyName ?? null, billing.line1 ?? null, billing.line2 ?? null, billing.city ?? null, billing.state ?? null, billing.zip ?? null],
+  );
+}
+
+/** Approved quotes with a Stripe checkout that may have been paid since we last looked. Newest first. */
+export async function listQuotesAwaitingPayment(limit: number): Promise<QuoteRow[]> {
+  const result = await (await pool()).query<QuoteRow>(
+    `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE status = 'approved' AND stripe_session_id IS NOT NULL ORDER BY updated_at DESC LIMIT $1`,
+    [limit],
+  );
+  return result.rows;
+}
+
+/**
+ * The owner records a payment taken outside this site's pay button (a payment link sent by hand, an
+ * invoice, cash, a card in person). Only an approved quote can be marked paid.
+ */
+export async function markQuotePaidByOwner(id: string, amountPaid: number, note: string): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET status = 'paid', paid_at = now(), updated_at = now(), amount_paid = $2::numeric, paid_note = $3 WHERE id = $1 AND status = 'approved'",
+    [id, amountPaid, note],
+  );
+  return result.rowCount === 1;
 }
 
 /** Owner correction of the customer's contact details, at any stage. Empty values are stored as "not given". */

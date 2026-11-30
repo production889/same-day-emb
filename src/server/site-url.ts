@@ -12,3 +12,11 @@ export function siteUrl(): string {
 export function customerQuoteUrl(publicToken: string): string {
   return `${siteUrl()}/q/${publicToken}`;
 }
+
+/**
+ * The customer's payment link. It never expires: each visit opens a fresh Stripe Checkout for the
+ * approved total. It only works after the owner has sent it (see src/app/q/[token]/pay/route.ts).
+ */
+export function customerPayUrl(publicToken: string): string {
+  return `${siteUrl()}/q/${publicToken}/pay`;
+}

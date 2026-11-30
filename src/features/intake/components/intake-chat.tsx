@@ -13,6 +13,8 @@ interface ChatMessage {
   content: string;
   /** Set on AI preview messages. These are shown in the chat but not sent back to the server. */
   image?: string;
+  /** Set on status messages from the shop (quote approved, payment link). Not sent back to the server. */
+  link?: { href: string; label: string };
 }
 
 /** Sent back to the server unchanged. "customer-item" previews also need the customer's item photo. */
@@ -25,6 +27,36 @@ interface ContactDetails {
   name: string;
   email: string;
   phone: string;
+  zip: string;
+}
+
+interface StatusResponse {
+  stage?: "unknown" | "reviewing" | "approved" | "ready-to-pay" | "paid";
+  quoteUrl?: string | null;
+  payUrl?: string | null;
+}
+
+/** Where a finished request's id is kept, so a returning visitor is shown their payment link. */
+const SAVED_REQUEST_KEY = "sde-request";
+const STATUS_POLL_MS = 20_000;
+const STATUS_POLL_LIMIT = 90;
+
+function readSavedRequest(): string | null {
+  try {
+    const value = window.localStorage.getItem(SAVED_REQUEST_KEY);
+    return value && /^[0-9a-f-]{36}$/.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRequest(id: string | null): void {
+  try {
+    if (id === null) window.localStorage.removeItem(SAVED_REQUEST_KEY);
+    else window.localStorage.setItem(SAVED_REQUEST_KEY, id);
+  } catch {
+    // Storage is a convenience only.
+  }
 }
 
 interface IntakeResponse {
@@ -127,7 +159,11 @@ export function IntakeChat() {
   const [logoName, setLogoName] = useState<string | null>(null);
   const [itemPhotoName, setItemPhotoName] = useState<string | null>(null);
   const [needsContact, setNeedsContact] = useState(false);
-  const [contactDraft, setContactDraft] = useState<ContactDetails>({ name: "", email: "", phone: "" });
+  const [contactDraft, setContactDraft] = useState<ContactDetails>({ name: "", email: "", phone: "", zip: "" });
+  /** The first message waits here while the customer fills in the contact form. */
+  const [pendingText, setPendingText] = useState<string | null>(null);
+  /** A request from an earlier visit that now has a quote or payment link. */
+  const [earlier, setEarlier] = useState<StatusResponse | null>(null);
 
   // Handlers run across awaits, so the latest values live in refs.
   const messagesRef = useRef<ChatMessage[]>([OPENING]);
@@ -139,9 +175,11 @@ export function IntakeChat() {
   const previewCountRef = useRef(0);
   const lastPreviewKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLLIElement | null>(null);
+  const lastStageRef = useRef<string | null>(null);
 
   // Before the first message the card is only the composer. After it, the conversation opens above.
   const started = messages.length > 1;
+  const askContact = !done && (pendingText !== null || needsContact);
 
   useEffect(() => {
     if (messagesRef.current.length > 1) endRef.current?.scrollIntoView({ block: "nearest" });
@@ -151,6 +189,60 @@ export function IntakeChat() {
     messagesRef.current = [...messagesRef.current, message];
     setMessages(messagesRef.current);
   }
+
+  async function fetchStatus(id: string): Promise<StatusResponse | null> {
+    try {
+      const response = await fetch(`/api/intake/status?conversationId=${id}`);
+      return response.ok ? ((await response.json()) as StatusResponse) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // A visitor who comes back after the owner approved their quote is shown the link straight away.
+  useEffect(() => {
+    const id = readSavedRequest();
+    if (id === null) return;
+    let cancelled = false;
+    void fetchStatus(id).then((status) => {
+      if (cancelled || status === null) return;
+      if (status.stage === "paid" || status.stage === "unknown") saveRequest(null);
+      else if (status.stage === "approved" || status.stage === "ready-to-pay") setEarlier(status);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Once a request is finished, keep checking on it so the payment link arrives in the chat.
+  useEffect(() => {
+    if (!done || conversationIdRef.current === null) return;
+    const id = conversationIdRef.current;
+    saveRequest(id);
+    let polls = 0;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      polls += 1;
+      if (polls > STATUS_POLL_LIMIT) return window.clearInterval(timer);
+      void fetchStatus(id).then((status) => {
+        if (status === null || !status.stage || status.stage === lastStageRef.current) return;
+        const stage = status.stage;
+        if (stage === "approved" && status.quoteUrl) {
+          push({ role: "assistant", content: "Good news: our team approved your quote.", link: { href: status.quoteUrl, label: "View your quote" } });
+        } else if (stage === "ready-to-pay" && status.payUrl) {
+          push({ role: "assistant", content: "Your order is ready for payment. Here is your secure payment link.", link: { href: status.payUrl, label: "Pay securely" } });
+        } else if (stage === "paid") {
+          push({ role: "assistant", content: "Payment received. Thank you! We'll be in touch with your final proof and timing." });
+          saveRequest(null);
+          window.clearInterval(timer);
+        } else {
+          return;
+        }
+        lastStageRef.current = stage;
+      });
+    }, STATUS_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [done]);
 
   function conversationId(): string {
     conversationIdRef.current ??= newConversationId();
@@ -193,6 +285,12 @@ export function IntakeChat() {
   }
 
   async function submit(text: string) {
+    // Contact details come first: hold the message until the form is filled in.
+    if (contactRef.current === null) {
+      setError(null);
+      setPendingText(text);
+      return;
+    }
     push({ role: "user", content: text });
     setBusy(true);
     setError(null);
@@ -208,7 +306,7 @@ export function IntakeChat() {
           itemPhotoAttached: itemPhotoRef.current !== null,
           ...(contactRef.current ? { contact: contactRef.current } : {}),
           messages: messagesRef.current
-            .filter((message) => message.image === undefined)
+            .filter((message) => message.image === undefined && message.link === undefined)
             .map(({ role, content }) => ({ role, content })),
         }),
       });
@@ -276,19 +374,34 @@ export function IntakeChat() {
       name: contactDraft.name.trim(),
       email: contactDraft.email.trim(),
       phone: contactDraft.phone.trim(),
+      zip: contactDraft.zip.trim(),
     };
     const phoneDigits = contact.phone.replace(/\D/g, "").length;
     if (contact.name === "" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) {
       setError("Please enter your name and a valid email address.");
       return;
     }
-    if (contact.phone !== "" && (phoneDigits < 10 || phoneDigits > 15)) {
-      setError("That phone number doesn't look right. Check it, or leave it blank.");
+    if (!/^\d{5}(-\d{4})?$/.test(contact.zip)) {
+      setError("Please enter a 5-digit ZIP code.");
+      return;
+    }
+    if (phoneDigits < 10 || phoneDigits > 15) {
+      setError("Please enter a phone number with its area code.");
       return;
     }
     contactRef.current = contact;
+    const text = pendingText ?? "I've added my contact details.";
+    setPendingText(null);
     setNeedsContact(false);
-    void submit("I've added my contact details.");
+    void submit(text);
+  }
+
+  /** Back from the contact form to the composer, with the held message restored. */
+  function onContactBack() {
+    if (pendingText !== null && logoRef.current === null) setDraft(pendingText);
+    setPendingText(null);
+    setNeedsContact(false);
+    setError(null);
   }
 
   async function onItemPhotoChosen(event: ChangeEvent<HTMLInputElement>) {
@@ -325,6 +438,25 @@ export function IntakeChat() {
 
   return (
     <>
+      {earlier && !started ? (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-strong bg-charcoal px-5 py-4 text-left text-sm">
+          <p className="font-semibold">
+            {earlier.stage === "ready-to-pay" ? "Welcome back. Your order is ready for payment." : "Welcome back. Your quote is ready."}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            {earlier.payUrl ? (
+              <a href={earlier.payUrl} className="flex h-10 items-center rounded-xl bg-lime px-4 font-semibold text-ink hover:bg-lime-deep">
+                Pay securely
+              </a>
+            ) : null}
+            {earlier.quoteUrl ? (
+              <a href={earlier.quoteUrl} className="font-semibold underline-offset-4 hover:underline">
+                View your quote
+              </a>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <div className="overflow-hidden rounded-2xl border border-line bg-charcoal shadow-[0_10px_40px_-12px_rgb(33_37_31/0.18)]">
         {started ? (
           <ol
@@ -351,7 +483,17 @@ export function IntakeChat() {
                     </figcaption>
                   </figure>
                 ) : (
-                  message.content
+                  <>
+                    {message.content}
+                    {message.link ? (
+                      <a
+                        href={message.link.href}
+                        className="mt-3 flex h-11 w-fit items-center rounded-xl bg-lime px-5 text-sm font-semibold text-ink hover:bg-lime-deep"
+                      >
+                        {message.link.label}
+                      </a>
+                    ) : null}
+                  </>
                 )}
               </li>
             ))}
@@ -394,10 +536,13 @@ export function IntakeChat() {
           </section>
         ) : null}
 
-        {needsContact && !done ? (
-          <form onSubmit={onContactSubmit} className={panelClass}>
-            <p className="font-semibold">Where should we send your quote?</p>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        {askContact ? (
+          <form onSubmit={onContactSubmit} className={started ? panelClass : "p-5 sm:px-6"}>
+            <p className="font-semibold">First, where should we send your quote?</p>
+            {pendingText !== null && logoName === null ? (
+              <p className="mt-1 text-sm text-slate">We&apos;ll pick up with your message right after: &ldquo;{pendingText}&rdquo;</p>
+            ) : null}
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5 text-sm text-slate">
                 Name
                 <Input
@@ -424,11 +569,25 @@ export function IntakeChat() {
                 />
               </label>
               <label className="flex flex-col gap-1.5 text-sm text-slate">
-                Mobile number (optional)
+                ZIP code
+                <Input
+                  value={contactDraft.zip}
+                  onChange={(event) => setContactDraft({ ...contactDraft, zip: event.target.value })}
+                  required
+                  inputMode="numeric"
+                  maxLength={10}
+                  autoComplete="postal-code"
+                  disabled={busy}
+                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-slate">
+                Mobile number
                 <Input
                   type="tel"
                   value={contactDraft.phone}
                   onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
+                  required
                   maxLength={30}
                   autoComplete="tel"
                   disabled={busy}
@@ -438,15 +597,15 @@ export function IntakeChat() {
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-4">
               <Button type="submit" size="xl" disabled={busy}>
-                {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Send my request"}
+                {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Start my quote"}
               </Button>
               <button
                 type="button"
-                onClick={() => setNeedsContact(false)}
+                onClick={onContactBack}
                 disabled={busy}
                 className="min-h-11 text-sm font-semibold underline-offset-4 hover:underline"
               >
-                I have more to add first
+                Back
               </button>
             </div>
           </form>
@@ -538,7 +697,7 @@ export function IntakeChat() {
         ) : null}
       </div>
 
-      {started ? null : (
+      {started || askContact ? null : (
         <ul aria-label="Suggested ways to start" className="mt-5 flex flex-wrap justify-center gap-2">
           {starterPrompts.map((prompt) => (
             <li key={prompt.label}>

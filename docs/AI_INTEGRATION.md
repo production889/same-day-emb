@@ -28,11 +28,15 @@ What exists now:
   cookie (`src/server/auth.ts`).
 - Approving sets the final price (price each, setup fee, shipping and tax), creates the customer's
   quote page at `/q/<token>` (`src/app/q/`), and emails the link to the customer through Resend.
-  The customer first approves the quote there and gives a company name (optional) and billing
-  address, saved on the quote. Payment opens only after that.
-  With `STRIPE_SECRET_KEY` set, the page then has a pay button that opens Stripe Checkout
-  (`src/server/stripe.ts`). Payment is confirmed by asking Stripe for the session status whenever
-  the quote is viewed (`src/server/payments.ts`); there is no webhook. No garments are ordered.
+  The chat asks for name, email, ZIP code and phone before the order questions.
+  Approving also readies the payment link, `/q/<token>/pay`, which never expires and opens Stripe
+  Checkout for the approved total (`src/server/stripe.ts`, needs `STRIPE_SECRET_KEY`). The link does
+  nothing until the owner clicks "Send payment link to customer" in the back office. That emails it,
+  shows it in the customer's chat (`/api/intake/status`), and adds a pay button to the quote page.
+  Stripe's page collects the billing address and an optional company name, saved on the quote once
+  paid. Payment is confirmed by asking Stripe for the session status when the quote, the back office
+  list, or the chat status is loaded (`src/server/payments.ts`); there is no webhook. The owner gets a
+  "Paid" email. A payment taken another way is recorded with "Mark as paid". No garments are ordered.
 - Both sides of every chat are saved with the quote and shown in the back office.
 - Conversation review (`src/server/ai/review.ts`, `/admin/review`): an AI reads the last 7 days of
   chats and reports unanswered questions, drop-off points and suggested guidance. Suggestions do

@@ -19,6 +19,8 @@ export interface CheckoutSession {
   status: "open" | "complete" | "expired" | null;
   paymentStatus: "paid" | "unpaid" | "no_payment_required" | null;
   amountTotalCents: number | null;
+  /** What the customer typed on Stripe's page. Present once they have paid. */
+  billing: { companyName: string | null; line1: string | null; line2: string | null; city: string | null; state: string | null; zip: string | null };
 }
 
 interface StripeSessionResponse {
@@ -27,7 +29,16 @@ interface StripeSessionResponse {
   status?: CheckoutSession["status"];
   payment_status?: CheckoutSession["paymentStatus"];
   amount_total?: number | null;
+  customer_details?: {
+    address?: { line1?: string | null; line2?: string | null; city?: string | null; state?: string | null; postal_code?: string | null } | null;
+  } | null;
+  custom_fields?: Array<{ key?: string; text?: { value?: string | null } | null }> | null;
 }
+
+const short = (value: string | null | undefined): string | null => {
+  const text = (value ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  return text === "" ? null : text;
+};
 
 export function isStripeConfigured(): boolean {
   return Boolean(process.env.STRIPE_SECRET_KEY);
@@ -35,6 +46,13 @@ export function isStripeConfigured(): boolean {
 
 function toCents(dollars: number): number {
   return Math.round(dollars * 100);
+}
+
+/** Thrown when Stripe answers with an error status, so a caller can react to the status. */
+class StripeStatusError extends Error {
+  constructor(readonly status: number) {
+    super(`Stripe request failed with status ${status}`);
+  }
 }
 
 async function stripeRequest(url: string, body?: URLSearchParams): Promise<CheckoutSession> {
@@ -49,7 +67,7 @@ async function stripeRequest(url: string, body?: URLSearchParams): Promise<Check
   });
   if (!response.ok) {
     // Status only: Stripe's error body can repeat request details.
-    throw new Error(`Stripe request failed with status ${response.status}`);
+    throw new StripeStatusError(response.status);
   }
   const data = (await response.json()) as StripeSessionResponse;
   if (!data.id) throw new Error("Stripe response had no session id");
@@ -59,6 +77,14 @@ async function stripeRequest(url: string, body?: URLSearchParams): Promise<Check
     status: data.status ?? null,
     paymentStatus: data.payment_status ?? null,
     amountTotalCents: data.amount_total ?? null,
+    billing: {
+      companyName: short(data.custom_fields?.find((field) => field.key === "company")?.text?.value),
+      line1: short(data.customer_details?.address?.line1),
+      line2: short(data.customer_details?.address?.line2),
+      city: short(data.customer_details?.address?.city),
+      state: short(data.customer_details?.address?.state),
+      zip: short(data.customer_details?.address?.postal_code),
+    },
   };
 }
 
@@ -95,7 +121,25 @@ export async function createCheckoutSession(quote: QuoteRow): Promise<CheckoutSe
     body.set(`line_items[${index}][price_data][unit_amount]`, String(item.unitCents));
     body.set(`line_items[${index}][price_data][product_data][name]`, item.name);
   });
-  return stripeRequest(sessionsUrl(), body);
+  // Stripe's page asks for the billing address and, optionally, a company name, so the customer has
+  // nothing to fill in on this site before paying.
+  const withDetails = new URLSearchParams(body);
+  withDetails.set("billing_address_collection", "required");
+  withDetails.set("custom_fields[0][key]", "company");
+  withDetails.set("custom_fields[0][label][type]", "custom");
+  withDetails.set("custom_fields[0][label][custom]", "Company name");
+  withDetails.set("custom_fields[0][type]", "text");
+  withDetails.set("custom_fields[0][optional]", "true");
+  try {
+    return await stripeRequest(sessionsUrl(), withDetails);
+  } catch (error) {
+    // If Stripe rejects the extra fields, taking the payment matters more than collecting them.
+    if (error instanceof StripeStatusError && error.status === 400) {
+      console.error("checkout with billing fields was rejected; retrying without them");
+      return stripeRequest(sessionsUrl(), body);
+    }
+    throw error;
+  }
 }
 
 export async function getCheckoutSession(sessionId: string): Promise<CheckoutSession> {

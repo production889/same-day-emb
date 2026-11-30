@@ -32,7 +32,8 @@ describe("functional test isolation", () => {
     expect(env.OPENAI_API_KEY).not.toBe("real");
     expect(env.OPENAI_BASE_URL).toBe("http://127.0.0.1:4010/v1");
     expect(env.RESEND_BASE_URL).toBe("http://127.0.0.1:4010");
-    expect(env.STRIPE_SECRET_KEY).toBeUndefined();
+    expect(env.STRIPE_SECRET_KEY).not.toBe("real");
+    expect(env.STRIPE_BASE_URL).toBe("http://127.0.0.1:4010");
     expect(Object.values(env).join(" ")).not.toContain("postgres://prod");
   });
 });

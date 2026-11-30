@@ -2,21 +2,17 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { getLatestMockup, getQuoteByToken } from "@/server/db";
 import { syncPayment } from "@/server/payments";
 import { isStripeConfigured } from "@/server/stripe";
 
-import { acceptQuoteAction, payAction } from "./actions";
+import { payAction } from "./actions";
 
 export const metadata: Metadata = { title: "Your quote", robots: { index: false, follow: false } };
 
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/;
-const fieldClass = "h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
-const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
 const ERRORS: Record<string, string> = {
   pay: "We couldn't open the payment page just now. Please try again in a minute, or reply to your quote email.",
-  details: "Please check your billing address. We need a street address, city, 2-letter state and a 5-digit ZIP code.",
   busy: "Too many tries in a short time. Please wait a few minutes and try again.",
 };
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -34,16 +30,16 @@ export default async function CustomerQuotePage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ error?: string; paid?: string; approved?: string; edit?: string }>;
+  searchParams: Promise<{ error?: string; paid?: string }>;
 }) {
   const { token } = await params;
   const found = TOKEN_PATTERN.test(token) ? await getQuoteByToken(token) : null;
   if (found === null) notFound();
   const quote = await syncPayment(found);
 
-  const { error, paid, approved, edit } = await searchParams;
-  const accepted = quote.customer_accepted_at !== null;
-  const showDetailsForm = quote.status === "approved" && (!accepted || edit === "1");
+  const { error, paid } = await searchParams;
+  const linkSent = quote.payment_link_sent_at !== null;
+  const hasBilling = quote.billing_line1 !== null;
   const hasPreview = (await getLatestMockup(quote.id)) !== null;
   const isPaid = quote.status === "paid";
   const neededBy = calendarDay(quote.requested_date);
@@ -77,12 +73,6 @@ export default async function CustomerQuotePage({
           {ERRORS[error] ?? ERRORS.pay}
         </p>
       ) : null}
-      {approved && accepted && !isPaid && !error ? (
-        <p role="status" className="mt-8 rounded-xl border border-lime px-5 py-4 font-semibold text-lime">
-          Quote approved. Your details are saved.
-        </p>
-      ) : null}
-
       {hasPreview ? (
         <figure className="mt-8">
           {/* Served by this site for this quote only; next/image adds nothing here. */}
@@ -148,42 +138,9 @@ export default async function CustomerQuotePage({
           </div>
         </dl>
 
-        {isPaid ? null : showDetailsForm ? (
-          <form action={acceptQuoteAction} className="mt-6 border-t border-line pt-6">
-            <input type="hidden" name="token" value={token} />
-            <h3 className="text-lg font-semibold">Approve this quote</h3>
-            <p className="mt-2 text-sm text-slate">Add your billing details to approve. Payment comes next.</p>
-            <div className="mt-4 grid gap-4 sm:grid-cols-6">
-              <label className={`${labelClass} sm:col-span-6`}>
-                Company name (optional)
-                <Input name="companyName" defaultValue={quote.company_name ?? ""} maxLength={120} autoComplete="organization" className={fieldClass} />
-              </label>
-              <label className={`${labelClass} sm:col-span-4`}>
-                Billing street address
-                <Input name="line1" defaultValue={quote.billing_line1 ?? ""} required minLength={3} maxLength={120} autoComplete="billing address-line1" className={fieldClass} />
-              </label>
-              <label className={`${labelClass} sm:col-span-2`}>
-                Suite or unit (optional)
-                <Input name="line2" defaultValue={quote.billing_line2 ?? ""} maxLength={120} autoComplete="billing address-line2" className={fieldClass} />
-              </label>
-              <label className={`${labelClass} sm:col-span-3`}>
-                City
-                <Input name="city" defaultValue={quote.billing_city ?? ""} required minLength={2} maxLength={80} autoComplete="billing address-level2" className={fieldClass} />
-              </label>
-              <label className={`${labelClass} sm:col-span-1`}>
-                State
-                <Input name="state" defaultValue={quote.billing_state ?? ""} required minLength={2} maxLength={2} placeholder="CA" autoComplete="billing address-level1" className={`${fieldClass} uppercase`} />
-              </label>
-              <label className={`${labelClass} sm:col-span-2`}>
-                ZIP code
-                <Input name="zip" defaultValue={quote.billing_zip ?? ""} required inputMode="numeric" maxLength={10} autoComplete="billing postal-code" className={fieldClass} />
-              </label>
-            </div>
-            <Button type="submit" size="xl" className="mt-6">
-              {accepted ? "Save details" : "Approve quote"}
-            </Button>
-          </form>
-        ) : !accepted ? null : isStripeConfigured() ? (
+        {isPaid ? null : !linkSent ? (
+          <p className="mt-6 text-slate">Your secure payment link is on its way. We&apos;ll email it to you shortly.</p>
+        ) : isStripeConfigured() ? (
           <form action={payAction} className="mt-6">
             <input type="hidden" name="token" value={token} />
             <Button type="submit" size="xl">
@@ -192,22 +149,17 @@ export default async function CustomerQuotePage({
             <p className="mt-3 text-sm text-slate">You&apos;ll pay on Stripe&apos;s secure page. We never see your card number.</p>
           </form>
         ) : (
-          <p className="mt-6 text-slate">Thanks for approving. We&apos;ll email you payment details shortly.</p>
+          <p className="mt-6 text-slate">We&apos;ll email you payment details shortly.</p>
         )}
-        {accepted && !showDetailsForm ? (
+        {hasBilling ? (
           <div className="mt-6 border-t border-line pt-5 text-sm text-slate">
             <p className="font-semibold text-foreground">Billing details</p>
             {quote.company_name ? <p className="mt-1">{quote.company_name}</p> : null}
             <p className="mt-1">
               {[quote.billing_line1, quote.billing_line2].filter(Boolean).join(", ")}
               <br />
-              {quote.billing_city}, {quote.billing_state} {quote.billing_zip}
+              {[quote.billing_city, [quote.billing_state, quote.billing_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")}
             </p>
-            {isPaid ? null : (
-              <a href={`/q/${token}?edit=1`} className="mt-2 inline-block font-semibold text-lime hover:underline">
-                Edit details
-              </a>
-            )}
           </div>
         ) : null}
       </section>

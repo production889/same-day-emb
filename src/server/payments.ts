@@ -1,7 +1,30 @@
 import "server-only";
 
-import { getQuote, markQuotePaid, setStripeSession, type QuoteRow } from "./db";
-import { createCheckoutSession, getCheckoutSession, isStripeConfigured } from "./stripe";
+import { getQuote, listQuotesAwaitingPayment, markQuotePaid, saveBillingFromPayment, setStripeSession, type QuoteRow } from "./db";
+import { sendOwnerPaidEmail } from "./notify";
+import { createCheckoutSession, getCheckoutSession, isStripeConfigured, type CheckoutSession } from "./stripe";
+
+/** Records a paid checkout: status, billing details from Stripe's page, and one alert to the owner. */
+async function recordPayment(quote: QuoteRow, session: CheckoutSession): Promise<void> {
+  const first = await markQuotePaid(quote.id, (session.amountTotalCents ?? 0) / 100);
+  if (!first) return;
+  try {
+    const { companyName, line1, line2, city, state, zip } = session.billing;
+    await saveBillingFromPayment(quote.id, {
+      ...(companyName ? { companyName } : {}),
+      ...(line1 ? { line1 } : {}),
+      ...(line2 ? { line2 } : {}),
+      ...(city ? { city } : {}),
+      ...(state ? { state } : {}),
+      ...(zip ? { zip } : {}),
+    });
+    const paid = await getQuote(quote.id);
+    if (paid !== null) await sendOwnerPaidEmail(paid);
+  } catch (error) {
+    // The payment is already recorded. A failed follow-up must not hide that from the customer.
+    console.error("after-payment step failed:", error instanceof Error ? error.name : "unknown error");
+  }
+}
 
 /**
  * Asks Stripe whether the quote's checkout was paid and records it if so.
@@ -13,13 +36,27 @@ export async function syncPayment(quote: QuoteRow): Promise<QuoteRow> {
   try {
     const session = await getCheckoutSession(quote.stripe_session_id);
     if (session.status === "complete" && session.paymentStatus === "paid") {
-      await markQuotePaid(quote.id, (session.amountTotalCents ?? 0) / 100);
+      await recordPayment(quote, session);
       return (await getQuote(quote.id)) ?? quote;
     }
   } catch (error) {
     console.error("payment check failed:", error instanceof Error ? error.message : "unknown error");
   }
   return quote;
+}
+
+/**
+ * Checks the most recent unpaid checkouts, so the back office list is right without opening each quote.
+ * Capped, because each check is one request to Stripe.
+ */
+export async function syncRecentPayments(limit = 8): Promise<void> {
+  if (!isStripeConfigured()) return;
+  try {
+    const waiting = await listQuotesAwaitingPayment(limit);
+    await Promise.all(waiting.map((quote) => syncPayment(quote)));
+  } catch (error) {
+    console.error("payment sweep failed:", error instanceof Error ? error.message : "unknown error");
+  }
 }
 
 /** Returns the Stripe page to send the customer to, reusing a checkout that is still open. */
@@ -29,7 +66,7 @@ export async function checkoutUrlFor(quote: QuoteRow): Promise<string | null> {
     const existing = await getCheckoutSession(quote.stripe_session_id);
     if (existing.status === "open" && existing.url) return existing.url;
     if (existing.status === "complete" && existing.paymentStatus === "paid") {
-      await markQuotePaid(quote.id, (existing.amountTotalCents ?? 0) / 100);
+      await recordPayment(quote, existing);
       return null;
     }
   }

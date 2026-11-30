@@ -22,6 +22,7 @@ export const LIMITS = {
   mockup: { bucket: "mockup", perVisitor: { max: 10, windowSeconds: 3_600 }, dailyCeiling: 300 },
   signIn: { bucket: "sign-in", perVisitor: { max: 5, windowSeconds: 900 }, dailyCeiling: 200 },
   pay: { bucket: "pay", perVisitor: { max: 10, windowSeconds: 600 }, dailyCeiling: 1_000 },
+  quoteStatus: { bucket: "quote-status", perVisitor: { max: 20, windowSeconds: 60 }, dailyCeiling: 50_000 },
 } as const satisfies Record<string, Limit>;
 
 export function clientKey(headers: Headers): string {
