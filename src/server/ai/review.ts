@@ -2,7 +2,9 @@ import "server-only";
 
 import { z } from "zod";
 
+import { readTextUsage } from "@/domain/api-cost";
 import { createReview, listChatsForReview, type NewSuggestion } from "@/server/db";
+import { recordTextUsage } from "@/server/usage";
 
 import { describeOpenAiError } from "./intake-agent";
 
@@ -105,6 +107,7 @@ export async function runConversationReview(): Promise<ReviewResult | null> {
   if (!response.ok) throw new Error(await describeOpenAiError(response));
 
   const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string | null } }> };
+  await recordTextUsage("review", null, process.env.OPENAI_MODEL ?? "gpt-6-luna", readTextUsage(payload));
   const raw = payload.choices?.[0]?.message?.content;
   if (!raw) throw new Error("Empty review response");
   const parsed = responseSchema.safeParse(JSON.parse(raw));

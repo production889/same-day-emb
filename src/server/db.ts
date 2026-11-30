@@ -119,6 +119,22 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL,
   PRIMARY KEY (bucket, key, window_start)
 );
+-- One row per call to OpenAI. quote_id has no foreign key on purpose: the spend stays on record when a
+-- request is deleted.
+CREATE TABLE IF NOT EXISTS api_usage (
+  id BIGSERIAL PRIMARY KEY,
+  quote_id UUID,
+  kind TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+  image_input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd DOUBLE PRECISION,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS api_usage_quote ON api_usage (quote_id);
+CREATE INDEX IF NOT EXISTS api_usage_created ON api_usage (created_at);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
@@ -748,4 +764,125 @@ export async function listActiveGuidance(): Promise<SuggestionRow[]> {
       WHERE status = 'approved' ORDER BY decided_at DESC LIMIT 30`,
   );
   return result.rows;
+}
+
+// ---------------------------------------------------------------------------
+// API spend
+// ---------------------------------------------------------------------------
+
+export const API_USAGE_KINDS = ["chat", "mockup", "review"] as const;
+export type ApiUsageKind = (typeof API_USAGE_KINDS)[number];
+
+export interface NewApiUsage {
+  quoteId: string | null;
+  kind: ApiUsageKind;
+  model: string;
+  inputTokens: number;
+  cachedInputTokens: number;
+  imageInputTokens: number;
+  outputTokens: number;
+  /** Null when there is no price for the model, so the call is counted but not costed. */
+  costUsd: number | null;
+}
+
+export async function insertApiUsage(usage: NewApiUsage): Promise<void> {
+  await (await pool()).query(
+    `INSERT INTO api_usage (quote_id, kind, model, input_tokens, cached_input_tokens, image_input_tokens, output_tokens, cost_usd)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [usage.quoteId, usage.kind, usage.model, usage.inputTokens, usage.cachedInputTokens, usage.imageInputTokens, usage.outputTokens, usage.costUsd],
+  );
+}
+
+export interface SpendLine {
+  kind: ApiUsageKind;
+  calls: number;
+  cost: number;
+  /** Calls with no price on file. Their cost is not in the total. */
+  unpriced: number;
+}
+
+const spendLines = (rows: Array<{ kind: string; calls: number; cost: number; unpriced: number }>): SpendLine[] =>
+  API_USAGE_KINDS.map((kind) => {
+    const row = rows.find((candidate) => candidate.kind === kind);
+    return { kind, calls: row?.calls ?? 0, cost: row?.cost ?? 0, unpriced: row?.unpriced ?? 0 };
+  });
+
+const SPEND_BY_KIND = `kind, count(*)::int AS calls, COALESCE(sum(cost_usd), 0)::float8 AS cost,
+  count(*) FILTER (WHERE cost_usd IS NULL)::int AS unpriced`;
+
+/** What one request has cost so far, by kind of call. */
+export async function getQuoteSpend(quoteId: string): Promise<SpendLine[]> {
+  const result = await (await pool()).query<{ kind: string; calls: number; cost: number; unpriced: number }>(
+    `SELECT ${SPEND_BY_KIND} FROM api_usage WHERE quote_id = $1 GROUP BY kind`,
+    [quoteId],
+  );
+  return spendLines(result.rows);
+}
+
+export interface SpendPeriod {
+  label: string;
+  lines: SpendLine[];
+}
+
+export interface SpendSummary {
+  periods: SpendPeriod[];
+  /** Requests that used the API in the last 30 days, and how many of those were paid. */
+  requests30: number;
+  /** API cost in the last 30 days of calls tied to a request (reviews are not tied to one). */
+  requestCost30: number;
+  paid30: number;
+  /** API cost in the last 30 days of the requests that ended up paid. */
+  paidCost30: number;
+  recent: Array<{ quoteId: string; title: string | null; customer: string | null; status: string | null; calls: number; cost: number; lastUsed: string }>;
+}
+
+/** Totals for the spend page. "Today" is the shop's day in Pacific time. */
+export async function getSpendSummary(): Promise<SpendSummary> {
+  const db = await pool();
+  const windows: Array<[string, string]> = [
+    ["Today", "created_at >= (date_trunc('day', now() AT TIME ZONE 'America/Los_Angeles') AT TIME ZONE 'America/Los_Angeles')"],
+    ["Last 7 days", "created_at >= now() - interval '7 days'"],
+    ["Last 30 days", "created_at >= now() - interval '30 days'"],
+    ["All time", "TRUE"],
+  ];
+  const periods: SpendPeriod[] = [];
+  for (const [label, where] of windows) {
+    const result = await db.query<{ kind: string; calls: number; cost: number; unpriced: number }>(
+      `SELECT ${SPEND_BY_KIND} FROM api_usage WHERE ${where} GROUP BY kind`,
+    );
+    periods.push({ label, lines: spendLines(result.rows) });
+  }
+  const perRequest = await db.query<{ requests: number; request_cost: number; paid: number; paid_cost: number }>(
+    `SELECT count(*)::int AS requests, COALESCE(sum(u.cost), 0)::float8 AS request_cost,
+       count(*) FILTER (WHERE q.status = 'paid')::int AS paid,
+       COALESCE(sum(u.cost) FILTER (WHERE q.status = 'paid'), 0)::float8 AS paid_cost
+     FROM (SELECT quote_id, sum(cost_usd) AS cost FROM api_usage
+           WHERE quote_id IS NOT NULL AND created_at >= now() - interval '30 days' GROUP BY quote_id) u
+     LEFT JOIN quotes q ON q.id = u.quote_id`,
+  );
+  const recent = await db.query<{ quote_id: string; product: string | null; quantity: number | null; customer_name: string | null; status: string | null; calls: number; cost: number; last_used: string }>(
+    `SELECT u.quote_id, q.product, q.quantity, q.customer_name, q.status, u.calls, u.cost, u.last_used
+     FROM (SELECT quote_id, count(*)::int AS calls, COALESCE(sum(cost_usd), 0)::float8 AS cost,
+             to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS last_used, max(created_at) AS latest
+           FROM api_usage WHERE quote_id IS NOT NULL GROUP BY quote_id) u
+     LEFT JOIN quotes q ON q.id = u.quote_id
+     ORDER BY u.latest DESC LIMIT 25`,
+  );
+  const totals = perRequest.rows[0];
+  return {
+    periods,
+    requests30: totals?.requests ?? 0,
+    requestCost30: totals?.request_cost ?? 0,
+    paid30: totals?.paid ?? 0,
+    paidCost30: totals?.paid_cost ?? 0,
+    recent: recent.rows.map((row) => ({
+      quoteId: row.quote_id,
+      title: row.product ? `${row.quantity ?? ""} ${row.product}`.trim() : null,
+      customer: row.customer_name,
+      status: row.status,
+      calls: row.calls,
+      cost: row.cost,
+      lastUsed: row.last_used,
+    })),
+  };
 }

@@ -1,7 +1,9 @@
 import "server-only";
 
 import type { ProductCategory } from "@/config/pricing";
+import { readImageUsage } from "@/domain/api-cost";
 import type { DecorationMethod } from "@/domain/project";
+import { recordImageUsage } from "@/server/usage";
 
 import { describeOpenAiError } from "./intake-agent";
 
@@ -76,7 +78,13 @@ export function buildMockupPrompt(spec: MockupSpec): string {
  * Returns the generated image as base64 (JPEG). For a customer-item spec, pass the photo of
  * their item (JPEG, base64); it goes to the image model ahead of the logo.
  */
-export async function generateMockup(logoPngBase64: string, spec: MockupSpec, itemJpegBase64?: string): Promise<string> {
+export async function generateMockup(
+  logoPngBase64: string,
+  spec: MockupSpec,
+  itemJpegBase64?: string,
+  /** The request this preview belongs to, for the spend page. */
+  quoteId: string | null = null,
+): Promise<string> {
   if (spec.kind === "customer-item" && !itemJpegBase64) throw new Error("Item photo is required for a customer-item preview");
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
@@ -106,6 +114,8 @@ export async function generateMockup(logoPngBase64: string, spec: MockupSpec, it
   if (!response.ok) throw new Error(await describeOpenAiError(response));
 
   const payload = (await response.json()) as { data?: Array<{ b64_json?: string }> };
+  // OpenAI has charged for this call whatever happens next, so record it first.
+  await recordImageUsage(quoteId, model ?? "OpenAI default image model", readImageUsage(payload));
   const image = payload.data?.[0]?.b64_json;
   if (!image || !/^[A-Za-z0-9+/=]+$/.test(image)) throw new Error("Image response was empty or malformed");
   return image;

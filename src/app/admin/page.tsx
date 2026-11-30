@@ -38,6 +38,9 @@ export default async function AdminQuotesPage({ searchParams }: { searchParams: 
           <Link href="/admin/review" className={buttonVariants({ size: "md", variant: "outline" })}>
             Conversation review
           </Link>
+          <Link href="/admin/spend" className={buttonVariants({ size: "md", variant: "outline" })}>
+            API spend
+          </Link>
           <form action={signOutAction}>
             <Button type="submit" variant="outline" size="md">
               Sign out

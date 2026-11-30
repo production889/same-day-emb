@@ -6,7 +6,7 @@ import { z } from "zod";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { requireAdmin } from "@/server/auth";
-import { getGarmentOrder, getQuote, listQuoteFiles } from "@/server/db";
+import { getGarmentOrder, getQuote, getQuoteSpend, listQuoteFiles } from "@/server/db";
 import { isCustomerEmailConfigured } from "@/server/notify";
 import { syncPayment } from "@/server/payments";
 import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
@@ -21,7 +21,7 @@ import {
   sendPaymentLinkAction,
   updateContactAction,
 } from "../../actions";
-import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
+import { STATUS_BADGE_CLASSES, STATUS_LABELS, apiCost, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
 
@@ -70,7 +70,8 @@ export default async function AdminQuotePage({
   const noticeText = notice ? NOTICES[notice] : undefined;
   const customerLink = quote.public_token ? customerQuoteUrl(quote.public_token) : null;
   const stripeOn = isStripeConfigured();
-  const [files, order] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id)]);
+  const [files, order, spend] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id)]);
+  const spendCalls = spend.reduce((sum, line) => sum + line.calls, 0);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
   const itemPhoto = files.find((file) => file.kind === "item");
@@ -400,6 +401,35 @@ export default async function AdminQuotePage({
             ) : (
               <p className="mt-4 text-slate">The chat isn&apos;t finished, so there is nothing to approve yet.</p>
             )}
+          </section>
+
+          <section aria-labelledby="spend-heading" className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="spend-heading" className="text-lg font-semibold">
+                AI cost of this request
+              </h2>
+              <p className="text-lg font-semibold">{apiCost(spend.reduce((sum, line) => sum + line.cost, 0))}</p>
+            </div>
+            {spendCalls === 0 ? (
+              <p className="mt-3 text-sm text-slate">Nothing recorded. This request is from before costs were tracked.</p>
+            ) : (
+              <dl className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
+                {spend
+                  .filter((line) => line.calls > 0)
+                  .map((line) => (
+                    <div key={line.kind} className="contents">
+                      <dt className={termClass}>
+                        {line.kind === "chat" ? "Chat replies" : line.kind === "mockup" ? "Logo previews" : "Reviews"} ({line.calls})
+                        {line.unpriced > 0 ? `, ${line.unpriced} not priced` : ""}
+                      </dt>
+                      <dd className="text-right font-semibold">{apiCost(line.cost)}</dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
+            <p className="mt-3 text-sm text-slate">
+              An estimate from OpenAI&apos;s reported usage. <Link href="/admin/spend" className="font-semibold text-lime hover:underline">All API spend</Link>
+            </p>
           </section>
 
           <section aria-labelledby="order-heading" className={cardClass}>

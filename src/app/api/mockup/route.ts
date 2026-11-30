@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
     if ((await countMockups(conversationId)) >= MAX_MOCKUPS_PER_CHAT) {
       return fail("That's the limit for previews in one chat. Our team will send a final proof with your quote.", 429);
     }
-    const mockupBase64 = await generateMockup(logoImage.base64, spec, itemImage?.base64);
+    const mockupBase64 = await generateMockup(logoImage.base64, spec, itemImage?.base64, conversationId);
     await saveMockupFiles(conversationId, logoImage.bytes, Buffer.from(mockupBase64, "base64"), itemImage?.bytes ?? null);
     return NextResponse.json({ image: `data:image/jpeg;base64,${mockupBase64}` });
   } catch (error) {

@@ -37,6 +37,11 @@ What exists now:
   paid. Payment is confirmed by asking Stripe for the session status when the quote, the back office
   list, or the chat status is loaded (`src/server/payments.ts`); there is no webhook. The owner gets a
   "Paid" email. A payment taken another way is recorded with "Mark as paid". No garments are ordered.
+- API spend (`/admin/spend`, `src/server/usage.ts`): every OpenAI call is recorded in `api_usage` with
+  the token counts OpenAI reports and an estimated cost from the prices in `src/config/api-rates.ts`.
+  The quote page shows what that request cost. When OpenAI changes a price or the model changes, update
+  that file. The image model is not named (OpenAI's default is used), so preview costs assume the
+  GPT Image 2 family rates. Stripe fees, email and hosting are not tracked.
 - Both sides of every chat are saved with the quote and shown in the back office.
 - Conversation review (`src/server/ai/review.ts`, `/admin/review`): an AI reads the last 7 days of
   chats and reports unanswered questions, drop-off points and suggested guidance. Suggestions do
