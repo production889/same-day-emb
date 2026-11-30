@@ -67,6 +67,7 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS stripe_session_id TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_note TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS payment_link_sent_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS company_name TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line1 TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line2 TEXT;
@@ -379,6 +380,8 @@ export interface QuoteRow {
   billing_zip: string | null;
   /** When the customer approved the quote and gave their billing details. */
   customer_accepted_at: string | null;
+  /** When the owner released the payment link to the customer. Null means the customer cannot pay yet. */
+  payment_link_sent_at: string | null;
 }
 
 export interface BillingDetails {
@@ -414,6 +417,7 @@ const QUOTE_COLUMNS = `
   public_token, stripe_session_id, amount_paid, paid_note, transcript,
   company_name, billing_line1, billing_line2, billing_city, billing_state, billing_zip,
   to_char(customer_accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS customer_accepted_at,
+  to_char(payment_link_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS payment_link_sent_at,
   to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
   to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS paid_at,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
@@ -548,11 +552,42 @@ export async function setStripeSession(id: string, sessionId: string): Promise<v
 }
 
 /** Marks an approved quote as paid. Safe to call more than once. */
-export async function markQuotePaid(id: string, amountPaid: number): Promise<void> {
-  await (await pool()).query(
+/** Records a Stripe payment. Returns true only the first time, so follow-up alerts are sent once. */
+export async function markQuotePaid(id: string, amountPaid: number): Promise<boolean> {
+  const result = await (await pool()).query(
     "UPDATE quotes SET status = 'paid', paid_at = now(), updated_at = now(), amount_paid = $2 WHERE id = $1 AND status = 'approved'",
     [id, amountPaid],
   );
+  return result.rowCount === 1;
+}
+
+/** The owner releases the payment link. The first release time is kept when it is sent again. */
+export async function markPaymentLinkSent(id: string): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET payment_link_sent_at = COALESCE(payment_link_sent_at, now()), updated_at = now() WHERE id = $1 AND status = 'approved'",
+    [id],
+  );
+  return result.rowCount === 1;
+}
+
+/** Billing details the customer typed on Stripe's payment page. Only fills in what Stripe returned. */
+export async function saveBillingFromPayment(id: string, billing: Partial<BillingDetails>): Promise<void> {
+  await (await pool()).query(
+    `UPDATE quotes SET company_name = COALESCE($2, company_name), billing_line1 = COALESCE($3, billing_line1),
+       billing_line2 = COALESCE($4, billing_line2), billing_city = COALESCE($5, billing_city),
+       billing_state = COALESCE($6, billing_state), billing_zip = COALESCE($7, billing_zip), updated_at = now()
+     WHERE id = $1`,
+    [id, billing.companyName ?? null, billing.line1 ?? null, billing.line2 ?? null, billing.city ?? null, billing.state ?? null, billing.zip ?? null],
+  );
+}
+
+/** Approved quotes with a Stripe checkout that may have been paid since we last looked. Newest first. */
+export async function listQuotesAwaitingPayment(limit: number): Promise<QuoteRow[]> {
+  const result = await (await pool()).query<QuoteRow>(
+    `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE status = 'approved' AND stripe_session_id IS NOT NULL ORDER BY updated_at DESC LIMIT $1`,
+    [limit],
+  );
+  return result.rows;
 }
 
 /**

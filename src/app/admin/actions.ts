@@ -7,9 +7,10 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
-import { sendCustomerQuoteEmail } from "@/server/notify";
+import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
+import { isStripeConfigured } from "@/server/stripe";
 
 const quoteId = z.uuid();
 const approvalSchema = z.object({
@@ -97,6 +98,28 @@ export async function updateContactAction(formData: FormData): Promise<void> {
   const { id, name, email, phone } = parsed.data;
   await updateQuoteContact(id, { name: name || null, email: email || null, phone: phone || null });
   redirect(`/admin/quotes/${id}?notice=contact-saved`);
+}
+
+/**
+ * The owner's go-ahead on payment: releases the payment link (it starts working, and shows in the
+ * customer's chat and on their quote page) and emails it to the customer.
+ */
+export async function sendPaymentLinkAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  if (!isStripeConfigured()) redirect(`/admin/quotes/${id.data}?error=stripe`);
+  const quote = await getQuote(id.data);
+  if (quote === null || quote.status !== "approved" || !(await markPaymentLinkSent(quote.id))) {
+    redirect(`/admin/quotes/${id.data}?error=state`);
+  }
+  let emailed = false;
+  try {
+    emailed = await sendCustomerPaymentLinkEmail(quote);
+  } catch (error) {
+    console.error("payment link email failed:", error instanceof Error ? error.name : "unknown error");
+  }
+  redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "link-sent" : "link-released"}`);
 }
 
 /** Sends the quote email again, for an approved quote that has not been paid. */

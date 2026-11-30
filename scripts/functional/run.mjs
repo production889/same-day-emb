@@ -82,57 +82,76 @@ try {
   check("unfinished chat is saved as in progress", (await row())?.status === "in-progress");
   check("no owner alert before contact details", standIns.emails.length === 0);
 
-  const bad = await turn({ contact: { name: "Test Person", email: "not-an-email", phone: "" } });
-  check("an invalid email is rejected", bad.status === 400);
+  const contact = { name: "Test Person", email: "person@example.test", phone: "(909) 555-0100", zip: "92373" };
+  check("an invalid email is rejected", (await turn({ contact: { ...contact, email: "not-an-email" } })).status === 400);
+  check("a missing ZIP code is rejected", (await turn({ contact: { ...contact, zip: "" } })).status === 400);
+  check("a missing phone number is rejected", (await turn({ contact: { ...contact, phone: "" } })).status === 400);
 
-  const done = await turn({ contact: { name: "Test Person", email: "person@example.test", phone: "" } });
+  const done = await turn({ contact });
   const doneBody = await done.json();
   check("request completes with contact details", done.status === 200 && doneBody.complete === true);
   const saved = await row();
   check("quote is saved awaiting approval with the email", saved?.status === "awaiting-approval" && saved?.customer_email === "person@example.test");
+  const savedZip = (await database.query("SELECT destination_zip, customer_phone FROM quotes WHERE id = $1", [conversationId])).rows[0];
+  check("the ZIP code and phone from the contact form are saved", savedZip?.destination_zip === "92373" && savedZip?.customer_phone === "(909) 555-0100");
   check("the conversation is saved", Array.isArray(saved?.transcript) && saved.transcript.length >= 2);
   check("one owner alert went to the stand-in, to the test address", standIns.emails.length === 1 && standIns.emails[0].to?.[0] === "owner@example.test");
   check("the back office requires sign-in", (await fetch(`${origin}/admin`, { redirect: "manual" })).status !== 200);
 
-  // Stand in for the owner's approval, then submit the customer's billing form the way a browser without
-  // JavaScript would: a plain form post carrying the server action's id from the page.
+  const status = async () => (await fetch(`${origin}/api/intake/status?conversationId=${conversationId}`)).json();
+  check("the chat sees the request as under review, with no links", (await status()).stage === "reviewing" && (await status()).payUrl === null);
+
+  // Stand in for the owner approving a price in the back office.
   const token = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
   await database.query(
     `UPDATE quotes SET status = 'approved', public_token = $2, final_per_piece = 12, final_setup_fee = 0,
        other_charges = 0, final_total = 600, decided_at = now() WHERE id = $1`,
     [conversationId, token],
   );
-  const submitBilling = async (line1) => {
-    const page = await (await fetch(`${origin}/q/${token}${line1 === "1 Test Street" ? "" : "?edit=1"}`)).text();
-    const actionField = [...page.matchAll(/name="(\$ACTION_ID_[0-9a-f]+)"/g)].map((match) => match[1])[0];
-    if (!actionField) throw new Error("The billing form was not found on the customer page.");
-    const form = new FormData();
-    form.set(actionField, "");
-    for (const [key, value] of Object.entries({ token, companyName: "", line1, line2: "", city: "Redlands", state: "ca", zip: "92373" })) {
-      form.set(key, value);
-    }
-    return fetch(`${origin}/q/${token}`, { method: "POST", body: form, redirect: "manual" });
-  };
-  const emailsBefore = standIns.emails.length;
-  await submitBilling("1 Test Street");
-  const accepted = (await database.query("SELECT customer_accepted_at, billing_line1 FROM quotes WHERE id = $1", [conversationId])).rows[0];
-  check("the customer's billing details are saved", accepted?.customer_accepted_at !== null && accepted?.billing_line1 === "1 Test Street");
-  const billingEmail = standIns.emails[emailsBefore];
+  const follow = (path) => fetch(`${origin}${path}`, { redirect: "manual" });
+  const beforeSend = await follow(`/q/${token}/pay`);
   check(
-    "one billing alert went to the owner, with the address and quote link",
-    standIns.emails.length === emailsBefore + 1 &&
-      billingEmail?.to?.[0] === "owner@example.test" &&
-      billingEmail?.subject?.startsWith("Ready for payment link:") &&
-      billingEmail?.text?.includes("1 Test Street") &&
-      billingEmail?.text?.includes("Redlands, CA 92373") &&
-      billingEmail?.text?.includes(`/admin/quotes/${conversationId}`),
-    JSON.stringify(billingEmail ?? null).slice(0, 300),
+    "the payment link does nothing until the owner sends it",
+    beforeSend.status === 303 && beforeSend.headers.get("location")?.endsWith(`/q/${token}`) && standIns.checkouts.size === 0,
+    `${beforeSend.status} ${beforeSend.headers.get("location")}`,
   );
-  await submitBilling("2 Test Street");
+  const approvedStatus = await status();
+  check("the chat sees the approved quote but no payment link yet", approvedStatus.stage === "approved" && approvedStatus.payUrl === null && approvedStatus.quoteUrl?.endsWith(`/q/${token}`));
+  const quotePage = await (await fetch(`${origin}/q/${token}`)).text();
+  check("the quote page has no pay button before the link is sent", !quotePage.includes("$ACTION_ID_") && quotePage.includes("payment link is on its way"));
+
+  // Stand in for the owner clicking "Send payment link to customer".
+  await database.query("UPDATE quotes SET payment_link_sent_at = now() WHERE id = $1", [conversationId]);
+  const readyStatus = await status();
+  check("the chat receives the payment link once it is sent", readyStatus.stage === "ready-to-pay" && readyStatus.payUrl?.endsWith(`/q/${token}/pay`));
+  const afterSend = await follow(`/q/${token}/pay`);
+  const checkoutId = [...standIns.checkouts.keys()][0];
+  const checkout = standIns.checkouts.get(checkoutId);
+  check("the payment link opens Stripe checkout", afterSend.status === 303 && afterSend.headers.get("location") === `https://checkout.stand-in.test/${checkoutId}`);
+  check("the checkout is for the approved total", checkout?.amount === 60000, String(checkout?.amount));
   check(
-    "a correction sends an 'updated' alert",
-    standIns.emails.length === emailsBefore + 2 && standIns.emails.at(-1)?.subject?.startsWith("Billing details updated:"),
+    "Stripe is asked to collect the billing address and company name",
+    checkout?.params.get("billing_address_collection") === "required" && checkout?.params.get("custom_fields[0][key]") === "company",
   );
+  await follow(`/q/${token}/pay`);
+  check("opening the link again reuses the same checkout", standIns.checkouts.size === 1);
+
+  // Stand in for the customer paying on Stripe's page and returning to the site.
+  const emailsBeforePayment = standIns.emails.length;
+  standIns.pay(checkoutId);
+  const paidPage = await (await fetch(`${origin}/q/${token}?paid=1`)).text();
+  const paidRow = (await database.query("SELECT status, amount_paid, billing_line1, billing_zip, company_name FROM quotes WHERE id = $1", [conversationId])).rows[0];
+  check("the order moves to paid by itself", paidRow?.status === "paid" && Number(paidRow?.amount_paid) === 600 && paidPage.includes("Payment received"));
+  check("billing details from Stripe are saved", paidRow?.billing_line1 === "1 Test Street" && paidRow?.billing_zip === "92373" && paidRow?.company_name === "Test Company");
+  const paidEmail = standIns.emails[emailsBeforePayment];
+  check(
+    "one paid alert went to the owner",
+    standIns.emails.length === emailsBeforePayment + 1 && paidEmail?.to?.[0] === "owner@example.test" && paidEmail?.subject?.startsWith("Paid:"),
+    JSON.stringify(paidEmail ?? null).slice(0, 200),
+  );
+  await fetch(`${origin}/q/${token}`);
+  check("viewing the page again does not send a second alert", standIns.emails.length === emailsBeforePayment + 1);
+  check("the chat sees the payment", (await status()).stage === "paid");
 } catch (error) {
   check("functional run", false, error instanceof Error ? error.message : String(error));
 } finally {

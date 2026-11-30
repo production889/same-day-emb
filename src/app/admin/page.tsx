@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { requireAdmin } from "@/server/auth";
 import { QUOTE_STATUSES, countQuotesByStatus, listQuotes, type QuoteStatus } from "@/server/db";
+import { syncRecentPayments } from "@/server/payments";
 
 import { signOutAction } from "./actions";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money } from "./format";
@@ -16,6 +17,8 @@ export default async function AdminQuotesPage({ searchParams }: { searchParams: 
   await requireAdmin();
   const requested = (await searchParams).status;
   const status: QuoteStatus = QUOTE_STATUSES.find((option) => option === requested) ?? "awaiting-approval";
+  // Pick up Stripe payments made since the last visit, so the Paid tab is right without opening each quote.
+  await syncRecentPayments();
   const [counts, quotes] = await Promise.all([countQuotesByStatus(), listQuotes(status)]);
 
   return (

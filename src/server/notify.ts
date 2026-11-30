@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { QuoteRow } from "./db";
-import { customerQuoteUrl, siteUrl } from "./site-url";
+import { customerPayUrl, customerQuoteUrl, siteUrl } from "./site-url";
 
 /**
  * Owner alert email, sent through Resend when a chat finishes and a quote is
@@ -59,12 +59,8 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
   return true;
 }
 
-/**
- * Tells the owner a customer approved their quote and entered billing details, so a payment link can be
- * sent. `updated` is true when the customer had already approved and is correcting their details.
- * Returns true when Resend accepted the email.
- */
-export async function sendOwnerBillingEmail(quote: QuoteRow, updated: boolean): Promise<boolean> {
+/** Tells the owner a quote was paid through the site's Stripe checkout. Returns true when Resend accepted it. */
+export async function sendOwnerPaidEmail(quote: QuoteRow): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
   const to = process.env.NOTIFY_EMAIL_TO;
   const from = process.env.NOTIFY_EMAIL_FROM;
@@ -75,38 +71,28 @@ export async function sendOwnerBillingEmail(quote: QuoteRow, updated: boolean): 
   const address = [
     oneLine(quote.company_name, ""),
     [oneLine(quote.billing_line1, ""), oneLine(quote.billing_line2, "")].filter(Boolean).join(", "),
-    `${oneLine(quote.billing_city, "")}, ${oneLine(quote.billing_state, "")} ${oneLine(quote.billing_zip, "")}`.trim(),
+    [oneLine(quote.billing_city, ""), `${oneLine(quote.billing_state, "")} ${oneLine(quote.billing_zip, "")}`.trim()].filter(Boolean).join(", "),
   ].filter(Boolean);
   const text = [
-    updated
-      ? `${name} updated the billing details on their approved quote.`
-      : `${name} approved their quote and entered billing details. Next step: send them a payment link.`,
+    `${name} paid ${money(quote.amount_paid)} for their order.`,
     ``,
     `Customer: ${name}`,
     `Email: ${oneLine(quote.customer_email, "not given")}`,
     `Phone: ${oneLine(quote.customer_phone, "not given")}`,
     `Job: ${job}`,
-    `Total to charge: ${money(quote.final_total)}`,
+    ...(address.length > 0 ? [``, `Billing details from Stripe:`, ...address] : []),
     ``,
-    `Billing address:`,
-    ...address,
-    ``,
-    `Open the quote: ${siteUrl()}/admin/quotes/${quote.id}`,
+    `Open the order: ${siteUrl()}/admin/quotes/${quote.id}`,
   ].join("\n");
 
   const response = await fetch(RESEND_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from,
-      to: [to],
-      subject: `${updated ? "Billing details updated" : "Ready for payment link"}: ${job} for ${name}`,
-      text,
-    }),
+    body: JSON.stringify({ from, to: [to], subject: `Paid: ${job} for ${name}`, text }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
-    console.error("billing email failed: Resend returned status", response.status);
+    console.error("paid email failed: Resend returned status", response.status);
     return false;
   }
   return true;
@@ -172,7 +158,9 @@ export async function sendCustomerQuoteEmail(quote: QuoteRow): Promise<boolean> 
   lines.push(
     `Total: ${money(quote.final_total)}`,
     "",
-    `View your quote and preview, then approve it online: ${customerQuoteUrl(quote.public_token)}`,
+    `View your quote and preview: ${customerQuoteUrl(quote.public_token)}`,
+    "",
+    "Your secure payment link will follow in a separate email.",
     "",
     "Questions? Just reply to this email.",
     "",
@@ -193,6 +181,51 @@ export async function sendCustomerQuoteEmail(quote: QuoteRow): Promise<boolean> 
   });
   if (!response.ok) {
     console.error("customer quote email failed: Resend returned status", response.status);
+    return false;
+  }
+  return true;
+}
+
+/** Emails the customer their payment link. Sent only when the owner chooses to. Returns true when accepted. */
+export async function sendCustomerPaymentLinkEmail(quote: QuoteRow): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.QUOTE_EMAIL_FROM || process.env.NOTIFY_EMAIL_FROM;
+  const replyTo = process.env.QUOTE_REPLY_TO || process.env.NOTIFY_EMAIL_TO;
+  if (!apiKey || !from || !quote.customer_email || !quote.public_token) return false;
+
+  const firstName = oneLine(quote.customer_name, "").split(" ")[0];
+  const job = `${quote.quantity ?? ""} ${oneLine(quote.garment_color, "")} ${oneLine(quote.product, "items")}`.replace(/\s+/g, " ").trim();
+  const text = [
+    firstName ? `Hi ${firstName},` : "Hi,",
+    "",
+    "Your order with Same Day Embroidery is ready for payment.",
+    "",
+    `Order: ${job}`,
+    `Total: ${money(quote.final_total)}`,
+    "",
+    `Pay securely here: ${customerPayUrl(quote.public_token)}`,
+    "",
+    `View your quote and preview: ${customerQuoteUrl(quote.public_token)}`,
+    "",
+    "Questions? Just reply to this email.",
+    "",
+    "Same Day Embroidery",
+  ].join("\n");
+
+  const response = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: [quote.customer_email],
+      ...(replyTo ? { reply_to: replyTo } : {}),
+      subject: `Your payment link from Same Day Embroidery: ${job}`,
+      text,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    console.error("payment link email failed: Resend returned status", response.status);
     return false;
   }
   return true;

@@ -9,10 +9,17 @@ import { requireAdmin } from "@/server/auth";
 import { getGarmentOrder, getQuote, listQuoteFiles } from "@/server/db";
 import { isCustomerEmailConfigured } from "@/server/notify";
 import { syncPayment } from "@/server/payments";
-import { customerQuoteUrl } from "@/server/site-url";
+import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
 import { isStripeConfigured } from "@/server/stripe";
 
-import { approveQuoteAction, markPaidAction, rejectQuoteAction, resendQuoteEmailAction, updateContactAction } from "../../actions";
+import {
+  approveQuoteAction,
+  markPaidAction,
+  rejectQuoteAction,
+  resendQuoteEmailAction,
+  sendPaymentLinkAction,
+  updateContactAction,
+} from "../../actions";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -22,12 +29,16 @@ const ERRORS: Record<string, string> = {
   state: "This quote was already decided, or the chat is still in progress.",
   contact: "That email address doesn't look right. Check it and save again.",
   "paid-amount": "Enter the amount the customer paid, above zero.",
+  stripe: "Stripe is not set up on this site, so there is no payment link to send.",
 };
 
 const NOTICES: Record<string, string> = {
   emailed: "Quote email sent.",
   "contact-saved": "Customer details saved.",
   "marked-paid": "Marked as paid.",
+  "link-sent": "Payment link emailed to the customer. It also shows in their chat and on their quote page.",
+  "link-released":
+    "The payment link is now active and shows in the customer's chat and on their quote page, but it was not emailed. Either there is no email address or the send failed. Copy the link below and send it yourself.",
   "not-emailed":
     "The quote was not emailed. Either the customer gave no email address, email is not set up, or the send failed. Copy the customer link below and send it yourself.",
 };
@@ -55,6 +66,7 @@ export default async function AdminQuotePage({
   const message = error ? ERRORS[error] : undefined;
   const noticeText = notice ? NOTICES[notice] : undefined;
   const customerLink = quote.public_token ? customerQuoteUrl(quote.public_token) : null;
+  const stripeOn = isStripeConfigured();
   const [files, order] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id)]);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
@@ -150,7 +162,7 @@ export default async function AdminQuotePage({
               </div>
             </form>
             <p className="mt-4 text-sm text-slate">Ship to ZIP: {quote.destination_zip ?? "not given"}</p>
-            {quote.customer_accepted_at ? (
+            {quote.billing_line1 ? (
               <div className="mt-4 border-t border-line pt-4 text-sm">
                 <p className="font-semibold">Billing details from the customer</p>
                 <p className="mt-1 text-slate">
@@ -287,7 +299,7 @@ export default async function AdminQuotePage({
                   {isCustomerEmailConfigured() && quote.customer_email
                     ? `Approving emails the quote to ${quote.customer_email}`
                     : "Approving creates a customer link for you to send, because the quote can't be emailed"}
-                  {isStripeConfigured() ? ", with a pay button." : ". Online payment is not set up yet."} No garments are
+                  {stripeOn ? ". The payment link is made at the same time and waits for you to send it." : ". Online payment is not set up yet."} No garments are
                   ordered.
                 </p>
               </>
@@ -305,13 +317,36 @@ export default async function AdminQuotePage({
                     ? `Paid ${money(quote.amount_paid)}${quote.paid_at ? ` on ${timestamp(quote.paid_at)}` : ""}${quote.paid_note ? ` (${quote.paid_note})` : ""}.`
                     : "Not paid yet."}
                 </p>
+                {quote.status === "approved" && quote.public_token ? (
+                  <div className="mt-4 rounded-xl border border-lime p-4">
+                    <p className="text-sm font-semibold">Payment link</p>
+                    {stripeOn ? (
+                      <>
+                        <p className="mt-1 text-sm break-all text-lime">{customerPayUrl(quote.public_token)}</p>
+                        <p className="mt-2 text-sm text-slate">
+                          {quote.payment_link_sent_at
+                            ? `Sent to the customer on ${timestamp(quote.payment_link_sent_at)}. They can pay now, and the order moves to Paid by itself.`
+                            : "Ready, but not sent. The customer cannot pay until you send it. Sending emails the link, shows it in their chat, and adds a pay button to their quote page."}
+                        </p>
+                        <form action={sendPaymentLinkAction} className="mt-3">
+                          <input type="hidden" name="id" value={quote.id} />
+                          <Button type="submit" size="md" variant={quote.payment_link_sent_at ? "outline" : "default"}>
+                            {quote.payment_link_sent_at ? "Send payment link again" : "Send payment link to customer"}
+                          </Button>
+                        </form>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-sm text-slate">Stripe is not set up on this site, so no payment link can be made.</p>
+                    )}
+                  </div>
+                ) : null}
                 {quote.status === "approved" ? (
                   <form action={markPaidAction} className="mt-4 rounded-xl border border-line p-4">
                     <input type="hidden" name="id" value={quote.id} />
                     <p className="text-sm font-semibold">Paid another way?</p>
                     <p className="mt-1 text-sm text-slate">
-                      Payments through the pay button on the customer&apos;s quote page are picked up automatically. Use this
-                      for a payment link or invoice you sent yourself, cash, or a card in person.
+                      Payments through the payment link above are picked up automatically. Use this for a link or invoice
+                      you made yourself in Stripe, cash, or a card in person.
                     </p>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <label className="flex flex-col gap-1.5 text-sm text-slate">
@@ -337,11 +372,6 @@ export default async function AdminQuotePage({
                     </Button>
                   </form>
                 ) : null}
-                <p className="mt-2 text-sm text-slate">
-                  {quote.customer_accepted_at
-                    ? `Customer approved the quote on ${timestamp(quote.customer_accepted_at)}.`
-                    : "Customer has not approved the quote yet."}
-                </p>
                 <p className="mt-2 text-sm text-slate">
                   {quote.emailed_at ? `Quote emailed to ${quote.customer_email} on ${timestamp(quote.emailed_at)}.` : "Quote not emailed."}
                 </p>

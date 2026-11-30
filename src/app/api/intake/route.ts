@@ -20,7 +20,7 @@ const bodySchema = z
     artworkAttached: z.boolean(),
     mockupShown: z.boolean(),
     itemPhotoAttached: z.boolean(),
-    /** From the contact form. Sent with every turn once the customer has filled it in. */
+    /** From the contact form at the start of the chat. Sent with every turn. */
     contact: z
       .object({
         name: z.string().trim().min(1).max(80),
@@ -29,7 +29,11 @@ const bodySchema = z
           .string()
           .trim()
           .max(30)
-          .refine((value) => value === "" || /^\D*(\d\D*){10,15}$/.test(value)),
+          .regex(/^\D*(\d\D*){10,15}$/),
+        zip: z
+          .string()
+          .trim()
+          .regex(/^\d{5}(-\d{4})?$/),
       })
       .optional(),
     messages: z
@@ -92,8 +96,9 @@ export async function POST(request: NextRequest) {
   }
   const { conversationId, artworkAttached, mockupShown, itemPhotoAttached, messages } = parsed.data;
   const formContact = parsed.data.contact
-    ? { name: parsed.data.contact.name, email: parsed.data.contact.email, phone: parsed.data.contact.phone || null }
+    ? { name: parsed.data.contact.name, email: parsed.data.contact.email, phone: parsed.data.contact.phone }
     : null;
+  const contactZip = parsed.data.contact?.zip.slice(0, 5) ?? null;
 
   try {
     // Owner-approved guidance is optional: the chat still works if it cannot be loaded.
@@ -102,7 +107,7 @@ export async function POST(request: NextRequest) {
       .catch(() => []);
     const result = await runIntakeTurn(
       messages,
-      { artworkAttached, mockupShown, itemPhotoAttached, guidance, contactProvided: formContact !== null },
+      { artworkAttached, mockupShown, itemPhotoAttached, guidance, contactProvided: formContact !== null, contactZip },
       formContact,
     );
     const { brief, productCategory, garmentColor } = result;
