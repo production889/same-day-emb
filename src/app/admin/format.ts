@@ -22,6 +22,13 @@ export function money(value: number | null): string {
   return value === null ? "Not set" : dollars.format(value);
 }
 
+const cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 4, maximumFractionDigits: 4 });
+
+/** API costs are often a fraction of a cent, so amounts under a dollar show four decimals. */
+export function apiCost(value: number): string {
+  return value !== 0 && Math.abs(value) < 1 ? cents.format(value) : dollars.format(value);
+}
+
 /** "2026-11-24" to "Tue, Nov 24". Dates are calendar days, so format them in UTC. */
 export function calendarDay(iso: string | null): string {
   if (iso === null) return "Not given";

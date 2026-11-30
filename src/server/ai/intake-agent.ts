@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
+import { readTextUsage } from "@/domain/api-cost";
 import { businessToday } from "@/domain/pricing";
 import {
   ARTWORK_STATUSES,
@@ -14,6 +15,7 @@ import {
   type EssentialBriefField,
   type ProjectBrief,
 } from "@/domain/project";
+import { recordTextUsage } from "@/server/usage";
 
 /**
  * Server-only OpenAI intake agent. It talks with the customer and fills in the
@@ -265,6 +267,8 @@ export async function runIntakeTurn(
   history: ChatTurn[],
   context: IntakeContext,
   formContact: CustomerContact | null = null,
+  /** The request this turn belongs to, for the spend page. */
+  quoteId: string | null = null,
 ): Promise<IntakeTurnResult> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
@@ -293,6 +297,8 @@ export async function runIntakeTurn(
   if (!response.ok) throw new Error(await describeOpenAiError(response));
 
   const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string | null } }> };
+  // OpenAI has charged for this call whatever happens next, so record it first.
+  await recordTextUsage("chat", quoteId, model, readTextUsage(payload));
   const raw = payload.choices?.[0]?.message?.content;
   if (!raw) throw new Error("Empty model response");
 

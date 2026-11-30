@@ -109,6 +109,7 @@ export async function POST(request: NextRequest) {
       messages,
       { artworkAttached, mockupShown, itemPhotoAttached, guidance, contactProvided: formContact !== null, contactZip },
       formContact,
+      conversationId,
     );
     const { brief, productCategory, garmentColor } = result;
     const ownItems = result.garmentSource === "customer-supplied";

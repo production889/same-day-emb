@@ -52,7 +52,7 @@ export async function startStandIns() {
           },
           contact: { name: null, email: null, phone: null },
         };
-        response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(turn) } }] }));
+        response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(turn) } }], usage: { prompt_tokens: 3000, completion_tokens: 400 } }));
       } else if (url.endsWith("/images/edits")) {
         response.end(JSON.stringify({ data: [{ b64_json: Buffer.from("not-a-real-image").toString("base64") }] }));
       } else if (request.method === "POST" && url.endsWith("/v1/checkout/sessions")) {

@@ -82,6 +82,13 @@ try {
   check("unfinished chat is saved as in progress", (await row())?.status === "in-progress");
   check("no owner alert before contact details", standIns.emails.length === 0);
 
+  const usage = (await database.query("SELECT kind, model, input_tokens, output_tokens, cost_usd FROM api_usage WHERE quote_id = $1", [conversationId])).rows;
+  check(
+    "the chat reply's cost is recorded against the request",
+    usage.length === 1 && usage[0].kind === "chat" && usage[0].input_tokens === 3000 && Math.abs(usage[0].cost_usd - 0.0005) < 1e-9,
+    JSON.stringify(usage),
+  );
+
   const contact = { name: "Test Person", email: "person@example.test", phone: "(909) 555-0100", zip: "92373" };
   check("an invalid email is rejected", (await turn({ contact: { ...contact, email: "not-an-email" } })).status === 400);
   check("a missing ZIP code is rejected", (await turn({ contact: { ...contact, zip: "" } })).status === 400);

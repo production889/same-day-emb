@@ -7,6 +7,7 @@ import { QUOTE_STATUSES, countQuotesByStatus, listQuotes, type QuoteStatus } fro
 import { syncRecentPayments } from "@/server/payments";
 
 import { signOutAction } from "./actions";
+import { AdminTabs } from "./admin-tabs";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money } from "./format";
 
 export const metadata: Metadata = { title: "Quotes" };
@@ -46,20 +47,7 @@ export default async function AdminQuotesPage({ searchParams }: { searchParams: 
         </div>
       </div>
 
-      <nav aria-label="Filter by status" className="mt-8 flex flex-wrap gap-2">
-        {QUOTE_STATUSES.map((option) => (
-          <Link
-            key={option}
-            href={`/admin?status=${option}`}
-            aria-current={option === status ? "page" : undefined}
-            className={`flex h-11 items-center rounded-full border px-4 text-sm font-semibold transition-colors ${
-              option === status ? "border-lime bg-lime text-ink" : "border-line-strong hover:border-lime"
-            }`}
-          >
-            {STATUS_LABELS[option]} · {counts[option]}
-          </Link>
-        ))}
-      </nav>
+      <AdminTabs active={status} counts={counts} />
 
       <div className="mt-5 overflow-x-auto rounded-2xl border border-line bg-charcoal">
         <div className="min-w-[58rem]">
