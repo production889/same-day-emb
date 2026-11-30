@@ -3,8 +3,9 @@ import Link from "next/link";
 
 import { RATES_CHECKED_ON } from "@/config/api-rates";
 import { requireAdmin } from "@/server/auth";
-import { QUOTE_STATUSES, getSpendSummary, type ApiUsageKind, type QuoteStatus, type SpendLine } from "@/server/db";
+import { QUOTE_STATUSES, countQuotesByStatus, getSpendSummary, type ApiUsageKind, type QuoteStatus, type SpendLine } from "@/server/db";
 
+import { AdminTabs } from "../admin-tabs";
 import { STATUS_LABELS, apiCost, timestamp } from "../format";
 
 export const metadata: Metadata = { title: "API spend" };
@@ -23,23 +24,22 @@ const statusLabel = (status: string | null) =>
 
 export default async function SpendPage() {
   await requireAdmin();
-  const summary = await getSpendSummary();
+  const [summary, counts] = await Promise.all([getSpendSummary(), countQuotesByStatus()]);
   const month = summary.periods.find((period) => period.label === "Last 30 days")?.lines ?? [];
   const monthTotal = total(month);
   const everything = summary.periods.find((period) => period.label === "All time")?.lines ?? [];
   const missingPrices = unpriced(everything);
 
   return (
-    <div className="mx-auto max-w-5xl px-5 py-12 md:px-8">
-      <Link href="/admin" className="text-sm font-semibold text-lime hover:underline">
-        Back to quotes
-      </Link>
-      <h1 className="display-type mt-4 text-title">API spend</h1>
+    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
+      <h1 className="display-type text-title">API spend</h1>
       <p className="mt-2 max-w-2xl text-slate">
         What the AI behind the chat costs: each chat reply, each logo preview, and each conversation review. These are
         estimates worked out from the usage OpenAI reports and the prices checked on {RATES_CHECKED_ON}. Your actual bill
         is on OpenAI&apos;s usage page.
       </p>
+
+      <AdminTabs active="spend" counts={counts} />
 
       {missingPrices > 0 ? (
         <p role="alert" className="mt-6 rounded-xl border border-notice px-5 py-4 text-notice">
