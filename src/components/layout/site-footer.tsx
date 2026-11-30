@@ -12,10 +12,6 @@ export function SiteFooter() {
           <p className="mt-5 max-w-sm text-sm leading-relaxed text-slate">
             {site.name} is a service of {site.parent}, based in {site.headquarters}.
           </p>
-          <p className="mt-6 max-w-md rounded-lg border border-line px-4 py-3 text-sm leading-relaxed text-slate">
-            <span className="font-semibold text-notice">Prototype build.</span> Forms on this site are
-            demonstrations. They don&apos;t place orders, and nothing you enter is sent or stored.
-          </p>
         </div>
 
         <nav aria-label="Footer">
