@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { approveQuote, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
 import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 import { isStripeConfigured } from "@/server/stripe";
@@ -153,6 +153,16 @@ export async function markPaidAction(formData: FormData): Promise<void> {
   }
   const saved = await markQuotePaidByOwner(parsed.data.id, parsed.data.amount, parsed.data.note || "Recorded by owner");
   redirect(`/admin/quotes/${parsed.data.id}?${saved ? "notice=marked-paid" : "error=state"}`);
+}
+
+/** Deletes a request for good. The form carries a ticked "I understand" box, so one stray click cannot do it. */
+export async function deleteQuoteAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  if (formData.get("confirm") !== "yes") redirect(`/admin/quotes/${id.data}?error=delete-confirm`);
+  const deleted = await deleteQuote(id.data);
+  redirect(deleted ? "/admin?notice=deleted" : `/admin/quotes/${id.data}?error=delete-paid`);
 }
 
 export async function rejectQuoteAction(formData: FormData): Promise<void> {

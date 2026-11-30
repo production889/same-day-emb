@@ -507,6 +507,15 @@ export async function rejectQuote(id: string): Promise<boolean> {
   return result.rowCount === 1;
 }
 
+/**
+ * Removes a request for good, with its conversation, images and draft garment order. A paid order is
+ * a record of a payment and cannot be deleted.
+ */
+export async function deleteQuote(id: string): Promise<boolean> {
+  const result = await (await pool()).query("DELETE FROM quotes WHERE id = $1 AND status <> 'paid'", [id]);
+  return result.rowCount === 1;
+}
+
 // ---------------------------------------------------------------------------
 // Customer quote page, quote email and payment
 // ---------------------------------------------------------------------------

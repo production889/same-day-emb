@@ -14,6 +14,7 @@ import { isStripeConfigured } from "@/server/stripe";
 
 import {
   approveQuoteAction,
+  deleteQuoteAction,
   markPaidAction,
   rejectQuoteAction,
   resendQuoteEmailAction,
@@ -30,6 +31,8 @@ const ERRORS: Record<string, string> = {
   contact: "That email address doesn't look right. Check it and save again.",
   "paid-amount": "Enter the amount the customer paid, above zero.",
   stripe: "Stripe is not set up on this site, so there is no payment link to send.",
+  "delete-confirm": "Tick the box to confirm before deleting.",
+  "delete-paid": "A paid order can't be deleted.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -426,6 +429,28 @@ export default async function AdminQuotePage({
                 : "SanMar and S&S aren't connected yet, so blanks are ordered by hand for now."}
             </p>
           </section>
+
+          {quote.status === "paid" ? null : (
+            <section aria-labelledby="delete-heading" className="rounded-2xl border border-line bg-charcoal p-6">
+              <h2 id="delete-heading" className="text-lg font-semibold">
+                Delete this request
+              </h2>
+              <p className="mt-2 text-sm text-slate">
+                Removes the request, its conversation and its images for good. This cannot be undone.
+                {quote.public_token ? " The customer's quote and payment links will stop working." : ""}
+              </p>
+              <form action={deleteQuoteAction} className="mt-4 flex flex-wrap items-center gap-4">
+                <input type="hidden" name="id" value={quote.id} />
+                <label className="flex min-h-11 items-center gap-2.5 text-sm">
+                  <input type="checkbox" name="confirm" value="yes" required className="size-5 accent-[var(--sde-danger)]" />
+                  Yes, delete it permanently
+                </label>
+                <Button type="submit" size="md" variant="destructive">
+                  Delete request
+                </Button>
+              </form>
+            </section>
+          )}
         </div>
       </div>
     </div>

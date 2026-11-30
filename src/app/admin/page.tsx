@@ -13,9 +13,10 @@ export const metadata: Metadata = { title: "Quotes" };
 
 const ROW_GRID = "grid grid-cols-[1.4fr_1.7fr_0.9fr_1.1fr_1fr_0.7fr] items-center gap-4 px-6";
 
-export default async function AdminQuotesPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+export default async function AdminQuotesPage({ searchParams }: { searchParams: Promise<{ status?: string; notice?: string }> }) {
   await requireAdmin();
-  const requested = (await searchParams).status;
+  const { status: requested, notice } = await searchParams;
+  const deletedNotice = notice === "deleted";
   const status: QuoteStatus = QUOTE_STATUSES.find((option) => option === requested) ?? "awaiting-approval";
   // Pick up Stripe payments made since the last visit, so the Paid tab is right without opening each quote.
   await syncRecentPayments();
@@ -27,6 +28,11 @@ export default async function AdminQuotesPage({ searchParams }: { searchParams: 
         <div>
           <h1 className="display-type text-title">Quotes</h1>
           <p className="mt-2 text-slate">Every chat on the site lands here. Approve or reject each one.</p>
+          {deletedNotice ? (
+            <p role="status" className="mt-3 font-semibold text-lime">
+              Request deleted.
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-3">
           <Link href="/admin/review" className={buttonVariants({ size: "md", variant: "outline" })}>
