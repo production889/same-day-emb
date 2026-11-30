@@ -12,7 +12,7 @@ import { syncPayment } from "@/server/payments";
 import { customerQuoteUrl } from "@/server/site-url";
 import { isStripeConfigured } from "@/server/stripe";
 
-import { approveQuoteAction, rejectQuoteAction, resendQuoteEmailAction, updateContactAction } from "../../actions";
+import { approveQuoteAction, markPaidAction, rejectQuoteAction, resendQuoteEmailAction, updateContactAction } from "../../actions";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -21,11 +21,13 @@ const ERRORS: Record<string, string> = {
   price: "Enter a price each above zero and a setup fee of zero or more.",
   state: "This quote was already decided, or the chat is still in progress.",
   contact: "That email address doesn't look right. Check it and save again.",
+  "paid-amount": "Enter the amount the customer paid, above zero.",
 };
 
 const NOTICES: Record<string, string> = {
   emailed: "Quote email sent.",
   "contact-saved": "Customer details saved.",
+  "marked-paid": "Marked as paid.",
   "not-emailed":
     "The quote was not emailed. Either the customer gave no email address, email is not set up, or the send failed. Copy the customer link below and send it yourself.",
 };
@@ -300,9 +302,41 @@ export default async function AdminQuotePage({
                 </p>
                 <p className={`mt-4 font-semibold ${quote.status === "paid" ? "text-lime" : "text-notice"}`}>
                   {quote.status === "paid"
-                    ? `Paid ${money(quote.amount_paid)}${quote.paid_at ? ` on ${timestamp(quote.paid_at)}` : ""}.`
+                    ? `Paid ${money(quote.amount_paid)}${quote.paid_at ? ` on ${timestamp(quote.paid_at)}` : ""}${quote.paid_note ? ` (${quote.paid_note})` : ""}.`
                     : "Not paid yet."}
                 </p>
+                {quote.status === "approved" ? (
+                  <form action={markPaidAction} className="mt-4 rounded-xl border border-line p-4">
+                    <input type="hidden" name="id" value={quote.id} />
+                    <p className="text-sm font-semibold">Paid another way?</p>
+                    <p className="mt-1 text-sm text-slate">
+                      Payments through the pay button on the customer&apos;s quote page are picked up automatically. Use this
+                      for a payment link or invoice you sent yourself, cash, or a card in person.
+                    </p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1.5 text-sm text-slate">
+                        Amount paid
+                        <Input
+                          name="amount"
+                          type="number"
+                          inputMode="decimal"
+                          min="0.01"
+                          step="0.01"
+                          required
+                          defaultValue={quote.final_total ?? undefined}
+                          className={contactFieldClass}
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1.5 text-sm text-slate">
+                        How they paid (optional)
+                        <Input name="note" maxLength={120} placeholder="Stripe link, cash, Zelle" autoComplete="off" className={contactFieldClass} />
+                      </label>
+                    </div>
+                    <Button type="submit" size="md" variant="outline" className="mt-3">
+                      Mark as paid
+                    </Button>
+                  </form>
+                ) : null}
                 <p className="mt-2 text-sm text-slate">
                   {quote.customer_accepted_at
                     ? `Customer approved the quote on ${timestamp(quote.customer_accepted_at)}.`

@@ -66,6 +66,7 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS stripe_session_id TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_note TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS company_name TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line1 TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line2 TEXT;
@@ -367,6 +368,8 @@ export interface QuoteRow {
   stripe_session_id: string | null;
   paid_at: string | null;
   amount_paid: number | null;
+  /** Set when the owner marked the quote paid by hand: how the customer paid. Null for Stripe Checkout. */
+  paid_note: string | null;
   /** Filled in by the customer when they approve the quote, before they can pay. */
   company_name: string | null;
   billing_line1: string | null;
@@ -408,7 +411,7 @@ const QUOTE_COLUMNS = `
   quantity, size_breakdown, decoration_method, placement, artwork, requested_date, destination_zip,
   special_requirements, conversation, suggested_style, per_piece_low, per_piece_high, total_low, total_high,
   setup_fee, rush_percent, final_per_piece, final_setup_fee, final_total, other_charges,
-  public_token, stripe_session_id, amount_paid, transcript,
+  public_token, stripe_session_id, amount_paid, paid_note, transcript,
   company_name, billing_line1, billing_line2, billing_city, billing_state, billing_zip,
   to_char(customer_accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS customer_accepted_at,
   to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
@@ -550,6 +553,18 @@ export async function markQuotePaid(id: string, amountPaid: number): Promise<voi
     "UPDATE quotes SET status = 'paid', paid_at = now(), updated_at = now(), amount_paid = $2 WHERE id = $1 AND status = 'approved'",
     [id, amountPaid],
   );
+}
+
+/**
+ * The owner records a payment taken outside this site's pay button (a payment link sent by hand, an
+ * invoice, cash, a card in person). Only an approved quote can be marked paid.
+ */
+export async function markQuotePaidByOwner(id: string, amountPaid: number, note: string): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET status = 'paid', paid_at = now(), updated_at = now(), amount_paid = $2::numeric, paid_note = $3 WHERE id = $1 AND status = 'approved'",
+    [id, amountPaid, note],
+  );
+  return result.rowCount === 1;
 }
 
 /** Owner correction of the customer's contact details, at any stage. Empty values are stored as "not given". */

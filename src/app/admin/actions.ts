@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { approveQuote, getQuote, markQuoteEmailed, rejectQuote, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
 import { sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 
@@ -108,6 +108,28 @@ export async function resendQuoteEmailAction(formData: FormData): Promise<void> 
   if (quote === null || quote.status !== "approved") redirect(`/admin/quotes/${id.data}?error=state`);
   const emailed = await emailQuote(quote);
   redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "emailed" : "not-emailed"}`);
+}
+
+const markPaidSchema = z.object({
+  id: quoteId,
+  amount: z.coerce.number().positive().max(1_000_000),
+  note: z.string().trim().max(120),
+});
+
+/** Records a payment the owner took outside the site's pay button. */
+export async function markPaidAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const parsed = markPaidSchema.safeParse({
+    id: formData.get("id"),
+    amount: formData.get("amount"),
+    note: formData.get("note") ?? "",
+  });
+  if (!parsed.success) {
+    const id = quoteId.safeParse(formData.get("id"));
+    redirect(id.success ? `/admin/quotes/${id.data}?error=paid-amount` : "/admin");
+  }
+  const saved = await markQuotePaidByOwner(parsed.data.id, parsed.data.amount, parsed.data.note || "Recorded by owner");
+  redirect(`/admin/quotes/${parsed.data.id}?${saved ? "notice=marked-paid" : "error=state"}`);
 }
 
 export async function rejectQuoteAction(formData: FormData): Promise<void> {
