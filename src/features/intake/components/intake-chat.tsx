@@ -23,12 +23,20 @@ interface MockupSpec {
   [detail: string]: string | null;
 }
 
+/** What the customer has given so far. Only the name is asked for up front. */
 interface ContactDetails {
   name: string;
-  email: string;
-  phone: string;
-  zip: string;
+  email?: string;
+  phone?: string;
 }
+
+/** After this many customer messages, the chat offers the phone number box. */
+const PHONE_PROMPT_AFTER_MESSAGES = 2;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isPhone = (value: string) => {
+  const digits = value.replace(/\D/g, "").length;
+  return digits >= 10 && digits <= 15;
+};
 
 interface StatusResponse {
   stage?: "unknown" | "reviewing" | "approved" | "ready-to-pay" | "paid";
@@ -63,6 +71,7 @@ interface IntakeResponse {
   reply?: string;
   complete?: boolean;
   needsContact?: boolean;
+  missingContact?: Array<"email" | "phone">;
   estimate?: PriceEstimate | null;
   mockupSpec?: MockupSpec | null;
   error?: string;
@@ -159,7 +168,11 @@ export function IntakeChat() {
   const [logoName, setLogoName] = useState<string | null>(null);
   const [itemPhotoName, setItemPhotoName] = useState<string | null>(null);
   const [needsContact, setNeedsContact] = useState(false);
-  const [contactDraft, setContactDraft] = useState<ContactDetails>({ name: "", email: "", phone: "", zip: "" });
+  const [contactDraft, setContactDraft] = useState({ name: "", email: "", phone: "" });
+  /** What the final form still has to ask for. */
+  const [missingContact, setMissingContact] = useState<Array<"email" | "phone">>(["email", "phone"]);
+  /** The customer saved or waved off the phone box that appears partway through. */
+  const [phoneSettled, setPhoneSettled] = useState(false);
   /** The first message waits here while the customer fills in the contact form. */
   const [pendingText, setPendingText] = useState<string | null>(null);
   /** A request from an earlier visit that now has a quote or payment link. */
@@ -179,7 +192,14 @@ export function IntakeChat() {
 
   // Before the first message the card is only the composer. After it, the conversation opens above.
   const started = messages.length > 1;
-  const askContact = !done && (pendingText !== null || needsContact);
+  // Two full-width forms: the name before the chat starts, and whatever is still missing at the end.
+  const askName = !done && pendingText !== null;
+  const askRest = !done && !askName && needsContact;
+  const askContact = askName || askRest;
+  const customerMessages = messages.filter((message) => message.role === "user" && message.image === undefined).length;
+  // Partway through, a small optional box for a phone number sits above the composer.
+  const offerPhone =
+    started && !done && !askContact && !busy && !phoneSettled && customerMessages >= PHONE_PROMPT_AFTER_MESSAGES;
 
   useEffect(() => {
     if (messagesRef.current.length > 1) endRef.current?.scrollIntoView({ block: "nearest" });
@@ -228,11 +248,22 @@ export function IntakeChat() {
         if (status === null || !status.stage || status.stage === lastStageRef.current) return;
         const stage = status.stage;
         if (stage === "approved" && status.quoteUrl) {
-          push({ role: "assistant", content: "Good news: our team approved your quote.", link: { href: status.quoteUrl, label: "View your quote" } });
+          push({
+            role: "assistant",
+            content: "Good news: our team approved your quote.",
+            link: { href: status.quoteUrl, label: "View your quote" },
+          });
         } else if (stage === "ready-to-pay" && status.payUrl) {
-          push({ role: "assistant", content: "Your order is ready for payment. Here is your secure payment link.", link: { href: status.payUrl, label: "Pay securely" } });
+          push({
+            role: "assistant",
+            content: "Your order is ready for payment. Here is your secure payment link.",
+            link: { href: status.payUrl, label: "Pay securely" },
+          });
         } else if (stage === "paid") {
-          push({ role: "assistant", content: "Payment received. Thank you! We'll be in touch with your final proof and timing." });
+          push({
+            role: "assistant",
+            content: "Payment received. Thank you! We'll be in touch with your final proof and timing.",
+          });
           saveRequest(null);
           window.clearInterval(timer);
         } else {
@@ -317,6 +348,8 @@ export function IntakeChat() {
       setEstimate(data.estimate ?? null);
       if (data.complete) setDone(true);
       setNeedsContact(data.needsContact === true);
+      if (data.needsContact === true)
+        setMissingContact(data.missingContact?.length ? data.missingContact : ["email", "phone"]);
       if (data.mockupSpec) void drawPreview(data.mockupSpec);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : GENERIC_ERROR);
@@ -367,33 +400,63 @@ export function IntakeChat() {
     void submit("I've attached my logo.");
   }
 
+  /** The name form before the chat, and the email and phone form at the end. */
   function onContactSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || done) return;
-    const contact = {
-      name: contactDraft.name.trim(),
-      email: contactDraft.email.trim(),
-      phone: contactDraft.phone.trim(),
-      zip: contactDraft.zip.trim(),
-    };
-    const phoneDigits = contact.phone.replace(/\D/g, "").length;
-    if (contact.name === "" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) {
-      setError("Please enter your name and a valid email address.");
+    if (askName) {
+      const name = contactDraft.name.trim();
+      if (name === "") {
+        setError("Please enter your name.");
+        return;
+      }
+      contactRef.current = { name };
+      const text = pendingText ?? "Hi";
+      setPendingText(null);
+      void submit(text);
       return;
     }
-    if (!/^\d{5}(-\d{4})?$/.test(contact.zip)) {
-      setError("Please enter a 5-digit ZIP code.");
+    const current = contactRef.current;
+    if (current === null) return;
+    const email = contactDraft.email.trim();
+    const phone = contactDraft.phone.trim();
+    if (missingContact.includes("email") && !EMAIL_PATTERN.test(email)) {
+      setError("Please enter a valid email address.");
       return;
     }
-    if (phoneDigits < 10 || phoneDigits > 15) {
+    if (missingContact.includes("phone") && !isPhone(phone)) {
       setError("Please enter a phone number with its area code.");
       return;
     }
-    contactRef.current = contact;
-    const text = pendingText ?? "I've added my contact details.";
-    setPendingText(null);
+    contactRef.current = {
+      ...current,
+      ...(missingContact.includes("email") ? { email } : {}),
+      ...(missingContact.includes("phone") ? { phone } : {}),
+    };
     setNeedsContact(false);
-    void submit(text);
+    void submit("I've added my contact details.");
+  }
+
+  /** The optional phone box partway through. Saved straight away, so it is on file even if they leave. */
+  function onPhoneSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const phone = contactDraft.phone.trim();
+    if (!isPhone(phone)) {
+      setError("Please enter a phone number with its area code, or choose Not now.");
+      return;
+    }
+    setError(null);
+    if (contactRef.current !== null) contactRef.current = { ...contactRef.current, phone };
+    setPhoneSettled(true);
+    if (conversationIdRef.current !== null) {
+      void fetch("/api/intake/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: conversationIdRef.current, phone }),
+      }).catch(() => {
+        // The number also goes with the next message, so a failed save here loses nothing.
+      });
+    }
   }
 
   /** Back from the contact form to the composer, with the held message restored. */
@@ -439,13 +502,21 @@ export function IntakeChat() {
   return (
     <>
       {earlier && !started ? (
-        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-strong bg-charcoal px-5 py-4 text-left text-sm">
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-strong bg-charcoal px-5 py-4 text-left text-sm"
+        >
           <p className="font-semibold">
-            {earlier.stage === "ready-to-pay" ? "Welcome back. Your order is ready for payment." : "Welcome back. Your quote is ready."}
+            {earlier.stage === "ready-to-pay"
+              ? "Welcome back. Your order is ready for payment."
+              : "Welcome back. Your quote is ready."}
           </p>
           <div className="flex flex-wrap items-center gap-3">
             {earlier.payUrl ? (
-              <a href={earlier.payUrl} className="flex h-10 items-center rounded-xl bg-lime px-4 font-semibold text-ink hover:bg-lime-deep">
+              <a
+                href={earlier.payUrl}
+                className="flex h-10 items-center rounded-xl bg-lime px-4 font-semibold text-ink hover:bg-lime-deep"
+              >
                 Pay securely
               </a>
             ) : null}
@@ -538,66 +609,69 @@ export function IntakeChat() {
 
         {askContact ? (
           <form onSubmit={onContactSubmit} className={started ? panelClass : "p-5 sm:px-6"}>
-            <p className="font-semibold">First, where should we send your quote?</p>
-            {pendingText !== null && logoName === null ? (
-              <p className="mt-1 text-sm text-slate">We&apos;ll pick up with your message right after: &ldquo;{pendingText}&rdquo;</p>
+            <p className="font-semibold">
+              {askName ? "First, what\u2019s your name?" : "Last step: where should we send your quote?"}
+            </p>
+            {askName && pendingText !== null && logoName === null ? (
+              <p className="mt-1 text-sm text-slate">
+                We&apos;ll pick up with your message right after: &ldquo;{pendingText}&rdquo;
+              </p>
             ) : null}
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-sm text-slate">
-                Name
-                <Input
-                  value={contactDraft.name}
-                  onChange={(event) => setContactDraft({ ...contactDraft, name: event.target.value })}
-                  required
-                  maxLength={80}
-                  autoComplete="name"
-                  disabled={busy}
-                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm text-slate">
-                Email
-                <Input
-                  type="email"
-                  value={contactDraft.email}
-                  onChange={(event) => setContactDraft({ ...contactDraft, email: event.target.value })}
-                  required
-                  maxLength={120}
-                  autoComplete="email"
-                  disabled={busy}
-                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm text-slate">
-                ZIP code
-                <Input
-                  value={contactDraft.zip}
-                  onChange={(event) => setContactDraft({ ...contactDraft, zip: event.target.value })}
-                  required
-                  inputMode="numeric"
-                  maxLength={10}
-                  autoComplete="postal-code"
-                  disabled={busy}
-                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm text-slate">
-                Mobile number
-                <Input
-                  type="tel"
-                  value={contactDraft.phone}
-                  onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
-                  required
-                  maxLength={30}
-                  autoComplete="tel"
-                  disabled={busy}
-                  className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
-                />
-              </label>
+              {askName ? (
+                <label className="flex flex-col gap-1.5 text-sm text-slate sm:col-span-2">
+                  Name
+                  <Input
+                    value={contactDraft.name}
+                    onChange={(event) => setContactDraft({ ...contactDraft, name: event.target.value })}
+                    required
+                    maxLength={80}
+                    autoComplete="name"
+                    disabled={busy}
+                    className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                  />
+                </label>
+              ) : null}
+              {askRest && missingContact.includes("email") ? (
+                <label className="flex flex-col gap-1.5 text-sm text-slate">
+                  Email
+                  <Input
+                    type="email"
+                    value={contactDraft.email}
+                    onChange={(event) => setContactDraft({ ...contactDraft, email: event.target.value })}
+                    required
+                    maxLength={120}
+                    autoComplete="email"
+                    disabled={busy}
+                    className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                  />
+                </label>
+              ) : null}
+              {askRest && missingContact.includes("phone") ? (
+                <label className="flex flex-col gap-1.5 text-sm text-slate">
+                  Mobile number
+                  <Input
+                    type="tel"
+                    value={contactDraft.phone}
+                    onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
+                    required
+                    maxLength={30}
+                    autoComplete="tel"
+                    disabled={busy}
+                    className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
+                  />
+                </label>
+              ) : null}
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-4">
               <Button type="submit" size="xl" disabled={busy}>
-                {busy ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin" /> : "Start my quote"}
+                {busy ? (
+                  <LoaderCircle aria-hidden="true" className="size-5 animate-spin" />
+                ) : askName ? (
+                  "Start my quote"
+                ) : (
+                  "Send my request"
+                )}
               </Button>
               <button
                 type="button"
@@ -605,7 +679,7 @@ export function IntakeChat() {
                 disabled={busy}
                 className="min-h-11 text-sm font-semibold underline-offset-4 hover:underline"
               >
-                Back
+                {askName ? "Back" : "I have more to add first"}
               </button>
             </div>
           </form>
@@ -615,68 +689,99 @@ export function IntakeChat() {
             your quote.
           </p>
         ) : (
-          <form
-            onSubmit={onSend}
-            className={started ? "border-t border-line px-5 pt-4 pb-4 sm:px-6" : "px-5 pt-5 pb-4 sm:px-6"}
-          >
-            <label htmlFor="intake-message" className="sr-only">
-              {started ? "Your message" : "Tell us what you need made, and when"}
-            </label>
-            <textarea
-              id="intake-message"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={onDraftKeyDown}
-              rows={started ? 1 : 2}
-              maxLength={1000}
-              disabled={busy}
-              autoComplete="off"
-              placeholder={started ? "Type your message" : landing.composerPlaceholder}
-              className="block field-sizing-content max-h-40 min-h-[1.75rem] w-full resize-none bg-transparent text-base leading-7 outline-none disabled:opacity-60"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <div className="flex flex-wrap items-center gap-x-4">
-                <label className={uploadButtonClass}>
-                  <Paperclip aria-hidden="true" className="size-[1.125rem] -rotate-45 text-foreground" />
-                  {logoName ? "Change artwork" : "Upload artwork"}
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    disabled={busy}
-                    onChange={onLogoChosen}
-                    className="sr-only"
-                  />
+          <>
+            {offerPhone ? (
+              <form onSubmit={onPhoneSubmit} className={`${panelClass} bg-ink/60`}>
+                <label htmlFor="intake-phone" className="text-sm font-semibold">
+                  What&apos;s the best number to reach you about this order?
                 </label>
-                {started ? (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <Input
+                    id="intake-phone"
+                    type="tel"
+                    value={contactDraft.phone}
+                    onChange={(event) => setContactDraft({ ...contactDraft, phone: event.target.value })}
+                    maxLength={30}
+                    autoComplete="tel"
+                    placeholder="Mobile number"
+                    className="rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal h-11 max-w-[14rem] flex-1"
+                  />
+                  <Button type="submit" size="md" className="h-11 px-5 text-[0.8125rem]">
+                    Save
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setPhoneSettled(true)}
+                    className="min-h-11 text-sm text-slate underline-offset-4 hover:underline"
+                  >
+                    Not now
+                  </button>
+                </div>
+              </form>
+            ) : null}
+            <form
+              onSubmit={onSend}
+              className={started ? "border-t border-line px-5 pt-4 pb-4 sm:px-6" : "px-5 pt-5 pb-4 sm:px-6"}
+            >
+              <label htmlFor="intake-message" className="sr-only">
+                {started ? "Your message" : "Tell us what you need made, and when"}
+              </label>
+              <textarea
+                id="intake-message"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={onDraftKeyDown}
+                rows={started ? 1 : 2}
+                maxLength={1000}
+                disabled={busy}
+                autoComplete="off"
+                placeholder={started ? "Type your message" : landing.composerPlaceholder}
+                className="block field-sizing-content max-h-40 min-h-[1.75rem] w-full resize-none bg-transparent text-base leading-7 outline-none disabled:opacity-60"
+              />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-center gap-x-4">
                   <label className={uploadButtonClass}>
-                    <Camera aria-hidden="true" className="size-[1.125rem] text-foreground" />
-                    {itemPhotoName ? "Change item photo" : "Add item photo"}
+                    <Paperclip aria-hidden="true" className="size-[1.125rem] -rotate-45 text-foreground" />
+                    {logoName ? "Change artwork" : "Upload artwork"}
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg"
                       disabled={busy}
-                      onChange={onItemPhotoChosen}
+                      onChange={onLogoChosen}
                       className="sr-only"
                     />
                   </label>
-                ) : null}
+                  {started ? (
+                    <label className={uploadButtonClass}>
+                      <Camera aria-hidden="true" className="size-[1.125rem] text-foreground" />
+                      {itemPhotoName ? "Change item photo" : "Add item photo"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={busy}
+                        onChange={onItemPhotoChosen}
+                        className="sr-only"
+                      />
+                    </label>
+                  ) : null}
+                </div>
+                <Button
+                  type="submit"
+                  size="md"
+                  disabled={busy || draft.trim() === ""}
+                  className="ml-auto h-11 px-5 text-[0.8125rem] disabled:opacity-100"
+                >
+                  {busy ? (
+                    <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                  ) : started ? (
+                    "Send"
+                  ) : (
+                    "Let\u2019s talk"
+                  )}
+                </Button>
               </div>
-              <Button
-                type="submit"
-                size="md"
-                disabled={busy || draft.trim() === ""}
-                className="ml-auto h-11 px-5 text-[0.8125rem] disabled:opacity-100"
-              >
-                {busy ? (
-                  <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-                ) : started ? (
-                  "Send"
-                ) : (
-                  "Let\u2019s talk"
-                )}
-              </Button>
-            </div>
-          </form>
+            </form>
+          </>
         )}
 
         {(logoName || itemPhotoName) && !done ? (

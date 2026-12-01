@@ -28,7 +28,10 @@ What exists now:
   cookie (`src/server/auth.ts`).
 - Approving sets the final price (price each, setup fee, shipping and tax), creates the customer's
   quote page at `/q/<token>` (`src/app/q/`), and emails the link to the customer through Resend.
-  The chat asks for name, email, ZIP code and phone before the order questions.
+  The chat asks only for a name before it starts. After the customer's second message a small box
+  offers to take a phone number (saved at once through `/api/intake/contact`, and it can be waved
+  off). When the order details are complete, a last form asks for the email, plus the phone if it
+  was skipped. The assistant asks for the delivery ZIP itself.
   Approving also readies the payment link, `/q/<token>/pay`, which never expires and opens Stripe
   Checkout for the approved total (`src/server/stripe.ts`, needs `STRIPE_SECRET_KEY`). The link does
   nothing until the owner clicks "Send payment link to customer" in the back office. That emails it,
