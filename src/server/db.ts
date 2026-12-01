@@ -627,6 +627,19 @@ export async function markQuotePaidByOwner(id: string, amountPaid: number, note:
   return result.rowCount === 1;
 }
 
+/**
+ * Saves contact details the customer adds while their chat is still going, so a chat that is abandoned
+ * later still has them. Only fills in; never clears a value, and never touches a finished request.
+ */
+export async function saveContactDuringChat(id: string, contact: CustomerContact): Promise<boolean> {
+  const result = await (await pool()).query(
+    `UPDATE quotes SET customer_name = COALESCE($2, customer_name), customer_email = COALESCE($3, customer_email),
+       customer_phone = COALESCE($4, customer_phone), updated_at = now() WHERE id = $1 AND status = 'in-progress'`,
+    [id, contact.name, contact.email, contact.phone],
+  );
+  return result.rowCount === 1;
+}
+
 /** Owner correction of the customer's contact details, at any stage. Empty values are stored as "not given". */
 export async function updateQuoteContact(id: string, contact: CustomerContact): Promise<boolean> {
   const result = await (await pool()).query(

@@ -9,6 +9,8 @@ function inTwoWeeks() {
 /** Starts the stand-in server on a free local port. */
 export async function startStandIns() {
   const emails = [];
+  /** How many customer messages the stand-in assistant waits for before calling the order complete. */
+  const settings = { turnsBeforeComplete: 1 };
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
   const checkouts = new Map();
   const sessionJson = (id) => {
@@ -30,11 +32,11 @@ export async function startStandIns() {
       response.setHeader("content-type", "application/json");
       const url = request.url ?? "";
       if (url.endsWith("/chat/completions")) {
-        const system = JSON.parse(body).messages?.[0]?.content ?? "";
-        const zipFromForm = system.includes("ZIP code from the contact form");
+        const customerTurns = (JSON.parse(body).messages ?? []).filter((message) => message.role === "user").length;
+        const ready = customerTurns >= settings.turnsBeforeComplete;
         const turn = {
-          reply: "Got it, thanks.",
-          complete: true,
+          reply: ready ? "Got it, thanks." : "Thanks! What color would you like, and where should the logo go?",
+          complete: ready,
           brief: {
             product: "polos",
             productCategory: "polos",
@@ -46,8 +48,7 @@ export async function startStandIns() {
             artwork: "attached",
             placement: "left chest",
             requestedDate: inTwoWeeks(),
-            // With a ZIP from the contact form the model leaves this empty, so the form's ZIP must be used.
-            destinationZip: zipFromForm ? null : "92401",
+            destinationZip: "92401",
             specialRequirements: null,
           },
           contact: { name: null, email: null, phone: null },
@@ -81,6 +82,7 @@ export async function startStandIns() {
     origin: `http://127.0.0.1:${port}`,
     emails,
     checkouts,
+    settings,
     /** Stands in for a customer completing Stripe's payment page. */
     pay: (id) => {
       checkouts.get(id).paid = true;

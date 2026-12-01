@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
 import { estimateQuote } from "@/domain/pricing";
-import { runIntakeTurn } from "@/server/ai/intake-agent";
+import { runIntakeTurn, isContactComplete } from "@/server/ai/intake-agent";
 import type { MockupSpec } from "@/server/ai/mockup";
 import { claimOwnerNotification, getQuote, listActiveGuidance, releaseOwnerNotification, saveQuote } from "@/server/db";
 import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
@@ -20,20 +20,20 @@ const bodySchema = z
     artworkAttached: z.boolean(),
     mockupShown: z.boolean(),
     itemPhotoAttached: z.boolean(),
-    /** From the contact form at the start of the chat. Sent with every turn. */
+    /**
+     * What the customer has typed into the site's small contact forms so far: their name at the start,
+     * a phone number partway through, and an email at the end. Sent with every turn.
+     */
     contact: z
       .object({
         name: z.string().trim().min(1).max(80),
-        email: z.email().max(120),
+        email: z.email().max(120).optional(),
         phone: z
           .string()
           .trim()
           .max(30)
-          .regex(/^\D*(\d\D*){10,15}$/),
-        zip: z
-          .string()
-          .trim()
-          .regex(/^\d{5}(-\d{4})?$/),
+          .regex(/^\D*(\d\D*){10,15}$/)
+          .optional(),
       })
       .optional(),
     messages: z
@@ -96,9 +96,8 @@ export async function POST(request: NextRequest) {
   }
   const { conversationId, artworkAttached, mockupShown, itemPhotoAttached, messages } = parsed.data;
   const formContact = parsed.data.contact
-    ? { name: parsed.data.contact.name, email: parsed.data.contact.email, phone: parsed.data.contact.phone }
+    ? { name: parsed.data.contact.name, email: parsed.data.contact.email ?? null, phone: parsed.data.contact.phone ?? null }
     : null;
-  const contactZip = parsed.data.contact?.zip.slice(0, 5) ?? null;
 
   try {
     // Owner-approved guidance is optional: the chat still works if it cannot be loaded.
@@ -107,7 +106,14 @@ export async function POST(request: NextRequest) {
       .catch(() => []);
     const result = await runIntakeTurn(
       messages,
-      { artworkAttached, mockupShown, itemPhotoAttached, guidance, contactProvided: formContact !== null, contactZip },
+      {
+        artworkAttached,
+        mockupShown,
+        itemPhotoAttached,
+        guidance,
+        contactProvided: formContact !== null && isContactComplete(formContact),
+        customerName: formContact?.name ?? null,
+      },
       formContact,
       conversationId,
     );
@@ -161,6 +167,9 @@ export async function POST(request: NextRequest) {
       reply: result.reply,
       complete: result.complete,
       needsContact: result.needsContact,
+      missingContact: result.needsContact
+        ? (["email", "phone"] as const).filter((field) => result.contact[field] === null)
+        : [],
       estimate,
       mockupSpec,
     });

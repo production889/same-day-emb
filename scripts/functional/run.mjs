@@ -89,10 +89,25 @@ try {
     JSON.stringify(usage),
   );
 
-  const contact = { name: "Test Person", email: "person@example.test", phone: "(909) 555-0100", zip: "92373" };
+  const contact = { name: "Test Person", email: "person@example.test", phone: "(909) 555-0100" };
   check("an invalid email is rejected", (await turn({ contact: { ...contact, email: "not-an-email" } })).status === 400);
-  check("a missing ZIP code is rejected", (await turn({ contact: { ...contact, zip: "" } })).status === 400);
-  check("a missing phone number is rejected", (await turn({ contact: { ...contact, phone: "" } })).status === 400);
+  check("an invalid phone number is rejected", (await turn({ contact: { ...contact, phone: "123" } })).status === 400);
+
+  // The name is all the customer gives up front.
+  const named = await (await turn({ contact: { name: "Test Person" } })).json();
+  const namedRow = (await database.query("SELECT status, customer_name, customer_email, customer_phone FROM quotes WHERE id = $1", [conversationId])).rows[0];
+  check("with only a name, the chat is saved under that name and stays in progress", namedRow?.customer_name === "Test Person" && namedRow?.status === "in-progress" && named.complete === false);
+  check("the final form is told to ask for email and phone", named.needsContact === true && JSON.stringify(named.missingContact) === '["email","phone"]');
+
+  // The phone number given partway through is saved at once.
+  const post = (path, body) => fetch(`${origin}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  check("a bad phone number is refused by the phone box", (await post("/api/intake/contact", { conversationId, phone: "12" })).status === 400);
+  const phoneSaved = await (await post("/api/intake/contact", { conversationId, phone: "(909) 555-0100" })).json();
+  const phoneRow = (await database.query("SELECT customer_phone, customer_name FROM quotes WHERE id = $1", [conversationId])).rows[0];
+  check("the phone number is on file before the chat is finished", phoneSaved.saved === true && phoneRow?.customer_phone === "(909) 555-0100" && phoneRow?.customer_name === "Test Person");
+  const withPhone = await (await turn({ contact: { name: "Test Person", phone: "(909) 555-0100" } })).json();
+  check("with a phone on file, the final form only asks for email", JSON.stringify(withPhone.missingContact) === '["email"]' && withPhone.complete === false);
+  check("no owner alert until the request is complete", standIns.emails.length === 0);
 
   const done = await turn({ contact });
   const doneBody = await done.json();
@@ -100,7 +115,7 @@ try {
   const saved = await row();
   check("quote is saved awaiting approval with the email", saved?.status === "awaiting-approval" && saved?.customer_email === "person@example.test");
   const savedZip = (await database.query("SELECT destination_zip, customer_phone FROM quotes WHERE id = $1", [conversationId])).rows[0];
-  check("the ZIP code and phone from the contact form are saved", savedZip?.destination_zip === "92373" && savedZip?.customer_phone === "(909) 555-0100");
+  check("the phone is saved and the ZIP comes from the conversation", savedZip?.destination_zip === "92401" && savedZip?.customer_phone === "(909) 555-0100");
   check("the conversation is saved", Array.isArray(saved?.transcript) && saved.transcript.length >= 2);
   check("one owner alert went to the stand-in, to the test address", standIns.emails.length === 1 && standIns.emails[0].to?.[0] === "owner@example.test");
   check("the back office requires sign-in", (await fetch(`${origin}/admin`, { redirect: "manual" })).status !== 200);
