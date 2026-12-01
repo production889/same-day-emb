@@ -53,6 +53,8 @@ try {
   }
   if (!ready) throw new Error("The site did not start. Run `npm run build` first.\n" + siteLog.slice(-2000));
   await database.connect();
+  // Earlier runs against this test database must not count toward this run's rate limits.
+  await database.query("DELETE FROM rate_limits").catch(() => {});
 
   const conversationId = randomUUID();
   const turn = (extra = {}) =>
