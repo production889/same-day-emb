@@ -13,7 +13,7 @@ import {
   type FollowUpStage,
 } from "@/domain/follow-up";
 import type { QuoteRow } from "@/server/db";
-import { customerPayUrl, customerQuoteUrl, siteUrl } from "@/server/site-url";
+import { customerPayUrl, customerQuoteUrl, resumeChatUrl } from "@/server/site-url";
 import { recordTextUsage } from "@/server/usage";
 
 import { describeOpenAiError } from "./intake-agent";
@@ -70,7 +70,8 @@ function jobOf(quote: QuoteRow): string | null {
 }
 
 function linkFor(stage: FollowUpStage, quote: QuoteRow): string | null {
-  if (stage === "unfinished") return siteUrl();
+  // Opens the site with this customer's chat restored, so they carry on where they stopped.
+  if (stage === "unfinished") return resumeChatUrl(quote.id);
   if (stage === "quote-sent" && quote.public_token) return customerQuoteUrl(quote.public_token);
   if (stage === "payment-due" && quote.public_token) return customerPayUrl(quote.public_token);
   return null;

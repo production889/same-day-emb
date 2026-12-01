@@ -95,15 +95,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
   const { conversationId, artworkAttached, mockupShown, itemPhotoAttached, messages } = parsed.data;
-  const formContact = parsed.data.contact
-    ? { name: parsed.data.contact.name, email: parsed.data.contact.email ?? null, phone: parsed.data.contact.phone ?? null }
-    : null;
+  const typedContact = parsed.data.contact ?? null;
 
   try {
     // Owner-approved guidance is optional: the chat still works if it cannot be loaded.
     const guidance = await listActiveGuidance()
       .then((rows) => rows.map((row) => row.guidance))
       .catch(() => []);
+    // Contact details already on file for this chat are kept: a customer who comes back through a
+    // follow-up link is not asked for them again, and a turn can never blank them out.
+    const onFile = await getQuote(conversationId).catch(() => null);
+    const name = typedContact?.name ?? onFile?.customer_name ?? null;
+    const formContact =
+      name === null
+        ? null
+        : { name, email: typedContact?.email ?? onFile?.customer_email ?? null, phone: typedContact?.phone ?? onFile?.customer_phone ?? null };
     const result = await runIntakeTurn(
       messages,
       {
