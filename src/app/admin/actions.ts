@@ -6,8 +6,9 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { writeFollowUp } from "@/server/ai/follow-up";
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { approveQuote, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, type QuoteRow } from "@/server/db";
 import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 import { isStripeConfigured } from "@/server/stripe";
@@ -120,6 +121,19 @@ export async function sendPaymentLinkAction(formData: FormData): Promise<void> {
     console.error("payment link email failed:", error instanceof Error ? error.name : "unknown error");
   }
   redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "link-sent" : "link-released"}`);
+}
+
+/** Writes a follow-up message for this request, from its conversation and where it stands. Sends nothing. */
+export async function writeFollowUpAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  const quote = await getQuote(id.data);
+  if (quote === null) redirect("/admin");
+  const draft = await writeFollowUp(quote);
+  if (draft === null) redirect(`/admin/quotes/${quote.id}?error=state`);
+  await saveFollowUp(quote.id, draft);
+  redirect(`/admin/quotes/${quote.id}?notice=${draft.source === "ai" ? "follow-up-ready" : "follow-up-stock"}#follow-up`);
 }
 
 /** Sends the quote email again, for an approved quote that has not been paid. */

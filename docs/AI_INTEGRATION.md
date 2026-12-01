@@ -40,6 +40,11 @@ What exists now:
   paid. Payment is confirmed by asking Stripe for the session status when the quote, the back office
   list, or the chat status is loaded (`src/server/payments.ts`); there is no webhook. The owner gets a
   "Paid" email. A payment taken another way is recorded with "Mark as paid". No garments are ordered.
+- Follow-ups (`src/domain/follow-up.ts`, `src/server/ai/follow-up.ts`): the Customer card on each quote
+  has Text and Email buttons that open the owner's own apps (`sms:` and `mailto:` links) with a message
+  filled in. Nothing is sent by the site. A standard message for the request's stage is always there;
+  "Write it from the conversation" asks the AI for a personal one. An AI draft containing a price, a
+  link or a placeholder is discarded for the standard wording, and links are added in code.
 - API spend (`/admin/spend`, `src/server/usage.ts`): every OpenAI call is recorded in `api_usage` with
   the token counts OpenAI reports and an estimated cost from the prices in `src/config/api-rates.ts`.
   The quote page shows what that request cost. When OpenAI changes a price or the model changes, update

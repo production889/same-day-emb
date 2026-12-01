@@ -14,6 +14,7 @@ const KIND_LABELS: Record<ApiUsageKind, string> = {
   chat: "Chat replies",
   mockup: "Logo previews",
   review: "Conversation reviews",
+  followup: "Follow-up messages",
 };
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";

@@ -68,6 +68,11 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS amount_paid DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS paid_note TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS payment_link_sent_at TIMESTAMPTZ;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS follow_up_sms TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS follow_up_subject TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS follow_up_body TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS follow_up_stage TEXT;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS follow_up_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS company_name TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line1 TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS billing_line2 TEXT;
@@ -398,6 +403,12 @@ export interface QuoteRow {
   customer_accepted_at: string | null;
   /** When the owner released the payment link to the customer. Null means the customer cannot pay yet. */
   payment_link_sent_at: string | null;
+  /** The latest follow-up message written for the owner to send, and the stage it was written for. */
+  follow_up_sms: string | null;
+  follow_up_subject: string | null;
+  follow_up_body: string | null;
+  follow_up_stage: string | null;
+  follow_up_at: string | null;
 }
 
 export interface BillingDetails {
@@ -434,6 +445,8 @@ const QUOTE_COLUMNS = `
   company_name, billing_line1, billing_line2, billing_city, billing_state, billing_zip,
   to_char(customer_accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS customer_accepted_at,
   to_char(payment_link_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS payment_link_sent_at,
+  follow_up_sms, follow_up_subject, follow_up_body, follow_up_stage,
+  to_char(follow_up_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS follow_up_at,
   to_char(emailed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS emailed_at,
   to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS paid_at,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
@@ -640,6 +653,14 @@ export async function saveContactDuringChat(id: string, contact: CustomerContact
   return result.rowCount === 1;
 }
 
+/** Keeps the latest follow-up message written for a request, so opening the page again costs nothing. */
+export async function saveFollowUp(id: string, message: { sms: string; emailSubject: string; emailBody: string; stage: string }): Promise<void> {
+  await (await pool()).query(
+    "UPDATE quotes SET follow_up_sms = $2, follow_up_subject = $3, follow_up_body = $4, follow_up_stage = $5, follow_up_at = now() WHERE id = $1",
+    [id, message.sms, message.emailSubject, message.emailBody, message.stage],
+  );
+}
+
 /** Owner correction of the customer's contact details, at any stage. Empty values are stored as "not given". */
 export async function updateQuoteContact(id: string, contact: CustomerContact): Promise<boolean> {
   const result = await (await pool()).query(
@@ -783,7 +804,7 @@ export async function listActiveGuidance(): Promise<SuggestionRow[]> {
 // API spend
 // ---------------------------------------------------------------------------
 
-export const API_USAGE_KINDS = ["chat", "mockup", "review"] as const;
+export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup"] as const;
 export type ApiUsageKind = (typeof API_USAGE_KINDS)[number];
 
 export interface NewApiUsage {

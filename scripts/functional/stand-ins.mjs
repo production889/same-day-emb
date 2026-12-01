@@ -10,7 +10,7 @@ function inTwoWeeks() {
 export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
-  const settings = { turnsBeforeComplete: 1 };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false };
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
   const checkouts = new Map();
   const sessionJson = (id) => {
@@ -32,6 +32,18 @@ export async function startStandIns() {
       response.setHeader("content-type", "application/json");
       const url = request.url ?? "";
       if (url.endsWith("/chat/completions")) {
+        const schemaName = JSON.parse(body).response_format?.json_schema?.name;
+        if (schemaName === "follow_up") {
+          const draft = settings.followUpWithPrice
+            ? { sms: "Hi, your order will be $450 total.", emailSubject: "Your order", emailBody: "Hi,\n\nIt is $450.\n\nSame Day Embroidery" }
+            : {
+                sms: "Hi Sample, this is Same Day Embroidery checking in on your navy polos. Anything you would like to change?",
+                emailSubject: "Checking in on your polos",
+                emailBody: "Hi Sample,\n\nThis is Same Day Embroidery, checking in on your navy polos.\n\nAnything you would like to change?\n\nSame Day Embroidery",
+              };
+          response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(draft) } }], usage: { prompt_tokens: 1200, completion_tokens: 150 } }));
+          return;
+        }
         const customerTurns = (JSON.parse(body).messages ?? []).filter((message) => message.role === "user").length;
         const ready = customerTurns >= settings.turnsBeforeComplete;
         const turn = {
