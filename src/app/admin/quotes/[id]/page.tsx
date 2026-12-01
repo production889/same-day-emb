@@ -3,8 +3,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
+import { Mail, MessageSquareText } from "lucide-react";
+
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FOLLOW_UP_STAGE_LABELS, followUpStage, mailtoHref, smsHref, type FollowUpStage } from "@/domain/follow-up";
+import { stockFollowUp } from "@/server/ai/follow-up";
 import { requireAdmin } from "@/server/auth";
 import { getGarmentOrder, getQuote, getQuoteSpend, listQuoteFiles } from "@/server/db";
 import { isCustomerEmailConfigured } from "@/server/notify";
@@ -20,6 +24,7 @@ import {
   resendQuoteEmailAction,
   sendPaymentLinkAction,
   updateContactAction,
+  writeFollowUpAction,
 } from "../../actions";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, apiCost, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
@@ -39,6 +44,9 @@ const NOTICES: Record<string, string> = {
   emailed: "Quote email sent.",
   "contact-saved": "Customer details saved.",
   "marked-paid": "Marked as paid.",
+  "follow-up-ready": "Follow-up written from the conversation. Read it, then send it by text or email.",
+  "follow-up-stock":
+    "Follow-up ready, using the standard wording. The AI's version was not available or not usable this time.",
   "link-sent": "Payment link emailed to the customer. It also shows in their chat and on their quote page.",
   "link-released":
     "The payment link is now active and shows in the customer's chat and on their quote page, but it was not emailed. Either there is no email address or the send failed. Copy the link below and send it yourself.",
@@ -70,6 +78,16 @@ export default async function AdminQuotePage({
   const noticeText = notice ? NOTICES[notice] : undefined;
   const customerLink = quote.public_token ? customerQuoteUrl(quote.public_token) : null;
   const stripeOn = isStripeConfigured();
+  const stage: FollowUpStage | null = followUpStage({ status: quote.status, paymentLinkSent: quote.payment_link_sent_at !== null });
+  // A message written from the conversation is used while it still fits the stage. Otherwise the
+  // ready-made wording for the stage is shown, so the Text and Email buttons always have something to send.
+  const written =
+    quote.follow_up_sms !== null && quote.follow_up_subject !== null && quote.follow_up_body !== null && quote.follow_up_stage === stage
+      ? { sms: quote.follow_up_sms, emailSubject: quote.follow_up_subject, emailBody: quote.follow_up_body }
+      : null;
+  const followUp = written ?? stockFollowUp(quote);
+  const textLink = followUp ? smsHref(quote.customer_phone, followUp.sms) : null;
+  const emailLink = followUp ? mailtoHref(quote.customer_email, followUp.emailSubject, followUp.emailBody) : null;
   const [files, order, spend] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id)]);
   const spendCalls = spend.reduce((sum, line) => sum + line.calls, 0);
   const mockups = files.filter((file) => file.kind === "mockup");
@@ -166,6 +184,49 @@ export default async function AdminQuotePage({
               </div>
             </form>
             <p className="mt-4 text-sm text-slate">Ship to ZIP: {quote.destination_zip ?? "not given"}</p>
+            {stage ? (
+              <div id="follow-up" className="mt-5 scroll-mt-24 border-t border-line pt-5">
+                <p className="font-semibold">Follow up</p>
+                <p className="mt-1 text-sm text-slate">{FOLLOW_UP_STAGE_LABELS[stage]}.</p>
+                {followUp ? (
+                  <>
+                    <p className="mt-3 text-xs font-semibold tracking-wider text-slate uppercase">
+                      {written ? "Written from the conversation" : "Standard message"}
+                    </p>
+                    <p className="mt-2 rounded-xl border border-line bg-raised/60 p-4 text-sm leading-relaxed whitespace-pre-line">
+                      {followUp.sms}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      {textLink ? (
+                        <a href={textLink} className={buttonVariants({ size: "md" })}>
+                          <MessageSquareText aria-hidden="true" className="size-4" />
+                          Text
+                        </a>
+                      ) : null}
+                      {emailLink ? (
+                        <a href={emailLink} className={buttonVariants({ size: "md" })}>
+                          <Mail aria-hidden="true" className="size-4" />
+                          Email
+                        </a>
+                      ) : null}
+                    </div>
+                    <p className="mt-2 text-sm text-slate">
+                      {textLink || emailLink
+                        ? "Opens your own text or mail app with the message filled in. Nothing is sent until you send it there."
+                        : "Add a phone number or an email above and save, then you can send this."}
+                      {!textLink && emailLink ? " Add a phone number above to text it." : ""}
+                      {textLink && !emailLink ? " Add an email above to email it." : ""}
+                    </p>
+                  </>
+                ) : null}
+                <form action={writeFollowUpAction} className="mt-3">
+                  <input type="hidden" name="id" value={quote.id} />
+                  <Button type="submit" size="md" variant="outline">
+                    {written ? "Write a new one" : "Write it from the conversation"}
+                  </Button>
+                </form>
+              </div>
+            ) : null}
             {quote.billing_line1 ? (
               <div className="mt-4 border-t border-line pt-4 text-sm">
                 <p className="font-semibold">Billing details from the customer</p>
@@ -419,7 +480,7 @@ export default async function AdminQuotePage({
                   .map((line) => (
                     <div key={line.kind} className="contents">
                       <dt className={termClass}>
-                        {line.kind === "chat" ? "Chat replies" : line.kind === "mockup" ? "Logo previews" : "Reviews"} ({line.calls})
+                        {line.kind === "chat" ? "Chat replies" : line.kind === "mockup" ? "Logo previews" : line.kind === "followup" ? "Follow-up messages" : "Reviews"} ({line.calls})
                         {line.unpriced > 0 ? `, ${line.unpriced} not priced` : ""}
                       </dt>
                       <dd className="text-right font-semibold">{apiCost(line.cost)}</dd>
