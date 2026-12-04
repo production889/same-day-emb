@@ -24,11 +24,14 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
   a preview; previews are for looking at pages only. If the owner ever adds settings to previews, treat
   them like the live site unless they point at a separate test database.
 - Functional tests run only through `npm run test:functional`. It needs `TEST_DATABASE_URL` pointing at
-  a Postgres on this machine whose name contains "test", starts its own stand-ins for OpenAI, Resend and
-  Stripe, and gives the site an environment built from scratch. If the configuration is missing it stops.
+  a Postgres on this machine whose name contains "test", starts its own stand-ins for OpenAI, Resend,
+  Stripe and Gmail, and gives the site an environment built from scratch. If the configuration is missing it stops.
   Do not add a fallback, and do not point a test at `DATABASE_URL`.
 - The AI never states a price. Prices come from `src/config/pricing.ts` and the owner's approval.
 - A person approves every quote before a customer can pay.
+- A person finalizes every invoice. The email intake only drafts. No code path may set an invoice price
+  that staff or an approved quote did not supply, and only Stripe marks an invoice paid or void
+  (see `docs/INVOICING.md`).
 
 ### Code rules
 

@@ -9,8 +9,8 @@ const tabClass = (active: boolean) =>
     active ? "border-lime bg-lime text-ink" : "border-line-strong hover:border-lime"
   }`;
 
-/** The back office tab row: one tab per quote status, then API spend. Shared by the quotes and spend pages. */
-export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend"; counts: Record<QuoteStatus, number> }) {
+/** The back office tab row: one tab per quote status, then Invoices and API spend. Shared by those pages. */
+export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices"; counts: Record<QuoteStatus, number> }) {
   return (
     <nav aria-label="Back office sections" className="mt-8 flex flex-wrap gap-2">
       {QUOTE_STATUSES.map((option) => (
@@ -18,6 +18,9 @@ export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend"; c
           {STATUS_LABELS[option]} · {counts[option]}
         </Link>
       ))}
+      <Link href="/admin/invoices" aria-current={active === "invoices" ? "page" : undefined} className={tabClass(active === "invoices")}>
+        Invoices
+      </Link>
       <Link href="/admin/spend" aria-current={active === "spend" ? "page" : undefined} className={tabClass(active === "spend")}>
         API spend
       </Link>

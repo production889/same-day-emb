@@ -1,5 +1,5 @@
 // Functional tests: starts the built site against a local test database and local stand-in services,
-// then drives the intake chat through its API. Run with:  npm run test:functional
+// then drives the intake chat through its API and the invoicing pages through their forms. Run with:  npm run test:functional
 //
 // Safety: stops before doing anything if the test database is missing or not local. The site under
 // test gets an environment built from scratch, so no real key or address can reach it.
@@ -9,6 +9,7 @@ import net from "node:net";
 
 import pg from "pg";
 
+import { runInvoicingChecks } from "./invoicing.mjs";
 import { isolatedEnvironment, isolationProblems } from "./isolation.mjs";
 import { startStandIns } from "./stand-ins.mjs";
 
@@ -176,6 +177,8 @@ try {
   await fetch(`${origin}/q/${token}`);
   check("viewing the page again does not send a second alert", standIns.emails.length === emailsBeforePayment + 1);
   check("the chat sees the payment", (await status()).stage === "paid");
+
+  await runInvoicingChecks({ origin, database, standIns, check });
 } catch (error) {
   check("functional run", false, error instanceof Error ? error.message : String(error));
 } finally {

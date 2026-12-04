@@ -45,6 +45,9 @@ What exists now:
   filled in. Nothing is sent by the site. A standard message for the request's stage is always there;
   "Write it from the conversation" asks the AI for a personal one. An AI draft containing a price, a
   link or a placeholder is discarded for the standard wording, and links are added in code.
+- Order emails (`src/server/ai/email-order.ts`): the model reads a customer's email thread and reports the
+  items, quantities and the customer's own words. Its answer has no price field, and it is checked against
+  the email text in code before it reaches an invoice draft. See `docs/INVOICING.md`.
 - API spend (`/admin/spend`, `src/server/usage.ts`): every OpenAI call is recorded in `api_usage` with
   the token counts OpenAI reports and an estimated cost from the prices in `src/config/api-rates.ts`.
   The quote page shows what that request cost. When OpenAI changes a price or the model changes, update

@@ -15,6 +15,8 @@ import type { CustomerContact } from "./ai/intake-agent";
  *   garment_orders  the blank-garment order a quote would need. Nothing is
  *                   sent to a distributor yet: rows stay "draft-not-sent".
  *   rate_limits     request counters shared by every server instance
+ *   customers, invoices, invoice_emails, stripe_events, email_intake_state
+ *                   invoicing (queries in invoice-db.ts)
  *
  * Images live in the database to avoid a separate storage service. That is
  * fine at low volume; move them to object storage if the table grows large.
@@ -140,6 +142,84 @@ CREATE TABLE IF NOT EXISTS api_usage (
 );
 CREATE INDEX IF NOT EXISTS api_usage_quote ON api_usage (quote_id);
 CREATE INDEX IF NOT EXISTS api_usage_created ON api_usage (created_at);
+-- Invoicing. Money is whole cents. See src/server/invoice-db.ts for the queries.
+CREATE TABLE IF NOT EXISTS customers (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  name TEXT,
+  company TEXT,
+  email TEXT,
+  phone TEXT,
+  stripe_customer_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS customers_email ON customers (lower(email)) WHERE email IS NOT NULL;
+CREATE TABLE IF NOT EXISTS invoices (
+  id UUID PRIMARY KEY,
+  number BIGSERIAL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  status TEXT NOT NULL DEFAULT 'draft',
+  source TEXT NOT NULL,
+  customer_id UUID REFERENCES customers (id),
+  quote_id UUID REFERENCES quotes (id) ON DELETE SET NULL,
+  email_thread_id TEXT UNIQUE,
+  email_kind TEXT,
+  needs_review BOOLEAN NOT NULL DEFAULT false,
+  reviewed_at TIMESTAMPTZ,
+  email_after_finalize_at TIMESTAMPTZ,
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  fulfillment TEXT,
+  deadline TEXT,
+  decoration TEXT,
+  notes TEXT,
+  tax_treatment TEXT,
+  tax_cents INTEGER,
+  due_days INTEGER,
+  total_cents INTEGER,
+  finalizing_at TIMESTAMPTZ,
+  stripe_invoice_id TEXT UNIQUE,
+  stripe_content_hash TEXT,
+  stripe_url TEXT,
+  stripe_status TEXT,
+  finalized_at TIMESTAMPTZ,
+  sent_at TIMESTAMPTZ,
+  paid_at TIMESTAMPTZ,
+  voided_at TIMESTAMPTZ,
+  amount_paid_cents INTEGER
+);
+-- One live invoice per approved quote, so a double click cannot make two.
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote ON invoices (quote_id) WHERE quote_id IS NOT NULL AND status <> 'void';
+CREATE INDEX IF NOT EXISTS invoices_updated ON invoices (updated_at DESC);
+-- Every email the intake has handled. The message id is the key, so a replay is ignored. The row
+-- outlives a deleted draft (invoice_id goes null) so the same email cannot bring the draft back.
+CREATE TABLE IF NOT EXISTS invoice_emails (
+  message_id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL,
+  invoice_id UUID REFERENCES invoices (id) ON DELETE SET NULL,
+  from_name TEXT,
+  from_email TEXT,
+  subject TEXT,
+  body TEXT,
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  kind TEXT,
+  received_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS invoice_emails_invoice ON invoice_emails (invoice_id, received_at);
+-- Stripe events already handled, by event id, so a replayed event does nothing.
+CREATE TABLE IF NOT EXISTS stripe_events (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- One row: when the email intake was first turned on (older mail is never read) and how the last run went.
+CREATE TABLE IF NOT EXISTS email_intake_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  started_at TIMESTAMPTZ NOT NULL,
+  last_run_at TIMESTAMPTZ,
+  last_result TEXT
+);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
@@ -153,7 +233,8 @@ function sslOption(connectionString: string): boolean | { rejectUnauthorized: fa
   return process.env.DATABASE_SSL === "no-verify" ? { rejectUnauthorized: false } : true;
 }
 
-async function pool(): Promise<Pool> {
+/** The shared connection pool, with the schema in place. For the other files in src/server/. */
+export async function pool(): Promise<Pool> {
   if (!globalStore.sdePool) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is not set");
@@ -804,7 +885,7 @@ export async function listActiveGuidance(): Promise<SuggestionRow[]> {
 // API spend
 // ---------------------------------------------------------------------------
 
-export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup"] as const;
+export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup", "email"] as const;
 export type ApiUsageKind = (typeof API_USAGE_KINDS)[number];
 
 export interface NewApiUsage {

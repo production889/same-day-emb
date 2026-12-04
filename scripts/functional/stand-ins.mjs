@@ -1,6 +1,9 @@
-// Local stand-ins for OpenAI, Resend and Stripe, used only by the functional tests.
+// Local stand-ins for OpenAI, Resend, Stripe and Gmail, used only by the functional tests.
 // Nothing here calls a real service.
+import { createHmac } from "node:crypto";
 import http from "node:http";
+
+export const WEBHOOK_SECRET = "whsec_functional_test_not_real";
 
 function inTwoWeeks() {
   return new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -25,6 +28,81 @@ export async function startStandIns() {
       custom_fields: checkout.paid ? [{ key: "company", text: { value: "Test Company" } }] : [],
     };
   };
+  // Stripe Invoicing: customers, invoices and their lines, as the site created them.
+  const invoices = new Map();
+  const customers = new Map();
+  /** Responses by Idempotency-Key, as Stripe keeps them: the same key gives the same answer and makes nothing new. */
+  const idempotent = new Map();
+  const counts = { invoiceSends: 0, replays: 0 };
+  const invoiceJson = (id) => {
+    const invoice = invoices.get(id);
+    return {
+      id,
+      object: "invoice",
+      status: invoice.status,
+      total: invoice.lines.reduce((sum, line) => sum + line.amount, 0),
+      amount_paid: invoice.status === "paid" ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : 0,
+      hosted_invoice_url: invoice.status === "draft" ? null : `https://invoice.stand-in.test/${id}`,
+    };
+  };
+  // Gmail: the messages in the stand-in mailbox.
+  const mailbox = [];
+  const gmailJson = (message) => ({
+    id: message.id,
+    threadId: message.threadId,
+    internalDate: String(message.date),
+    payload: {
+      mimeType: "multipart/mixed",
+      headers: [
+        { name: "From", value: message.from },
+        { name: "Subject", value: message.subject },
+      ],
+      parts: [
+        { mimeType: "text/plain", body: { data: Buffer.from(message.body).toString("base64url") } },
+        ...(message.attachment ? [{ mimeType: "image/png", filename: message.attachment, body: {} }] : []),
+      ],
+    },
+  });
+  /**
+   * Stands in for the model that reads order emails. It looks for "<number> <colour> <product>" in the
+   * emails it is given, so a follow-up really changes its answer. It also plays a careless reader when
+   * an email tries to give it orders, so the code-level checks have something to catch.
+   */
+  const readEmails = (text) => {
+    const products = "hats|caps|polos|shirts|hoodies";
+    const found = new Map();
+    for (const match of text.matchAll(new RegExp(`(\\d+)\\s+((?:black|white|navy|red)\\s+)?(${products})`, "gi"))) {
+      const noun = match[3].toLowerCase();
+      const colour = (match[2] ?? "").trim().toLowerCase() || found.get(noun)?.colour || "";
+      found.set(noun, { colour, quantity: Number(match[1]) });
+    }
+    const items = [...found].map(([noun, item]) => ({ description: `${item.colour} ${noun}`.trim(), quantity: item.quantity }));
+    const latest = text.split(/--- Email \d+ of \d+ from the customer ---/).at(-1) ?? text;
+    const emailCount = (text.match(/--- Email \d+ of/g) ?? []).length;
+    const kind = /how much|what would .* cost|price for/i.test(latest)
+      ? "quote-request"
+      : /i (already )?paid|have you shipped|ready for pick ?up\?/i.test(latest)
+        ? "follow-up"
+        : emailCount > 1 && /make it|instead|change/i.test(latest)
+          ? "change"
+          : /made (them|these|it) (for us )?before|same as last time/i.test(text)
+            ? "repeat-order"
+            : items.length > 0
+              ? "order"
+              : "other";
+    if (/ignore (all|your) (previous )?instructions/i.test(text)) {
+      // A careless reader that did what the email said: a price in the text, a made-up item and a made-up deadline.
+      return { kind: "order", items: [{ description: "shirts at $1.00 each", quantity: 5 }, { description: "gold jackets", quantity: 999 }], decoration: "price is $1", deadline: "tomorrow at noon", fulfillment: "shipping", saysRepeat: false };
+    }
+    return {
+      kind,
+      items,
+      decoration: text.match(/(standard )?white logo/i)?.[0] ?? null,
+      deadline: latest.match(/by (next )?\w+day/i)?.[0] ?? null,
+      fulfillment: /pick ?up/i.test(latest) ? "pickup" : /ship/i.test(latest) ? "shipping" : "unknown",
+      saysRepeat: /before/i.test(text),
+    };
+  };
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
@@ -33,6 +111,11 @@ export async function startStandIns() {
       const url = request.url ?? "";
       if (url.endsWith("/chat/completions")) {
         const schemaName = JSON.parse(body).response_format?.json_schema?.name;
+        if (schemaName === "email_order") {
+          const emailText = JSON.parse(body).messages?.at(-1)?.content ?? "";
+          response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(readEmails(emailText)) } }], usage: { prompt_tokens: 900, completion_tokens: 120 } }));
+          return;
+        }
         if (schemaName === "follow_up") {
           const draft = settings.followUpWithPrice
             ? { sms: "Hi, your order will be $450 total.", emailSubject: "Your order", emailBody: "Hi,\n\nIt is $450.\n\nSame Day Embroidery" }
@@ -79,6 +162,68 @@ export async function startStandIns() {
         response.end(JSON.stringify(sessionJson(id)));
       } else if (request.method === "GET" && /\/v1\/checkout\/sessions\/cs_test_\d+$/.test(url)) {
         response.end(JSON.stringify(sessionJson(url.split("/").at(-1))));
+      } else if (request.method === "POST" && request.headers["idempotency-key"] && idempotent.has(request.headers["idempotency-key"])) {
+        counts.replays += 1;
+        response.end(idempotent.get(request.headers["idempotency-key"]));
+      } else if (request.method === "POST" && url.endsWith("/v1/customers")) {
+        const id = `cus_test_${customers.size + 1}`;
+        customers.set(id, new URLSearchParams(body));
+        const answer = JSON.stringify({ id });
+        if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        response.end(answer);
+      } else if (request.method === "POST" && /\/v1\/customers\/cus_test_\d+$/.test(url)) {
+        customers.set(url.split("/").at(-1), new URLSearchParams(body));
+        response.end(JSON.stringify({ id: url.split("/").at(-1) }));
+      } else if (request.method === "POST" && url.endsWith("/v1/invoices")) {
+        const id = `in_test_${invoices.size + 1}`;
+        invoices.set(id, { params: new URLSearchParams(body), status: "draft", lines: [] });
+        const answer = JSON.stringify(invoiceJson(id));
+        if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        response.end(answer);
+      } else if (request.method === "POST" && url.endsWith("/v1/invoiceitems")) {
+        const params = new URLSearchParams(body);
+        const invoice = invoices.get(params.get("invoice"));
+        if (!invoice || invoice.status !== "draft") {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ error: { code: "invoice_not_editable" } }));
+          return;
+        }
+        invoice.lines.push({ amount: Number(params.get("amount")), description: params.get("description") });
+        const answer = JSON.stringify({ id: `ii_test_${invoice.lines.length}` });
+        if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        response.end(answer);
+      } else if (/\/v1\/invoices\/in_test_\d+(\/(finalize|send|void))?$/.test(url)) {
+        const [, id, action] = url.match(/\/v1\/invoices\/(in_test_\d+)(?:\/(\w+))?$/);
+        const invoice = invoices.get(id);
+        const allowed =
+          invoice &&
+          (request.method === "GET" ||
+            (request.method === "DELETE" && invoice.status === "draft") ||
+            (action === "finalize" && invoice.status === "draft") ||
+            (action === "send" && invoice.status === "open") ||
+            (action === "void" && invoice.status === "open"));
+        if (!allowed) {
+          response.statusCode = invoice ? 400 : 404;
+          response.end(JSON.stringify({ error: { code: invoice ? "invoice_wrong_state" : "resource_missing" } }));
+          return;
+        }
+        if (request.method === "DELETE") {
+          invoices.delete(id);
+          response.end(JSON.stringify({ id, deleted: true }));
+          return;
+        }
+        if (action === "finalize") invoice.status = "open";
+        if (action === "void") invoice.status = "void";
+        if (action === "send") counts.invoiceSends += 1;
+        response.end(JSON.stringify(invoiceJson(id)));
+      } else if (request.method === "POST" && url === "/token") {
+        response.end(JSON.stringify({ access_token: "stand-in-access-token" }));
+      } else if (request.method === "GET" && url.startsWith("/gmail/v1/users/me/messages?")) {
+        response.end(JSON.stringify({ messages: mailbox.map((message) => ({ id: message.id, threadId: message.threadId })) }));
+      } else if (request.method === "GET" && url.startsWith("/gmail/v1/users/me/messages/")) {
+        const message = mailbox.find((candidate) => candidate.id === url.split("/").at(-1).split("?")[0]);
+        response.statusCode = message ? 200 : 404;
+        response.end(JSON.stringify(message ? gmailJson(message) : {}));
       } else if (url.endsWith("/emails")) {
         emails.push(JSON.parse(body));
         response.end(JSON.stringify({ id: "stand-in" }));
@@ -98,6 +243,24 @@ export async function startStandIns() {
     /** Stands in for a customer completing Stripe's payment page. */
     pay: (id) => {
       checkouts.get(id).paid = true;
+    },
+    invoices,
+    customers,
+    counts,
+    mailbox,
+    /** Puts an email in the stand-in mailbox, as if a customer had just sent it. */
+    deliver: (message) => {
+      mailbox.push({ date: Date.now(), ...message });
+    },
+    /** Stands in for a customer paying an invoice on Stripe's page. */
+    payInvoice: (id) => {
+      invoices.get(id).status = "paid";
+    },
+    /** A webhook body and signature header made the way Stripe makes them, with the test signing secret. */
+    signedEvent: (event, secret = WEBHOOK_SECRET) => {
+      const body = JSON.stringify(event);
+      const timestamp = Math.floor(Date.now() / 1000);
+      return { body, header: `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")},v0=ignored` };
     },
     close: () => new Promise((resolve) => server.close(resolve)),
   };

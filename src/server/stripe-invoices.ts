@@ -1,0 +1,222 @@
+import "server-only";
+
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+
+import { stripeLineDescription, type InvoiceItem } from "@/domain/invoice";
+
+import type { InvoiceRow } from "./invoice-db";
+
+/**
+ * Stripe Invoicing through the REST API, with the same key as checkout (STRIPE_SECRET_KEY).
+ *
+ * The flow follows Stripe's invoicing guide (docs.stripe.com/invoicing/integration, read 2026-12-04):
+ * create a customer, create a draft invoice with collection_method=send_invoice, add invoice items to
+ * that invoice, finalize it, and read hosted_invoice_url for the payment page. Sending is a separate
+ * call. auto_advance is off, so Stripe never finalizes or emails anything on its own.
+ *
+ * Every write carries an Idempotency-Key, so a retry or a double click cannot create a second object.
+ */
+
+const TIMEOUT_MS = 20_000;
+
+export interface StripeInvoice {
+  id: string;
+  /** draft, open, paid, uncollectible or void. */
+  status: string;
+  hostedUrl: string | null;
+  totalCents: number;
+  amountPaidCents: number;
+}
+
+export class StripeInvoiceError extends Error {
+  constructor(
+    readonly status: number,
+    /** Stripe's short error code, such as "resource_missing". Never the message, which can repeat request details. */
+    readonly code: string | null,
+  ) {
+    super(`Stripe request failed with status ${status}${code ? ` (${code})` : ""}`);
+  }
+}
+
+function baseUrl(): string {
+  // STRIPE_BASE_URL exists for tests only.
+  return `${process.env.STRIPE_BASE_URL ?? "https://api.stripe.com"}/v1`;
+}
+
+async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: URLSearchParams, idempotencyKey?: string): Promise<T> {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) throw new Error("STRIPE_SECRET_KEY is not set");
+  const response = await fetch(`${baseUrl()}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${key}`,
+      ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    },
+    body,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    const code = await response.json().then(
+      (data: { error?: { code?: unknown } }) => (typeof data.error?.code === "string" ? data.error.code : null),
+      () => null,
+    );
+    throw new StripeInvoiceError(response.status, code);
+  }
+  return (await response.json()) as T;
+}
+
+interface RawInvoice {
+  id?: string;
+  status?: string | null;
+  hosted_invoice_url?: string | null;
+  total?: number | null;
+  amount_paid?: number | null;
+}
+
+function toInvoice(raw: RawInvoice): StripeInvoice {
+  if (!raw.id) throw new Error("Stripe response had no invoice id");
+  return {
+    id: raw.id,
+    status: raw.status ?? "draft",
+    hostedUrl: raw.hosted_invoice_url ?? null,
+    totalCents: raw.total ?? 0,
+    amountPaidCents: raw.amount_paid ?? 0,
+  };
+}
+
+const isInvoiceId = (id: string) => /^in_[A-Za-z0-9_]+$/.test(id);
+
+/** The lines sent to Stripe, in cents. A discount is a negative line; staff-entered tax is its own line. */
+export function stripeLines(invoice: Pick<InvoiceRow, "items" | "tax_treatment" | "tax_cents">): Array<{ description: string; amountCents: number }> {
+  const lines = invoice.items.map((item: InvoiceItem) => {
+    if (item.unitCents === null) throw new Error("An invoice line has no price");
+    const amount = item.unitCents * item.quantity;
+    return { description: stripeLineDescription(item), amountCents: item.kind === "discount" ? -amount : amount };
+  });
+  if (invoice.tax_treatment === "added" && invoice.tax_cents) lines.push({ description: "Sales tax", amountCents: invoice.tax_cents });
+  return lines;
+}
+
+/** A fingerprint of everything that goes to Stripe, so a changed draft never reuses an old Stripe draft or key. */
+export function contentHash(invoice: InvoiceRow): string {
+  return createHash("sha256")
+    .update(JSON.stringify([invoice.customer_id, invoice.customer_name, invoice.customer_email, stripeLines(invoice), invoice.due_days, invoice.notes]))
+    .digest("hex")
+    .slice(0, 24);
+}
+
+export async function createStripeCustomer(invoice: InvoiceRow): Promise<string> {
+  const body = new URLSearchParams({ "metadata[sde_customer_id]": invoice.customer_id ?? "" });
+  const name = [invoice.customer_name, invoice.customer_company].filter(Boolean).join(", ");
+  if (name) body.set("name", name.slice(0, 200));
+  if (invoice.customer_email) body.set("email", invoice.customer_email);
+  if (invoice.customer_phone) body.set("phone", invoice.customer_phone.slice(0, 20));
+  const fingerprint = createHash("sha256").update(body.toString()).digest("hex").slice(0, 16);
+  const created = await call<{ id?: string }>("POST", "/customers", body, `sde-customer-${invoice.customer_id}-${fingerprint}`);
+  if (!created.id) throw new Error("Stripe response had no customer id");
+  return created.id;
+}
+
+export async function updateStripeCustomer(stripeCustomerId: string, invoice: InvoiceRow): Promise<void> {
+  if (!/^cus_[A-Za-z0-9_]+$/.test(stripeCustomerId)) throw new Error("Invalid Stripe customer id");
+  const body = new URLSearchParams();
+  const name = [invoice.customer_name, invoice.customer_company].filter(Boolean).join(", ");
+  if (name) body.set("name", name.slice(0, 200));
+  body.set("email", invoice.customer_email ?? "");
+  await call("POST", `/customers/${stripeCustomerId}`, body);
+}
+
+/** Creates the empty Stripe draft. Nothing is payable and nothing is emailed until finalize. */
+export async function createStripeDraft(invoice: InvoiceRow, stripeCustomerId: string, hash: string): Promise<StripeInvoice> {
+  if (invoice.due_days === null) throw new Error("Invoice has no due date choice");
+  const body = new URLSearchParams({
+    customer: stripeCustomerId,
+    collection_method: "send_invoice",
+    days_until_due: String(invoice.due_days),
+    auto_advance: "false",
+    "metadata[sde_invoice_id]": invoice.id,
+  });
+  if (invoice.notes) body.set("description", invoice.notes.slice(0, 500));
+  return toInvoice(await call<RawInvoice>("POST", "/invoices", body, `sde-invoice-${invoice.id}-${hash}`));
+}
+
+/** Adds the invoice's lines to its Stripe draft. Safe to repeat: each line has its own idempotency key. */
+export async function addStripeLines(invoice: InvoiceRow, stripeCustomerId: string, stripeInvoiceId: string, hash: string): Promise<void> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  for (const [index, line] of stripeLines(invoice).entries()) {
+    await call(
+      "POST",
+      "/invoiceitems",
+      new URLSearchParams({ customer: stripeCustomerId, invoice: stripeInvoiceId, currency: "usd", amount: String(line.amountCents), description: line.description }),
+      `sde-invoice-${invoice.id}-${hash}-line-${index}`,
+    );
+  }
+}
+
+export async function finalizeStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  return toInvoice(
+    await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/finalize`, new URLSearchParams({ auto_advance: "false" })),
+  );
+}
+
+/** Asks Stripe to email the finalized invoice to the customer. */
+export async function sendStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  return toInvoice(await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/send`));
+}
+
+export async function voidStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  return toInvoice(await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/void`));
+}
+
+export async function getStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  return toInvoice(await call<RawInvoice>("GET", `/invoices/${stripeInvoiceId}`));
+}
+
+/** Removes a Stripe draft that no longer matches the invoice. Only drafts can be deleted. */
+export async function deleteStripeDraft(stripeInvoiceId: string): Promise<void> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  await call("DELETE", `/invoices/${stripeInvoiceId}`);
+}
+
+// ---------------------------------------------------------------------------
+// Webhook signatures
+// ---------------------------------------------------------------------------
+
+const TOLERANCE_SECONDS = 300;
+
+export function isWebhookConfigured(): boolean {
+  return (process.env.STRIPE_WEBHOOK_SECRET ?? "").length >= 16;
+}
+
+/**
+ * Checks Stripe's signature on a webhook, the way docs.stripe.com/webhooks describes for manual
+ * verification: HMAC-SHA256 of "<timestamp>.<raw body>" with the endpoint's signing secret, compared
+ * in constant time against every v1 entry, and a timestamp no more than five minutes old.
+ */
+export function isValidWebhookSignature(rawBody: string, header: string | null, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";
+  if (secret.length < 16 || !header) return false;
+  let timestamp: string | null = null;
+  const signatures: string[] = [];
+  for (const part of header.split(",")) {
+    const separator = part.indexOf("=");
+    if (separator < 0) continue;
+    const name = part.slice(0, separator).trim();
+    const value = part.slice(separator + 1).trim();
+    if (name === "t") timestamp = value;
+    else if (name === "v1") signatures.push(value);
+  }
+  if (timestamp === null || !/^\d+$/.test(timestamp) || signatures.length === 0) return false;
+  if (Math.abs(nowSeconds - Number(timestamp)) > TOLERANCE_SECONDS) return false;
+  const expected = Buffer.from(createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex"));
+  return signatures.some((signature) => {
+    const given = Buffer.from(signature);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
+}
+
