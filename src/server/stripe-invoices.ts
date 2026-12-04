@@ -72,6 +72,7 @@ interface RawInvoice {
   hosted_invoice_url?: string | null;
   total?: number | null;
   amount_paid?: number | null;
+  paid_out_of_band?: boolean | null;
 }
 
 function toInvoice(raw: RawInvoice): StripeInvoice {
@@ -81,7 +82,8 @@ function toInvoice(raw: RawInvoice): StripeInvoice {
     status: raw.status ?? "draft",
     hostedUrl: raw.hosted_invoice_url ?? null,
     totalCents: raw.total ?? 0,
-    amountPaidCents: raw.amount_paid ?? 0,
+    // A payment recorded as made outside Stripe may report nothing in amount_paid, so use the total.
+    amountPaidCents: raw.amount_paid || (raw.status === "paid" && raw.paid_out_of_band ? (raw.total ?? 0) : 0),
   };
 }
 
@@ -165,6 +167,15 @@ export async function finalizeStripeInvoice(stripeInvoiceId: string): Promise<St
 export async function sendStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {
   if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
   return toInvoice(await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/send`));
+}
+
+/**
+ * Tells Stripe a finalized invoice was paid outside Stripe (cash, check, Zelle, a card run on another
+ * machine). Stripe charges nothing, marks the invoice paid and sends invoice.paid.
+ */
+export async function payStripeInvoiceOutOfBand(stripeInvoiceId: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  return toInvoice(await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/pay`, new URLSearchParams({ paid_out_of_band: "true" }), `sde-paid-outside-${stripeInvoiceId}`));
 }
 
 export async function voidStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {

@@ -33,7 +33,7 @@ export async function startStandIns() {
   const customers = new Map();
   /** Responses by Idempotency-Key, as Stripe keeps them: the same key gives the same answer and makes nothing new. */
   const idempotent = new Map();
-  const counts = { invoiceSends: 0, replays: 0 };
+  const counts = { invoiceSends: 0, replays: 0, outOfBandPays: 0 };
   const invoiceJson = (id) => {
     const invoice = invoices.get(id);
     return {
@@ -41,7 +41,8 @@ export async function startStandIns() {
       object: "invoice",
       status: invoice.status,
       total: invoice.lines.reduce((sum, line) => sum + line.amount, 0),
-      amount_paid: invoice.status === "paid" ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : 0,
+      amount_paid: invoice.status === "paid" && !invoice.paidOutOfBand ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : 0,
+      paid_out_of_band: Boolean(invoice.paidOutOfBand),
       hosted_invoice_url: invoice.status === "draft" ? null : `https://invoice.stand-in.test/${id}`,
     };
   };
@@ -192,7 +193,7 @@ export async function startStandIns() {
         const answer = JSON.stringify({ id: `ii_test_${invoice.lines.length}` });
         if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
         response.end(answer);
-      } else if (/\/v1\/invoices\/in_test_\d+(\/(finalize|send|void))?$/.test(url)) {
+      } else if (/\/v1\/invoices\/in_test_\d+(\/(finalize|send|void|pay))?$/.test(url)) {
         const [, id, action] = url.match(/\/v1\/invoices\/(in_test_\d+)(?:\/(\w+))?$/);
         const invoice = invoices.get(id);
         const allowed =
@@ -201,7 +202,8 @@ export async function startStandIns() {
             (request.method === "DELETE" && invoice.status === "draft") ||
             (action === "finalize" && invoice.status === "draft") ||
             (action === "send" && invoice.status === "open") ||
-            (action === "void" && invoice.status === "open"));
+            (action === "void" && invoice.status === "open") ||
+            (action === "pay" && invoice.status === "open" && new URLSearchParams(body).get("paid_out_of_band") === "true"));
         if (!allowed) {
           response.statusCode = invoice ? 400 : 404;
           response.end(JSON.stringify({ error: { code: invoice ? "invoice_wrong_state" : "resource_missing" } }));
@@ -215,6 +217,11 @@ export async function startStandIns() {
         if (action === "finalize") invoice.status = "open";
         if (action === "void") invoice.status = "void";
         if (action === "send") counts.invoiceSends += 1;
+        if (action === "pay") {
+          invoice.status = "paid";
+          invoice.paidOutOfBand = true;
+          counts.outOfBandPays += 1;
+        }
         response.end(JSON.stringify(invoiceJson(id)));
       } else if (request.method === "POST" && url === "/token") {
         response.end(JSON.stringify({ access_token: "stand-in-access-token" }));

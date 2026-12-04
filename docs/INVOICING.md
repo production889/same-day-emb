@@ -24,6 +24,11 @@ person finalizing it.
    (`collection_method=send_invoice`, `auto_advance=false`), its lines, then finalizes it and stores
    `hosted_invoice_url`. Nothing is emailed. The invoice can no longer be edited.
 3. **Email invoice to customer.** Asks Stripe to send it. Staff can copy the link instead.
+4. **Record payment** (for money taken outside Stripe: cash, check, Zelle, a card run on another
+   machine). Asks Stripe to mark the open invoice paid outside Stripe (`/v1/invoices/:id/pay` with
+   `paid_out_of_band=true`; no charge is made). The invoice turns Paid when Stripe reports it paid, like
+   any other payment, and the method is kept in `paid_note`. Staff must pick the method and tick that
+   they have the full amount.
 
 Finalizing is blocked, with the reason shown, until: there is a customer name; every line has a price;
 every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and
@@ -38,7 +43,7 @@ payment due date are chosen; and an email draft has been marked reviewed.
   must equal the quote's approved total or no invoice is made. One live invoice per quote.
 - Tax is never worked out. Staff choose "no sales tax" or type the tax amount, which becomes its own
   line. Stripe Tax is not used.
-- Only Stripe marks an invoice paid or void. The webhook checks Stripe's signature, records each event
+- Only Stripe marks an invoice paid or void. Recording a cash payment asks Stripe to do it. The webhook checks Stripe's signature, records each event
   id once, and then reads the invoice's state from Stripe itself. Opening an unpaid invoice (or the
   list) also asks Stripe. An email that says "I paid" is attached to the invoice and changes nothing.
 - When an invoice made from a quote is paid, the quote is marked paid too, so the quote's own payment

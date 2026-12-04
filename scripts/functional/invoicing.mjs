@@ -151,6 +151,35 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const afterReplay = await one("SELECT paid_at FROM invoices WHERE id = $1", [manualId]);
   check("a replayed Stripe event does nothing", replay.duplicate === true && String(afterReplay.paid_at) === String(paidRow.paid_at));
 
+  // --- Payment taken in person (walk-in) ---------------------------------------------------------
+  const walkIn = await submit("/admin/invoices", "New invoice");
+  const walkInId = invoiceIdFrom(walkIn.location);
+  const walkInPath = `/admin/invoices/${walkInId}`;
+  await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", taxTreatment: "none", dueDays: "1" });
+  check("a draft has no Record payment button", !(await page(walkInPath)).includes("Paid in person?"));
+  await submit(walkInPath, "Finalize and get payment link");
+  const walkInStripeId = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [walkInId])).stripe_invoice_id;
+  check("a finalized invoice offers Record payment", (await page(walkInPath)).includes("Paid in person?"));
+  const noMethod = await submit(walkInPath, "Record payment", { confirm: "yes" });
+  const noConfirm = await submit(walkInPath, "Record payment", { method: "Cash" });
+  check(
+    "recording a payment needs a method and the box ticked, and changes nothing otherwise",
+    noMethod.location?.includes("error=pay-method") && noConfirm.location?.includes("error=pay-confirm") && (await statusOf(walkInId)) === "open" && standIns.counts.outOfBandPays === 0,
+  );
+  const recorded = await submit(walkInPath, "Record payment", { method: "Cash", note: "receipt 12", confirm: "yes" });
+  const walkInRow = await one("SELECT status, paid_note, amount_paid_cents FROM invoices WHERE id = $1", [walkInId]);
+  check(
+    "a cash payment is recorded in Stripe as paid outside Stripe, and the invoice turns Paid",
+    recorded.location?.includes("notice=payment-recorded") && walkInRow.status === "paid" && walkInRow.paid_note === "Cash: receipt 12" && standIns.invoices.get(walkInStripeId)?.status === "paid" && standIns.invoices.get(walkInStripeId)?.paidOutOfBand === true,
+    JSON.stringify(walkInRow),
+  );
+  check("the amount paid is the invoice total even when Stripe reports none", walkInRow.amount_paid_cents === 12000, String(walkInRow.amount_paid_cents));
+  const pageAfter = await page(walkInPath);
+  check("the page says how it was paid", pageAfter.includes("Paid outside Stripe (Cash: receipt 12)"));
+  await post(walkInPath, recorded.fields);
+  await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
+  check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Cash: receipt 12");
+
   // --- 2. Approved quote to invoice ----------------------------------------------------------
   const quoteId = randomUUID();
   await database.query(
@@ -323,7 +352,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
       injected.decoration === null,
     JSON.stringify(injected),
   );
-  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 3);
+  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 4);
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 }

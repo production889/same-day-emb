@@ -9,6 +9,7 @@ import {
   getInvoice,
   markInvoiceOpen,
   markInvoiceSent,
+  setPaidNote,
   releaseFinalize,
   setStripeCustomer,
   setStripeDraft,
@@ -24,6 +25,7 @@ import {
   deleteStripeDraft,
   finalizeStripeInvoice,
   getStripeInvoice,
+  payStripeInvoiceOutOfBand,
   sendStripeInvoice,
   StripeInvoiceError,
   updateStripeCustomer,
@@ -152,6 +154,31 @@ export async function voidInvoice(id: string): Promise<"ok" | "not-open" | "stri
   }
   await refreshFromStripe(invoice.stripe_invoice_id);
   return (await getInvoice(id))?.status === "void" ? "ok" : "stripe-failed";
+}
+
+export const PAID_OUTSIDE_METHODS = ["Cash", "Card in the shop", "Zelle", "Check", "Other"] as const;
+
+/**
+ * Records a payment the customer made outside Stripe, such as cash at the counter. Stripe is told the
+ * invoice was paid outside Stripe (no charge is made), and the invoice turns Paid only once Stripe
+ * says so, the same as any other payment.
+ */
+export async function recordPaymentOutsideStripe(id: string, method: string, note: string): Promise<"ok" | "not-open" | "stripe-failed"> {
+  const invoice = await getInvoice(id);
+  if (invoice === null || invoice.status !== "open" || invoice.stripe_invoice_id === null) return "not-open";
+  try {
+    await payStripeInvoiceOutOfBand(invoice.stripe_invoice_id);
+  } catch (error) {
+    logFailure("recording a payment outside Stripe failed", error);
+  }
+  try {
+    await refreshFromStripe(invoice.stripe_invoice_id);
+  } catch (error) {
+    logFailure("invoice status check failed", error);
+  }
+  if ((await getInvoice(id))?.status !== "paid") return "stripe-failed";
+  await setPaidNote(id, [method, note].filter(Boolean).join(": ").slice(0, 160));
+  return "ok";
 }
 
 /** A paid invoice made from a quote also closes that quote, so its other payment link stops working. */
