@@ -30,7 +30,8 @@ export interface NavItem {
  */
 export const primaryNav: readonly NavItem[] = [{ label: "Services", href: "/#services" }];
 
-export const signInHref = "/sign-in";
+/** Staff sign-in for the back office. There are no customer accounts. */
+export const signInHref = "/admin/sign-in";
 export const startProjectHref = "/#start";
 
 export const examplePrompts: readonly string[] = [
