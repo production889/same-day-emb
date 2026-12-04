@@ -1,0 +1,127 @@
+import "server-only";
+
+import { pool } from "./db";
+
+/** Storage for texts. Tables are created in db.ts. Phones are stored in +1 form. */
+
+export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "reply" | "inbound";
+
+export interface SmsRow {
+  id: string;
+  created_at: string;
+  direction: "out" | "in";
+  phone: string;
+  body: string;
+  kind: SmsKind;
+  quote_id: string | null;
+  invoice_id: string | null;
+  status: string | null;
+  error_code: string | null;
+  media_count: number;
+  read_at: string | null;
+}
+
+/** The last ten digits, which is how a stored phone in any format is matched to a +1 number. */
+const LAST_TEN = "right(regexp_replace(coalesce($1, ''), '\\D', '', 'g'), 10)";
+const lastTen = (column: string) => `right(regexp_replace(coalesce(${column}, ''), '\\D', '', 'g'), 10)`;
+
+export async function recordOutgoing(text: {
+  phone: string;
+  body: string;
+  kind: SmsKind;
+  quoteId: string | null;
+  invoiceId: string | null;
+  sid: string | null;
+  status: string;
+  errorCode: string | null;
+}): Promise<void> {
+  await (await pool()).query(
+    `INSERT INTO sms_messages (direction, phone, body, kind, quote_id, invoice_id, twilio_sid, status, error_code, read_at)
+     VALUES ('out', $1, $2, $3, $4, $5, $6, $7, $8, now())`,
+    [text.phone, text.body, text.kind, text.quoteId, text.invoiceId, text.sid, text.status, text.errorCode],
+  );
+}
+
+/** Records an incoming text. Returns false when that Twilio message was already recorded (a replay). */
+export async function recordIncoming(text: { phone: string; body: string; sid: string; mediaCount: number; quoteId: string | null; invoiceId: string | null }): Promise<boolean> {
+  const result = await (await pool()).query(
+    `INSERT INTO sms_messages (direction, phone, body, kind, quote_id, invoice_id, twilio_sid, status, media_count)
+     VALUES ('in', $1, $2, 'inbound', $3, $4, $5, 'received', $6) ON CONFLICT (twilio_sid) DO NOTHING`,
+    [text.phone, text.body, text.quoteId, text.invoiceId, text.sid, text.mediaCount],
+  );
+  return result.rowCount === 1;
+}
+
+export async function isOptedOut(phone: string): Promise<boolean> {
+  const result = await (await pool()).query("SELECT 1 FROM sms_opt_outs WHERE phone = $1", [phone]);
+  return result.rowCount === 1;
+}
+
+export async function setOptedOut(phone: string, optedOut: boolean): Promise<void> {
+  const database = await pool();
+  if (optedOut) await database.query("INSERT INTO sms_opt_outs (phone) VALUES ($1) ON CONFLICT (phone) DO NOTHING", [phone]);
+  else await database.query("DELETE FROM sms_opt_outs WHERE phone = $1", [phone]);
+}
+
+export interface PhoneContext {
+  name: string | null;
+  quoteId: string | null;
+  invoiceId: string | null;
+}
+
+/** Who a number belongs to: the newest request and invoice with that phone, and the name on them. */
+export async function contextForPhone(phone: string): Promise<PhoneContext> {
+  const database = await pool();
+  const quote = await database.query<{ id: string; customer_name: string | null }>(
+    `SELECT id, customer_name FROM quotes WHERE ${lastTen("customer_phone")} = ${LAST_TEN} ORDER BY updated_at DESC LIMIT 1`,
+    [phone],
+  );
+  const invoice = await database.query<{ id: string; name: string | null }>(
+    `SELECT i.id, c.name FROM invoices i JOIN customers c ON c.id = i.customer_id
+      WHERE ${lastTen("c.phone")} = ${LAST_TEN} ORDER BY i.updated_at DESC LIMIT 1`,
+    [phone],
+  );
+  return {
+    name: quote.rows[0]?.customer_name ?? invoice.rows[0]?.name ?? null,
+    quoteId: quote.rows[0]?.id ?? null,
+    invoiceId: invoice.rows[0]?.id ?? null,
+  };
+}
+
+export interface ThreadSummary {
+  phone: string;
+  last_at: string;
+  last_body: string;
+  last_direction: "out" | "in";
+  unread: number;
+  opted_out: boolean;
+}
+
+/** One line per customer number, newest first. */
+export async function listThreads(): Promise<ThreadSummary[]> {
+  const result = await (await pool()).query<ThreadSummary>(
+    `SELECT DISTINCT ON (m.phone) m.phone, m.created_at AS last_at, m.body AS last_body, m.direction AS last_direction,
+            (SELECT count(*)::int FROM sms_messages u WHERE u.phone = m.phone AND u.direction = 'in' AND u.read_at IS NULL) AS unread,
+            EXISTS (SELECT 1 FROM sms_opt_outs o WHERE o.phone = m.phone) AS opted_out
+       FROM sms_messages m ORDER BY m.phone, m.created_at DESC, m.id DESC`,
+  );
+  return result.rows.sort((a, b) => new Date(b.last_at).getTime() - new Date(a.last_at).getTime()).slice(0, 200);
+}
+
+export async function listMessages(phone: string): Promise<SmsRow[]> {
+  const result = await (await pool()).query<SmsRow>(
+    `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at
+       FROM sms_messages WHERE phone = $1 ORDER BY created_at, id LIMIT 500`,
+    [phone],
+  );
+  return result.rows;
+}
+
+export async function markThreadRead(phone: string): Promise<void> {
+  await (await pool()).query("UPDATE sms_messages SET read_at = now() WHERE phone = $1 AND direction = 'in' AND read_at IS NULL", [phone]);
+}
+
+export async function countUnreadTexts(): Promise<number> {
+  const result = await (await pool()).query<{ total: number }>("SELECT count(*)::int AS total FROM sms_messages WHERE direction = 'in' AND read_at IS NULL");
+  return result.rows[0]?.total ?? 0;
+}

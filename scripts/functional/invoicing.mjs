@@ -52,7 +52,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const invoiceIdFrom = (location) => location?.match(/\/admin\/invoices\/([0-9a-f-]{36})/)?.[1] ?? null;
 
   // This is the throwaway test database, and the stand-ins start empty each run, so invoicing starts empty too.
-  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state");
+  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs");
 
   // --- Sign in -------------------------------------------------------------------------------
   check("the invoices page requires sign-in", (await get("/admin/invoices")).status !== 200);
@@ -400,4 +400,82 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 4);
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
+
+  await runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId });
+}
+
+const OWNER = "+19095550199";
+
+async function runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId }) {
+  const textsTo = (phone) => standIns.texts.filter((text) => text.to === phone);
+  check("the owner was texted when a chat finished with a new quote", textsTo(OWNER).some((text) => text.body.startsWith("New quote waiting: 50 Navy polos for Test Person")), JSON.stringify(textsTo(OWNER)).slice(0, 300));
+  check("every text comes from the shop's number", standIns.texts.length > 0 && standIns.texts.every((text) => text.from === "+18005550100"));
+  check("a paid invoice texts the owner, but a payment staff recorded themselves does not", textsTo(OWNER).some((text) => text.body.startsWith("Paid: Riley Park")) && !textsTo(OWNER).some((text) => text.body.includes("Walk-in Customer")));
+
+  // A request awaiting approval, with a mobile number.
+  const { randomUUID } = await import("node:crypto");
+  const quoteId = randomUUID();
+  const customer = "+13235550142";
+  await database.query(
+    `INSERT INTO quotes (id, status, customer_name, customer_email, customer_phone, product, garment_color, quantity, decoration_method, placement)
+     VALUES ($1, 'awaiting-approval', 'Ana Ruiz', 'ana@example.test', '(323) 555-0142', 'hats', 'Black', 24, 'embroidery', 'front')`,
+    [quoteId],
+  );
+  const quotePath = `/admin/quotes/${quoteId}`;
+  const approved = await submit(quotePath, 'id="approve-form"', { perPiece: "15", setupFee: "0", otherCharges: "0" });
+  check("approving a quote texts the customer the quote link", approved.location?.includes("text=sent") && textsTo(customer).some((text) => text.body.startsWith("Hi Ana, your quote from Same Day Embroidery is ready:") && text.body.includes("/q/")), String(approved.location));
+  const linkSent = await submit(quotePath, "Send payment link to customer");
+  check("sending the payment link also texts it", linkSent.location?.includes("text=sent") && textsTo(customer).some((text) => text.body.includes("ready for payment") && /\/q\/\w+\/pay$/.test(text.body)), String(linkSent.location));
+
+  // The follow-up, edited and sent from the shop's number.
+  const followed = await submit(quotePath, "Send text", { body: "Hi Ana, just checking you got the payment link. Same Day Embroidery" });
+  const followRow = await one("SELECT kind, quote_id, status FROM sms_messages WHERE direction = 'out' AND phone = $1 ORDER BY id DESC LIMIT 1", [customer]);
+  check("a follow-up is sent as edited, and saved against the request", followed.location?.includes("text=sent") && textsTo(customer).at(-1)?.body === "Hi Ana, just checking you got the payment link. Same Day Embroidery" && followRow.kind === "follow-up" && followRow.quote_id === quoteId);
+
+  // Incoming texts: signature, matching, alert, replay.
+  const hook = `${origin}/api/twilio/sms`;
+  const incoming = (fields, token) => {
+    const signed = standIns.twilioSigned(hook, fields, token);
+    return fetch(hook, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signed.signature }, body: signed.body });
+  };
+  const forged = await incoming({ MessageSid: "SM00000000000000000000000000000099", From: customer, To: "+18005550100", Body: "fake" }, "someone-elses-token");
+  check("an incoming text without Twilio's signature is refused", forged.status === 403 && (await one("SELECT count(*)::int AS n FROM sms_messages WHERE direction = 'in'")).n === 0);
+  const ownerTextsBefore = textsTo(OWNER).length;
+  const reply = { MessageSid: "SM00000000000000000000000000000001", From: customer, To: "+18005550100", Body: "Got it, I'll pay tonight. Can you do white thread?", NumMedia: "0" };
+  const replied = await incoming(reply);
+  const inRow = await one("SELECT body, quote_id, read_at FROM sms_messages WHERE direction = 'in' AND phone = $1", [customer]);
+  check("a customer's reply is saved and matched to their request", replied.status === 200 && (await replied.text()).includes("<Response>") && inRow?.body === reply.Body && inRow.quote_id === quoteId && inRow.read_at === null);
+  check("the owner is texted about the reply, with a link to answer it", textsTo(OWNER).length === ownerTextsBefore + 1 && textsTo(OWNER).at(-1).body.startsWith('Text from Ana Ruiz: "Got it') && textsTo(OWNER).at(-1).body.includes("/admin/texts?phone="));
+  await incoming(reply);
+  check("the same incoming text replayed is not saved or alerted twice", (await one("SELECT count(*)::int AS n FROM sms_messages WHERE direction = 'in'")).n === 1 && textsTo(OWNER).length === ownerTextsBefore + 1);
+  check("a customer saying they paid is only a text: nothing is marked paid", (await one("SELECT status FROM quotes WHERE id = $1", [quoteId])).status === "approved");
+
+  // The Texts tab.
+  const list = (await page("/admin/texts")).replace(/<!-- -->/g, "");
+  check("the Texts tab lists the conversation with an unread count", list.includes("Ana Ruiz") && list.includes("1 new"), list.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 700));
+  const thread = await page(`/admin/texts?phone=${encodeURIComponent(customer)}`);
+  check("opening the conversation shows both sides and marks it read", thread.includes("Can you do white thread?") && thread.includes("just checking you got the payment link") && (await one("SELECT read_at FROM sms_messages WHERE direction = 'in'")).read_at !== null);
+  const answered = await submit(`/admin/texts?phone=${encodeURIComponent(customer)}`, "Send", { body: "Yes, white thread works." });
+  check("a reply from the Texts tab is texted to the customer", answered.location?.includes("text=sent") && textsTo(customer).at(-1)?.body === "Yes, white thread works.");
+
+  // Text the invoice link, to a number typed on the page.
+  const walkInPath = `/admin/invoices/${walkInId}`;
+  const invoiceTexted = await submit(walkInPath, "Text the invoice link", { phone: "909 555 0123" });
+  check(
+    "a paid invoice's link is texted to the number typed, which is saved to the customer",
+    invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && textsTo("+19095550123").at(-1)?.body.includes("https://invoice.stand-in.test/") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
+  );
+
+  // STOP and START.
+  const sentBefore = standIns.texts.length;
+  await incoming({ MessageSid: "SM00000000000000000000000000000002", From: customer, To: "+18005550100", Body: "STOP", OptOutType: "STOP" });
+  const afterStop = await submit(quotePath, "Send text", { body: "One more thing" });
+  check("after STOP, the customer is not texted again and staff are told why", afterStop.location?.includes("text=opted-out") && standIns.texts.length === sentBefore && (await one("SELECT count(*)::int AS n FROM sms_opt_outs WHERE phone = $1", [customer])).n === 1);
+  check("a STOP does not text the owner", textsTo(OWNER).length === ownerTextsBefore + 1);
+  await incoming({ MessageSid: "SM00000000000000000000000000000003", From: customer, To: "+18005550100", Body: "START", OptOutType: "START" });
+  const afterStart = await submit(quotePath, "Send text", { body: "Welcome back" });
+  check("after START, texting works again", afterStart.location?.includes("text=sent"));
+  standIns.twilioOptOut("+19095550123");
+  const blocked = await submit(walkInPath, "Text the invoice link");
+  check("if Twilio says the number opted out, it is recorded and staff are told", blocked.location?.includes("text=opted-out") && (await one("SELECT count(*)::int AS n FROM sms_opt_outs WHERE phone = '+19095550123'")).n === 1);
 }

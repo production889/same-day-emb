@@ -16,6 +16,7 @@ import type { CustomerContact } from "./ai/intake-agent";
  *                   sent to a distributor yet: rows stay "draft-not-sent".
  *   rate_limits     request counters shared by every server instance
  *   customers, invoices, invoice_emails, stripe_events, email_intake_state
+ *   sms_messages, sms_opt_outs   texting (queries in sms-db.ts)
  *                   invoicing (queries in invoice-db.ts)
  *
  * Images live in the database to avoid a separate storage service. That is
@@ -191,6 +192,29 @@ CREATE TABLE IF NOT EXISTS invoices (
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_note TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_pdf_url TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
+-- Texts sent and received through Twilio. phone is the customer's number in +1 form. Each Twilio
+-- message id is kept once, so a replayed incoming text is not recorded twice.
+CREATE TABLE IF NOT EXISTS sms_messages (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  direction TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  body TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  quote_id UUID,
+  invoice_id UUID,
+  twilio_sid TEXT UNIQUE,
+  status TEXT,
+  error_code TEXT,
+  media_count INTEGER NOT NULL DEFAULT 0,
+  read_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS sms_messages_phone ON sms_messages (phone, created_at DESC);
+-- Numbers that replied STOP. Nothing is texted to them until they reply START.
+CREATE TABLE IF NOT EXISTS sms_opt_outs (
+  phone TEXT PRIMARY KEY,
+  opted_out_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- One live invoice per approved quote, so a double click cannot make two.
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote ON invoices (quote_id) WHERE quote_id IS NOT NULL AND status <> 'void';
 CREATE INDEX IF NOT EXISTS invoices_updated ON invoices (updated_at DESC);

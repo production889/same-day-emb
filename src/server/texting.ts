@@ -1,0 +1,65 @@
+import "server-only";
+
+import { dialable } from "@/domain/follow-up";
+
+import { isOptedOut, recordOutgoing, setOptedOut, type SmsKind } from "./sms-db";
+import { TWILIO_UNSUBSCRIBED, TwilioError, isTwilioConfigured, ownerAlertPhone, sendSms } from "./twilio";
+
+/**
+ * Texting customers and the owner from the shop's Twilio number.
+ *
+ * A customer who replied STOP is never texted. Every text to a customer is saved, so the Texts tab shows
+ * the whole conversation. Alerts to the owner are not saved there.
+ */
+
+export type TextResult = "sent" | "off" | "no-phone" | "opted-out" | "failed";
+
+const MAX_BODY = 600;
+
+export async function textCustomer(text: { phone: string | null; body: string; kind: SmsKind; quoteId?: string | null; invoiceId?: string | null }): Promise<TextResult> {
+  if (!isTwilioConfigured()) return "off";
+  const phone = dialable(text.phone);
+  if (phone === null) return "no-phone";
+  if (await isOptedOut(phone)) return "opted-out";
+  const body = text.body.replace(/\r/g, "").trim().slice(0, MAX_BODY);
+  if (body === "") return "failed";
+  const record = { phone, body, kind: text.kind, quoteId: text.quoteId ?? null, invoiceId: text.invoiceId ?? null };
+  try {
+    const sent = await sendSms(phone, body);
+    await recordOutgoing({ ...record, sid: sent.sid, status: sent.status, errorCode: null });
+    return "sent";
+  } catch (error) {
+    const code = error instanceof TwilioError ? error.code : null;
+    console.error("text to customer failed:", error instanceof Error ? error.message : "unknown error");
+    if (code === TWILIO_UNSUBSCRIBED) {
+      await setOptedOut(phone, true).catch(() => {});
+      return "opted-out";
+    }
+    await recordOutgoing({ ...record, sid: null, status: "failed", errorCode: code }).catch(() => {});
+    return "failed";
+  }
+}
+
+/** Texts the owner (OWNER_ALERT_PHONE). Best effort: never throws, and a failure is only logged. */
+export async function alertOwnerByText(body: string): Promise<boolean> {
+  const to = ownerAlertPhone();
+  if (to === null || !isTwilioConfigured()) return false;
+  try {
+    await sendSms(to, body.replace(/\s+/g, " ").trim().slice(0, 320));
+    return true;
+  } catch (error) {
+    console.error("owner text alert failed:", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
+}
+
+/** "Dana Whitfield" to "Dana". Only a plain first name is used in a greeting. */
+export function greetingName(name: string | null): string | null {
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  return /^[\p{L}][\p{L}'-]{0,29}$/u.test(first) ? first : null;
+}
+
+export function hi(name: string | null): string {
+  const first = greetingName(name);
+  return first ? `Hi ${first},` : "Hi,";
+}

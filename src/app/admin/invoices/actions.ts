@@ -17,7 +17,8 @@ import {
   saveDraft,
   updateCustomer,
 } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, voidInvoice } from "@/server/invoicing";
+import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, textInvoiceLink, voidInvoice } from "@/server/invoicing";
+import { dialable } from "@/domain/follow-up";
 import { checkoutLineItems } from "@/server/stripe";
 import { deleteStripeDraft } from "@/server/stripe-invoices";
 
@@ -183,6 +184,18 @@ export async function sendInvoiceAction(formData: FormData): Promise<void> {
   if (typed !== "" && !z.email().safeParse(typed).success) redirect(`/admin/invoices/${id.data}?error=email`);
   const result = await sendInvoice(id.data, typed === "" ? null : typed);
   redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=sent" : `error=${result}`}`);
+}
+
+/** Texts the customer the link to the invoice, at the number typed on the page. */
+export async function textInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const typed = text(formData, "phone", 30);
+  const phone = typed === "" ? null : dialable(typed);
+  if (typed !== "" && phone === null) redirect(`/admin/invoices/${id.data}?text=no-phone`);
+  const result = await textInvoiceLink(id.data, phone);
+  redirect(`/admin/invoices/${id.data}?${result === "not-open" ? "error=not-open" : `text=${result}`}`);
 }
 
 /** Records a payment taken outside Stripe (cash, check, Zelle, a card run on another machine). */

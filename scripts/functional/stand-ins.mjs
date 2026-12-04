@@ -1,9 +1,10 @@
-// Local stand-ins for OpenAI, Resend, Stripe and Gmail, used only by the functional tests.
+// Local stand-ins for OpenAI, Resend, Stripe, Gmail and Twilio, used only by the functional tests.
 // Nothing here calls a real service.
 import { createHmac } from "node:crypto";
 import http from "node:http";
 
 export const WEBHOOK_SECRET = "whsec_functional_test_not_real";
+export const TWILIO_TOKEN = "functional-test-twilio-token";
 
 function inTwoWeeks() {
   return new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -106,6 +107,9 @@ export async function startStandIns() {
       saysRepeat: /before/i.test(text),
     };
   };
+  // Twilio: every text the site sent, and the numbers that have replied STOP.
+  const texts = [];
+  const twilioOptedOut = new Set();
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
@@ -225,6 +229,23 @@ export async function startStandIns() {
           counts.outOfBandPays += 1;
         }
         response.end(JSON.stringify(invoiceJson(id)));
+      } else if (request.method === "POST" && /^\/2010-04-01\/Accounts\/AC\w+\/Messages\.json$/.test(url)) {
+        const params = new URLSearchParams(body);
+        const expected = `Basic ${Buffer.from(`${url.split("/")[3]}:${TWILIO_TOKEN}`).toString("base64")}`;
+        if (request.headers.authorization !== expected) {
+          response.statusCode = 401;
+          response.end(JSON.stringify({ code: 20003 }));
+          return;
+        }
+        if (twilioOptedOut.has(params.get("To"))) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ code: 21610, message: "Attempt to send to unsubscribed recipient" }));
+          return;
+        }
+        const sid = `SM${String(texts.length + 1).padStart(32, "0")}`;
+        texts.push({ sid, to: params.get("To"), from: params.get("From"), body: params.get("Body") });
+        response.statusCode = 201;
+        response.end(JSON.stringify({ sid, status: "queued" }));
       } else if (request.method === "POST" && url === "/token") {
         response.end(JSON.stringify({ access_token: "stand-in-access-token" }));
       } else if (request.method === "GET" && url.startsWith("/gmail/v1/users/me/messages?")) {
@@ -264,6 +285,16 @@ export async function startStandIns() {
     /** Stands in for a customer paying an invoice on Stripe's page. */
     payInvoice: (id) => {
       invoices.get(id).status = "paid";
+    },
+    texts,
+    /** Stands in for Twilio blocking a number that replied STOP. */
+    twilioOptOut: (phone) => twilioOptedOut.add(phone),
+    /** A Twilio incoming-text post: the form body and its X-Twilio-Signature, signed the way Twilio signs. */
+    twilioSigned: (url, fields, token = TWILIO_TOKEN) => {
+      const params = new URLSearchParams(fields);
+      let data = url;
+      for (const name of [...new Set(params.keys())].sort()) for (const value of params.getAll(name)) data += name + value;
+      return { body: params.toString(), signature: createHmac("sha1", token).update(data, "utf8").digest("base64") };
     },
     /** A webhook body and signature header made the way Stripe makes them, with the test signing secret. */
     signedEvent: (event, secret = WEBHOOK_SECRET) => {

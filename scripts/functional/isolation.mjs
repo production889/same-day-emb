@@ -67,5 +67,11 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     GMAIL_BASE_URL: standInOrigin,
     GOOGLE_TOKEN_URL: `${standInOrigin}/token`,
     GMAIL_INTAKE_ADDRESS: "sales@example.test",
+    // Texting: made-up Twilio details, pointed at the stand-in.
+    TWILIO_ACCOUNT_SID: "ACfunctionaltest0000000000000000",
+    TWILIO_AUTH_TOKEN: "functional-test-twilio-token",
+    TWILIO_FROM_NUMBER: "+18005550100",
+    TWILIO_BASE_URL: standInOrigin,
+    OWNER_ALERT_PHONE: "+19095550199",
   };
 }

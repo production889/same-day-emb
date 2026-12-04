@@ -1,0 +1,162 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+import { Button } from "@/components/ui/button";
+import { dialable } from "@/domain/follow-up";
+import { requireAdmin } from "@/server/auth";
+import { countQuotesByStatus } from "@/server/db";
+import { contextForPhone, listMessages, listThreads, markThreadRead } from "@/server/sms-db";
+import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
+
+import { AdminTabs } from "../admin-tabs";
+import { timestamp } from "../format";
+import { replyTextAction } from "./actions";
+
+export const metadata: Metadata = { title: "Texts" };
+export const dynamic = "force-dynamic";
+
+const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
+
+const RESULTS: Record<string, string> = {
+  sent: "Text sent.",
+  empty: "Write a message before sending.",
+  off: "Texting isn't set up yet, so nothing was sent.",
+  "no-phone": "That number can't be texted.",
+  "opted-out": "This customer replied STOP, so they can't be texted until they reply START.",
+  failed: "The text didn't go through. Try again in a minute.",
+};
+
+const KIND_LABELS: Record<string, string> = {
+  "follow-up": "Follow-up",
+  "quote-link": "Quote link",
+  "payment-link": "Payment link",
+  "invoice-link": "Invoice link",
+  reply: "Reply",
+};
+
+/** Every text with customers on the shop's number, one conversation per number. */
+export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string }> }) {
+  await requireAdmin();
+  const { phone: requested, text } = await searchParams;
+  const phone = requested ? dialable(requested) : null;
+  if (phone !== null) await markThreadRead(phone);
+  const [threads, counts, messages, context] = await Promise.all([
+    listThreads(),
+    countQuotesByStatus(),
+    phone ? listMessages(phone) : Promise.resolve([]),
+    phone ? contextForPhone(phone) : Promise.resolve(null),
+  ]);
+  const optedOut = phone ? (threads.find((thread) => thread.phone === phone)?.opted_out ?? false) : false;
+  const names = new Map(await Promise.all(threads.slice(0, 50).map(async (thread) => [thread.phone, (await contextForPhone(thread.phone)).name] as const)));
+
+  return (
+    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
+      <h1 className="display-type text-title">Texts</h1>
+      <p className="mt-2 max-w-2xl text-slate">
+        {isTwilioConfigured()
+          ? `Texts with customers on the shop's number, ${shopTextNumber()}. ${ownerAlertPhone() ? "New replies are also texted to your phone." : ""}`
+          : "Texting isn't set up yet. Once the Twilio settings are added, customer texts show up here."}
+      </p>
+      <AdminTabs active="texts" counts={counts} />
+
+      <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_1.6fr]">
+        <section aria-labelledby="threads-heading" className={cardClass}>
+          <h2 id="threads-heading" className="font-semibold">
+            Conversations
+          </h2>
+          {threads.length === 0 ? (
+            <p className="mt-3 text-sm text-slate">No texts yet.</p>
+          ) : (
+            <ul className="mt-3 flex flex-col divide-y divide-line">
+              {threads.map((thread) => (
+                <li key={thread.phone}>
+                  <Link
+                    href={`/admin/texts?phone=${encodeURIComponent(thread.phone)}`}
+                    aria-current={thread.phone === phone ? "page" : undefined}
+                    className={`block rounded-lg px-3 py-3 hover:bg-raised ${thread.phone === phone ? "bg-raised" : ""}`}
+                  >
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="font-semibold">{names.get(thread.phone) ?? thread.phone}</span>
+                      {thread.unread > 0 ? (
+                        <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{thread.unread} new</span>
+                      ) : null}
+                    </span>
+                    <span className="mt-0.5 block truncate text-sm text-slate">
+                      {thread.last_direction === "out" ? "You: " : ""}
+                      {thread.last_body || "(picture)"}
+                    </span>
+                    <span className="block text-xs text-slate">{timestamp(thread.last_at)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="thread-heading" className={cardClass}>
+          {phone === null ? (
+            <p className="text-slate">Choose a conversation.</p>
+          ) : (
+            <>
+              <h2 id="thread-heading" className="text-lg font-semibold">
+                {context?.name ?? phone}
+              </h2>
+              <p className="text-sm text-slate">
+                {phone}
+                {context?.quoteId ? (
+                  <>
+                    {" · "}
+                    <Link href={`/admin/quotes/${context.quoteId}`} className="font-semibold text-lime hover:underline">
+                      Their request
+                    </Link>
+                  </>
+                ) : null}
+                {context?.invoiceId ? (
+                  <>
+                    {" · "}
+                    <Link href={`/admin/invoices/${context.invoiceId}`} className="font-semibold text-lime hover:underline">
+                      Their invoice
+                    </Link>
+                  </>
+                ) : null}
+              </p>
+              {text && RESULTS[text] ? (
+                <p role="status" className={`mt-3 font-semibold ${text === "sent" ? "text-lime" : "text-notice"}`}>
+                  {RESULTS[text]}
+                </p>
+              ) : null}
+              <ol className="mt-4 flex flex-col gap-3">
+                {messages.map((message) => (
+                  <li key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${message.direction === "out" ? "self-end bg-lime/15" : "self-start bg-raised"}`}>
+                    <p className="whitespace-pre-wrap break-words">{message.body}</p>
+                    {message.media_count > 0 ? (
+                      <p className="mt-1 text-xs text-slate">{message.media_count} picture(s) attached. Open them in the Twilio console.</p>
+                    ) : null}
+                    <p className="mt-1 text-xs text-slate">
+                      {timestamp(message.created_at)}
+                      {message.direction === "out" ? ` · ${KIND_LABELS[message.kind] ?? "Text"}${message.status === "failed" ? " · not delivered" : ""}` : ""}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+              {optedOut ? (
+                <p className="mt-4 text-sm font-semibold text-notice">This customer replied STOP. They can&apos;t be texted until they reply START.</p>
+              ) : isTwilioConfigured() ? (
+                <form action={replyTextAction} className="mt-5 border-t border-line pt-4">
+                  <input type="hidden" name="phone" value={phone} />
+                  <label htmlFor="reply" className="text-sm font-semibold">
+                    Reply
+                  </label>
+                  <textarea id="reply" name="body" maxLength={600} rows={3} className="mt-2 w-full rounded-xl border border-line-strong bg-raised/60 p-3 text-sm text-foreground" />
+                  <Button type="submit" size="md" className="mt-2">
+                    Send
+                  </Button>
+                </form>
+              ) : null}
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
