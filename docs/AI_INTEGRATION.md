@@ -45,6 +45,11 @@ What exists now:
   filled in. Nothing is sent by the site. A standard message for the request's stage is always there;
   "Write it from the conversation" asks the AI for a personal one. An AI draft containing a price, a
   link or a placeholder is discarded for the standard wording, and links are added in code.
+- Reopening a chat (`src/app/api/intake/resume/route.ts`): the follow-up for an unfinished request links
+  to `/?resume=<request id>`. The chat loads the earlier messages and the first name for that request and
+  carries on under the same request. Email and phone are never sent back to the browser. A request that
+  is already finished is not reopened; the customer sees its status instead. Anyone holding the link can
+  read that conversation, so the id is removed from the address bar after loading.
 - API spend (`/admin/spend`, `src/server/usage.ts`): every OpenAI call is recorded in `api_usage` with
   the token counts OpenAI reports and an estimated cost from the prices in `src/config/api-rates.ts`.
   The quote page shows what that request cost. When OpenAI changes a price or the model changes, update
