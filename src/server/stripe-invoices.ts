@@ -24,6 +24,10 @@ export interface StripeInvoice {
   /** draft, open, paid, uncollectible or void. */
   status: string;
   hostedUrl: string | null;
+  /** Stripe's PDF of the invoice, for printing. Null until finalized. */
+  pdfUrl: string | null;
+  /** Stripe's own invoice number, as printed on the invoice. Null until finalized. */
+  number: string | null;
   totalCents: number;
   amountPaidCents: number;
 }
@@ -70,6 +74,8 @@ interface RawInvoice {
   id?: string;
   status?: string | null;
   hosted_invoice_url?: string | null;
+  invoice_pdf?: string | null;
+  number?: string | null;
   total?: number | null;
   amount_paid?: number | null;
   paid_out_of_band?: boolean | null;
@@ -81,6 +87,8 @@ function toInvoice(raw: RawInvoice): StripeInvoice {
     id: raw.id,
     status: raw.status ?? "draft",
     hostedUrl: raw.hosted_invoice_url ?? null,
+    pdfUrl: raw.invoice_pdf ?? null,
+    number: raw.number ?? null,
     totalCents: raw.total ?? 0,
     // A payment recorded as made outside Stripe may report nothing in amount_paid, so use the total.
     amountPaidCents: raw.amount_paid || (raw.status === "paid" && raw.paid_out_of_band ? (raw.total ?? 0) : 0),

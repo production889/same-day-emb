@@ -3,12 +3,15 @@ import "server-only";
 import { canFinalize, totals } from "@/domain/invoice";
 
 import { getQuote, markQuotePaidByOwner } from "./db";
+import { isCustomerEmailConfigured, sendCustomerPaidInvoiceEmail } from "./notify";
 import {
   applyStripeStatus,
   claimFinalize,
   getInvoice,
   markInvoiceOpen,
   markInvoiceSent,
+  saveStripeLinks,
+  updateCustomer,
   setPaidNote,
   releaseFinalize,
   setStripeCustomer,
@@ -119,7 +122,14 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
       finalized = await getStripeInvoice(stripeInvoiceId);
       if (finalized.status === "draft") throw error;
     }
-    await markInvoiceOpen(id, { id: finalized.id, url: finalized.hostedUrl, status: finalized.status, totalCents: finalized.totalCents });
+    await markInvoiceOpen(id, {
+      id: finalized.id,
+      url: finalized.hostedUrl,
+      pdfUrl: finalized.pdfUrl,
+      number: finalized.number,
+      status: finalized.status,
+      totalCents: finalized.totalCents,
+    });
     return "ok";
   } catch (error) {
     logFailure("invoice finalize failed", error);
@@ -128,18 +138,69 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
   }
 }
 
-/** Asks Stripe to email a finalized invoice to the customer. */
-export async function sendInvoice(id: string): Promise<"ok" | "not-open" | "no-email" | "stripe-failed"> {
-  const invoice = await getInvoice(id);
-  if (invoice === null || invoice.status !== "open" || invoice.stripe_invoice_id === null) return "not-open";
+export type SendResult = "ok" | "not-open" | "no-email" | "email-taken" | "email-off" | "stripe-failed";
+
+/**
+ * Emails the invoice to the customer, at `email` if given (which also becomes the customer's address).
+ * An unpaid invoice is sent by Stripe, with its pay button. A paid one gets a copy from us, with the
+ * link to Stripe's page for it, where the customer can download the invoice and the receipt.
+ */
+export async function sendInvoice(id: string, email: string | null): Promise<SendResult> {
+  let invoice = await getInvoice(id);
+  if (invoice === null || (invoice.status !== "open" && invoice.status !== "paid") || invoice.stripe_invoice_id === null) return "not-open";
+  const stripeInvoiceId = invoice.stripe_invoice_id;
+  if (email !== null && email !== invoice.customer_email?.toLowerCase()) {
+    if (invoice.customer_id === null) return "not-open";
+    const saved = await updateCustomer(invoice.customer_id, {
+      name: invoice.customer_name,
+      company: invoice.customer_company,
+      email,
+      phone: invoice.customer_phone,
+    });
+    if (!saved) return "email-taken";
+    invoice = (await getInvoice(id)) ?? invoice;
+    if (invoice.stripe_customer_id !== null) {
+      try {
+        await updateStripeCustomer(invoice.stripe_customer_id, invoice);
+      } catch (error) {
+        logFailure("could not update the customer's email in Stripe", error);
+        return "stripe-failed";
+      }
+    }
+  }
   if (!invoice.customer_email) return "no-email";
   try {
-    await sendStripeInvoice(invoice.stripe_invoice_id);
+    if (invoice.status === "open") {
+      await sendStripeInvoice(stripeInvoiceId);
+    } else {
+      if (!isCustomerEmailConfigured()) return "email-off";
+      if (invoice.stripe_url === null) await refreshLinks(stripeInvoiceId);
+      const current = (await getInvoice(id)) ?? invoice;
+      if (!(await sendCustomerPaidInvoiceEmail(current))) return "stripe-failed";
+    }
     await markInvoiceSent(id);
     return "ok";
   } catch (error) {
     logFailure("invoice send failed", error);
     return "stripe-failed";
+  }
+}
+
+/** Fetches the invoice's page, PDF and number from Stripe once, for invoices finalized before these were kept. */
+async function refreshLinks(stripeInvoiceId: string): Promise<void> {
+  const current = await getStripeInvoice(stripeInvoiceId);
+  await saveStripeLinks(stripeInvoiceId, { url: current.hostedUrl, pdfUrl: current.pdfUrl, number: current.number });
+}
+
+/** Makes sure a finalized invoice has its PDF link for printing. Never throws. */
+export async function ensureInvoiceLinks(invoice: InvoiceRow): Promise<InvoiceRow> {
+  if (invoice.status === "draft" || invoice.stripe_invoice_id === null || invoice.stripe_pdf_url !== null || !isStripeConfigured()) return invoice;
+  try {
+    await refreshLinks(invoice.stripe_invoice_id);
+    return (await getInvoice(invoice.id)) ?? invoice;
+  } catch (error) {
+    logFailure("could not fetch the invoice PDF link", error);
+    return invoice;
   }
 }
 
@@ -198,6 +259,7 @@ async function afterStatusChange(invoice: InvoiceRow): Promise<void> {
 export async function refreshFromStripe(stripeInvoiceId: string): Promise<void> {
   const current = await getStripeInvoice(stripeInvoiceId);
   const changed = await applyStripeStatus(stripeInvoiceId, { status: current.status, amountPaidCents: current.amountPaidCents, url: current.hostedUrl });
+  await saveStripeLinks(stripeInvoiceId, { url: current.hostedUrl, pdfUrl: current.pdfUrl, number: current.number });
   if (changed !== null) await afterStatusChange(changed);
 }
 

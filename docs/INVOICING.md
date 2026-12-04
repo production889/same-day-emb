@@ -23,7 +23,12 @@ person finalizing it.
 2. **Finalize and get payment link.** Creates the Stripe customer, a draft Stripe invoice
    (`collection_method=send_invoice`, `auto_advance=false`), its lines, then finalizes it and stores
    `hosted_invoice_url`. Nothing is emailed. The invoice can no longer be edited.
-3. **Email invoice to customer.** Asks Stripe to send it. Staff can copy the link instead.
+3. **Customer's copy.** On a finalized invoice: **Print or download PDF** opens Stripe's PDF of the
+   invoice (`invoice_pdf`). **Email invoice to customer** sends an unpaid invoice through Stripe
+   (`/v1/invoices/:id/send`), with its pay button. For a paid invoice, **Email a copy to customer** sends
+   our own note through Resend with the link to Stripe's page for it, where the customer can download the
+   invoice and receipt; Stripe's own invoice email is meant for collecting payment. An address typed
+   there is saved to the customer, here and in Stripe.
 4. **Record payment** (for money taken outside Stripe: cash, check, Zelle, a card run on another
    machine). Asks Stripe to mark the open invoice paid outside Stripe (`/v1/invoices/:id/pay` with
    `paid_out_of_band=true`; no charge is made). The invoice turns Paid when Stripe reports it paid, like

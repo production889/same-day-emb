@@ -44,6 +44,8 @@ export async function startStandIns() {
       amount_paid: invoice.status === "paid" && !invoice.paidOutOfBand ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : 0,
       paid_out_of_band: Boolean(invoice.paidOutOfBand),
       hosted_invoice_url: invoice.status === "draft" ? null : `https://invoice.stand-in.test/${id}`,
+      invoice_pdf: invoice.status === "draft" ? null : `https://pay.stand-in.test/${id}/pdf`,
+      number: invoice.status === "draft" ? null : `TEST-${id.split("_").at(-1).padStart(4, "0")}`,
     };
   };
   // Gmail: the messages in the stand-in mailbox.

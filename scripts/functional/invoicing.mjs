@@ -180,6 +180,28 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
   check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Cash: receipt 12");
 
+  // --- The customer's copy: print and email ---------------------------------------------------
+  check("a paid invoice links to Stripe's PDF for printing", pageAfter.includes("Print or download PDF") && pageAfter.includes(`https://pay.stand-in.test/${walkInStripeId}/pdf`));
+  const noAddress = await submit(walkInPath, "Email a copy to customer");
+  check("emailing a copy with no address asks for one", noAddress.location?.includes("error=no-email"));
+  const emailsBeforeCopy = standIns.emails.length;
+  const sendsBeforeCopy = standIns.counts.invoiceSends;
+  const copied = await submit(walkInPath, "Email a copy to customer", { email: "walkin@example.test" });
+  const copyEmail = standIns.emails[emailsBeforeCopy];
+  check(
+    "a paid invoice's copy is emailed to the address typed, marked paid, with the link to its invoice and receipt",
+    copied.location?.includes("notice=sent") &&
+      copyEmail?.to?.[0] === "walkin@example.test" &&
+      copyEmail?.subject?.includes("paid invoice") &&
+      copyEmail?.text?.includes(`https://invoice.stand-in.test/${walkInStripeId}`) &&
+      copyEmail?.text?.includes("$120.00") &&
+      standIns.counts.invoiceSends === sendsBeforeCopy,
+    JSON.stringify(copyEmail ?? null).slice(0, 300),
+  );
+  check("the typed address is saved to the customer", (await one("SELECT c.email FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).email === "walkin@example.test");
+  const draftPage = await page(`/admin/invoices/${(await submit("/admin/invoices", "New invoice")).location?.split("/").at(-1)}`);
+  check("a draft has no print or email buttons", !draftPage.includes("Print or download PDF") && !draftPage.includes("Email a copy"));
+
   // --- 2. Approved quote to invoice ----------------------------------------------------------
   const quoteId = randomUUID();
   await database.query(
@@ -298,6 +320,16 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     JSON.stringify(hatRow),
   );
   check("the price on the invoice is the one staff entered", hatRow.items[0].unitCents === 1425 && hatRow.items[0].priceSource === "staff" && hatRow.items[0].style === "Richardson 112");
+
+  // Sending an unpaid invoice to a corrected address updates the customer in Stripe, then Stripe sends it.
+  const sendsBefore = standIns.counts.invoiceSends;
+  const resent = await submit(hatsPath, "Email invoice to customer", { email: "dana.w@example.test" });
+  const hatsCustomer = await one("SELECT c.email, c.stripe_customer_id FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [hats[0].id]);
+  check(
+    "an unpaid invoice sent to a new address is sent by Stripe to that address",
+    resent.location?.includes("notice=sent") && standIns.counts.invoiceSends === sendsBefore + 1 && hatsCustomer.email === "dana.w@example.test" && standIns.customers.get(hatsCustomer.stripe_customer_id)?.get("email") === "dana.w@example.test",
+    JSON.stringify(hatsCustomer),
+  );
 
   // A customer saying they paid is not payment confirmation.
   standIns.deliver({ id: "msg-hats-3", threadId: "thread-hats", from: "Dana Whitfield <dana@example.test>", subject: "Re: Hat reorder", body: "I paid this morning, thanks!" });

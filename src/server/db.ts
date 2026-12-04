@@ -189,6 +189,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount_paid_cents INTEGER
 );
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_note TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_pdf_url TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
 -- One live invoice per approved quote, so a double click cannot make two.
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote ON invoices (quote_id) WHERE quote_id IS NOT NULL AND status <> 'void';
 CREATE INDEX IF NOT EXISTS invoices_updated ON invoices (updated_at DESC);
