@@ -174,12 +174,14 @@ export async function finalizeInvoiceAction(formData: FormData): Promise<void> {
   redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=finalized" : `error=${result}`}`);
 }
 
-/** Has Stripe email the finalized invoice to the customer. */
+/** Emails the invoice to the customer, at the address typed on the page. */
 export async function sendInvoiceAction(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = uuid.safeParse(formData.get("id"));
   if (!id.success) redirect("/admin/invoices");
-  const result = await sendInvoice(id.data);
+  const typed = text(formData, "email", 120).toLowerCase();
+  if (typed !== "" && !z.email().safeParse(typed).success) redirect(`/admin/invoices/${id.data}?error=email`);
+  const result = await sendInvoice(id.data, typed === "" ? null : typed);
   redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=sent" : `error=${result}`}`);
 }
 

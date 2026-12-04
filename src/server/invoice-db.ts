@@ -50,6 +50,8 @@ export interface InvoiceRow {
   stripe_invoice_id: string | null;
   stripe_content_hash: string | null;
   stripe_url: string | null;
+  stripe_pdf_url: string | null;
+  stripe_number: string | null;
   stripe_status: string | null;
   finalized_at: string | null;
   sent_at: string | null;
@@ -81,7 +83,7 @@ const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
          i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,
-         i.stripe_invoice_id, i.stripe_content_hash, i.stripe_url, i.stripe_status, i.finalized_at, i.sent_at,
+         i.stripe_invoice_id, i.stripe_content_hash, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
          c.stripe_customer_id
@@ -304,17 +306,29 @@ export async function setStripeDraft(id: string, stripeInvoiceId: string | null,
   ]);
 }
 
-export async function markInvoiceOpen(id: string, stripe: { id: string; url: string | null; status: string; totalCents: number }): Promise<void> {
+export async function markInvoiceOpen(
+  id: string,
+  stripe: { id: string; url: string | null; pdfUrl: string | null; number: string | null; status: string; totalCents: number },
+): Promise<void> {
   await (await pool()).query(
     `UPDATE invoices SET status = 'open', finalized_at = now(), finalizing_at = NULL, updated_at = now(),
-            stripe_invoice_id = $2, stripe_url = $3, stripe_status = $4, total_cents = $5
+            stripe_invoice_id = $2, stripe_url = $3, stripe_status = $4, total_cents = $5, stripe_pdf_url = $6, stripe_number = $7
       WHERE id = $1 AND status = 'draft'`,
-    [id, stripe.id, stripe.url, stripe.status, stripe.totalCents],
+    [id, stripe.id, stripe.url, stripe.status, stripe.totalCents, stripe.pdfUrl, stripe.number],
+  );
+}
+
+/** Keeps the links Stripe gives for a finalized invoice: its page, its PDF and its printed number. */
+export async function saveStripeLinks(stripeInvoiceId: string, links: { url: string | null; pdfUrl: string | null; number: string | null }): Promise<void> {
+  await (await pool()).query(
+    `UPDATE invoices SET stripe_url = coalesce($2, stripe_url), stripe_pdf_url = coalesce($3, stripe_pdf_url), stripe_number = coalesce($4, stripe_number)
+      WHERE stripe_invoice_id = $1 AND status <> 'draft'`,
+    [stripeInvoiceId, links.url, links.pdfUrl, links.number],
   );
 }
 
 export async function markInvoiceSent(id: string): Promise<void> {
-  await (await pool()).query("UPDATE invoices SET sent_at = now(), updated_at = now() WHERE id = $1 AND status = 'open'", [id]);
+  await (await pool()).query("UPDATE invoices SET sent_at = now(), updated_at = now() WHERE id = $1 AND status IN ('open', 'paid')", [id]);
 }
 
 /**

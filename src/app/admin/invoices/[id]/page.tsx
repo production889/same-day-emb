@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   DUE_DAY_OPTIONS,
@@ -18,7 +18,7 @@ import {
 } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
+import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
 
@@ -50,8 +50,9 @@ const ERRORS: Record<string, string> = {
   "stripe-failed": "Stripe did not accept that. Nothing was sent to the customer. Try again in a minute.",
   "total-mismatch": "Stripe's total did not match this invoice's total, so it was not finalized. Nothing was sent. Tell whoever looks after the site.",
   "quote-not-approved": "The linked quote is no longer approved and unpaid, so this invoice can't be finalized.",
-  "not-open": "Only a finalized, unpaid invoice can be sent or voided.",
-  "no-email": "There is no email address for this customer, so Stripe can't email it. Copy the payment link instead.",
+  "not-open": "Only a finalized invoice can be emailed, and only an unpaid one can be voided or marked paid.",
+  "no-email": "Type the customer's email address, then send.",
+  "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Print or download PDF instead.",
   "void-confirm": "Tick the box to confirm before voiding.",
   "delete-confirm": "Tick the box to confirm before deleting.",
   "pay-method": "Choose how the customer paid.",
@@ -62,7 +63,7 @@ const NOTICES: Record<string, string> = {
   saved: "Draft saved. Nothing has been sent.",
   reviewed: "Marked as reviewed.",
   finalized: "Finalized. The payment link is ready below. Nothing has been emailed yet.",
-  sent: "Stripe emailed the invoice to the customer.",
+  sent: "Invoice emailed to the customer.",
   voided: "Invoice voided.",
   "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
 };
@@ -89,7 +90,7 @@ export default async function InvoicePage({
   const found = id.success ? await getInvoice(id.data) : null;
   if (found === null) notFound();
   // Ask Stripe where a finalized invoice stands, so the status here is Stripe's and not a guess.
-  const invoice = await syncInvoice(found);
+  const invoice = await ensureInvoiceLinks(await syncInvoice(found));
   const { error, notice } = await searchParams;
 
   const draft = toDraft(invoice);
@@ -464,6 +465,43 @@ export default async function InvoicePage({
             ) : null}
           </section>
 
+          {invoice.status === "open" || invoice.status === "paid" ? (
+            <section aria-labelledby="copy-heading" className={cardClass}>
+              <h2 id="copy-heading" className="text-lg font-semibold">
+                Customer&apos;s copy
+              </h2>
+              {invoice.stripe_pdf_url ? (
+                <a
+                  href={invoice.stripe_pdf_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}
+                >
+                  Print or download PDF
+                </a>
+              ) : (
+                <p className="mt-3 text-sm text-slate">Stripe&apos;s PDF of this invoice isn&apos;t available right now. Reload the page in a minute.</p>
+              )}
+              <p className="mt-2 text-sm text-slate">Opens Stripe&apos;s PDF of the invoice{invoice.stripe_number ? ` (${invoice.stripe_number})` : ""} in a new tab. Print it from there.</p>
+              <form action={sendInvoiceAction} className="mt-5 border-t border-line pt-4">
+                <input type="hidden" name="id" value={invoice.id} />
+                <label className={labelClass}>
+                  Customer&apos;s email
+                  <Input name="email" type="email" maxLength={120} defaultValue={invoice.customer_email ?? ""} placeholder="name@example.com" autoComplete="off" className={fieldClass} />
+                </label>
+                <Button type="submit" size="md" variant={invoice.sent_at ? "outline" : "default"} className="mt-3">
+                  {invoice.status === "paid" ? "Email a copy to customer" : invoice.sent_at ? "Email it again" : "Email invoice to customer"}
+                </Button>
+                <p className="mt-2 text-sm text-slate">
+                  {invoice.status === "paid"
+                    ? "Sends a copy marked paid, with a link where they can download the invoice and receipt."
+                    : "Stripe emails the invoice with a button to pay it."}
+                  {invoice.sent_at ? ` Last emailed ${timestamp(invoice.sent_at)}.` : ""} A new address here is saved to the customer.
+                </p>
+              </form>
+            </section>
+          ) : null}
+
           {!isDraft ? (
             <section aria-labelledby="stripe-heading" className={cardClass}>
               <h2 id="stripe-heading" className="text-lg font-semibold">
@@ -505,15 +543,6 @@ export default async function InvoicePage({
                     This moves to Paid when Stripe says it was paid.{" "}
                     {isWebhookConfigured() ? "" : "Stripe is asked each time this page or the list is opened, because Stripe's notifications are not set up yet."}
                   </p>
-                  <form action={sendInvoiceAction} className="mt-4">
-                    <input type="hidden" name="id" value={invoice.id} />
-                    <Button type="submit" size="md" variant={invoice.sent_at ? "outline" : "default"} disabled={!invoice.customer_email}>
-                      {invoice.sent_at ? "Email it again" : "Email invoice to customer"}
-                    </Button>
-                    <p className="mt-2 text-sm text-slate">
-                      {invoice.customer_email ? `Stripe emails it to ${invoice.customer_email}.` : "No email address on file. Copy the payment link and send it yourself."}
-                    </p>
-                  </form>
                   <form action={recordPaymentAction} className="mt-5 border-t border-line pt-4">
                     <input type="hidden" name="id" value={invoice.id} />
                     <p className="text-sm font-semibold">Paid in person?</p>

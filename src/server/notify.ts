@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { QuoteRow } from "./db";
+import type { InvoiceRow } from "./invoice-db";
 import { customerPayUrl, customerQuoteUrl, siteUrl } from "./site-url";
 
 /**
@@ -226,6 +227,50 @@ export async function sendCustomerPaymentLinkEmail(quote: QuoteRow): Promise<boo
   });
   if (!response.ok) {
     console.error("payment link email failed: Resend returned status", response.status);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Emails a customer a copy of an invoice they have paid, with the link to Stripe's page for it, where
+ * they can download the invoice and receipt. Stripe's own invoice email is for collecting payment, so
+ * a paid invoice gets this note instead. Returns true when Resend accepted the email.
+ */
+export async function sendCustomerPaidInvoiceEmail(invoice: InvoiceRow): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.QUOTE_EMAIL_FROM || process.env.NOTIFY_EMAIL_FROM;
+  const replyTo = process.env.QUOTE_REPLY_TO || process.env.NOTIFY_EMAIL_TO;
+  if (!apiKey || !from || !invoice.customer_email || invoice.status !== "paid") return false;
+
+  const firstName = oneLine(invoice.customer_name, "").split(" ")[0];
+  const number = oneLine(invoice.stripe_number, invoice.number);
+  const lines = [
+    firstName ? `Hi ${firstName},` : "Hi,",
+    "",
+    "Thank you for your order. Here is a copy of your paid invoice from Same Day Embroidery.",
+    "",
+    `Invoice: ${number}`,
+    `Total paid: ${money((invoice.amount_paid_cents ?? invoice.total_cents ?? 0) / 100)}`,
+  ];
+  if (invoice.stripe_url) lines.push("", `View or download your invoice and receipt: ${invoice.stripe_url}`);
+  else if (invoice.stripe_pdf_url) lines.push("", `Download your invoice: ${invoice.stripe_pdf_url}`);
+  lines.push("", "Questions? Just reply to this email.", "", "Same Day Embroidery");
+
+  const response = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: [invoice.customer_email],
+      ...(replyTo ? { reply_to: replyTo } : {}),
+      subject: `Your paid invoice from Same Day Embroidery (${number})`,
+      text: lines.join("\n"),
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    console.error("paid invoice email failed: Resend returned status", response.status);
     return false;
   }
   return true;
