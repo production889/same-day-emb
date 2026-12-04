@@ -180,6 +180,19 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
   check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Cash: receipt 12");
 
+  // --- Order slip for the bag -----------------------------------------------------------------
+  const slipPath = `${walkInPath}/slip`;
+  check("the order slip requires sign-in", (await fetch(`${origin}${slipPath}`, { redirect: "manual" })).status !== 200);
+  const slip = await page(slipPath);
+  const slipArticle = slip.split('aria-label="Order slip"')[1]?.split("</article>")[0] ?? "";
+  const slipText = slipArticle.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  check(
+    "the order slip lists the customer, items, style and pickup, with no prices",
+    slipText.includes("Walk-in Customer") && slipText.includes("black tees") && slipText.includes("Gildan 5000") && slipText.includes("Customer picks up") && slipText.includes("Payment: Paid") && !/\$\s?\d/.test(slipText),
+    slipText.slice(0, 400),
+  );
+  check("each invoice links to its order slip", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/slip`));
+
   // --- The customer's copy: print and email ---------------------------------------------------
   check("a paid invoice links to Stripe's PDF for printing", pageAfter.includes("Print or download PDF") && pageAfter.includes(`https://pay.stand-in.test/${walkInStripeId}/pdf`));
   const noAddress = await submit(walkInPath, "Email a copy to customer");

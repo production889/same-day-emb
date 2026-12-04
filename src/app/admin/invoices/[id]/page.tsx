@@ -122,6 +122,11 @@ export default async function InvoicePage({
           <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
         ) : null}
       </div>
+      {invoice.status !== "void" ? (
+        <Link href={`/admin/invoices/${invoice.id}/slip`} className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}>
+          Order slip
+        </Link>
+      ) : null}
       <p className="mt-2 text-slate">
         {SOURCE_LABELS[invoice.source]}
         {invoice.email_kind ? ` · read as: ${EMAIL_KIND_LABELS[invoice.email_kind]}` : ""}
