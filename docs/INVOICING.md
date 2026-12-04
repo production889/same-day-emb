@@ -39,6 +39,10 @@ Finalizing is blocked, with the reason shown, until: there is a customer name; e
 every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and
 payment due date are chosen; and an email draft has been marked reviewed.
 
+**Order slip** (`/admin/invoices/<id>/slip`): a printable slip for the bag. Shop name, text line,
+order number and date; customer; pickup or shipping; needed by; each item with quantity and style;
+decoration; notes; paid or not. No prices. The site header and footer are left off printouts.
+
 ## Rules the code enforces
 
 - A price is never guessed. A missing price is stored as "not set", not zero. Prices come from staff, or
