@@ -17,7 +17,7 @@ import {
   saveDraft,
   updateCustomer,
 } from "@/server/invoice-db";
-import { finalizeInvoice, sendInvoice, voidInvoice } from "@/server/invoicing";
+import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, voidInvoice } from "@/server/invoicing";
 import { checkoutLineItems } from "@/server/stripe";
 import { deleteStripeDraft } from "@/server/stripe-invoices";
 
@@ -181,6 +181,19 @@ export async function sendInvoiceAction(formData: FormData): Promise<void> {
   if (!id.success) redirect("/admin/invoices");
   const result = await sendInvoice(id.data);
   redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=sent" : `error=${result}`}`);
+}
+
+/** Records a payment taken outside Stripe (cash, check, Zelle, a card run on another machine). */
+export async function recordPaymentAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const back = `/admin/invoices/${id.data}`;
+  const method = PAID_OUTSIDE_METHODS.find((option) => option === formData.get("method"));
+  if (!method) redirect(`${back}?error=pay-method`);
+  if (formData.get("confirm") !== "yes") redirect(`${back}?error=pay-confirm`);
+  const result = await recordPaymentOutsideStripe(id.data, method, text(formData, "note", 120).replace(/\s+/g, " "));
+  redirect(`${back}?${result === "ok" ? "notice=payment-recorded" : `error=${result}`}`);
 }
 
 export async function voidInvoiceAction(formData: FormData): Promise<void> {

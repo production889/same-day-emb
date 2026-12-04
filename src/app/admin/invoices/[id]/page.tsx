@@ -18,7 +18,7 @@ import {
 } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft } from "@/server/invoice-db";
-import { isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
+import { PAID_OUTSIDE_METHODS, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
 
@@ -27,6 +27,7 @@ import {
   deleteInvoiceAction,
   finalizeInvoiceAction,
   markReviewedAction,
+  recordPaymentAction,
   saveInvoiceAction,
   sendInvoiceAction,
   voidInvoiceAction,
@@ -53,6 +54,8 @@ const ERRORS: Record<string, string> = {
   "no-email": "There is no email address for this customer, so Stripe can't email it. Copy the payment link instead.",
   "void-confirm": "Tick the box to confirm before voiding.",
   "delete-confirm": "Tick the box to confirm before deleting.",
+  "pay-method": "Choose how the customer paid.",
+  "pay-confirm": "Tick the box to confirm you have the money before recording the payment.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -61,6 +64,7 @@ const NOTICES: Record<string, string> = {
   finalized: "Finalized. The payment link is ready below. Nothing has been emailed yet.",
   sent: "Stripe emailed the invoice to the customer.",
   voided: "Invoice voided.",
+  "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
 };
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
@@ -451,7 +455,7 @@ export default async function InvoicePage({
                   </Button>
                   <p className="mt-2 text-sm text-slate">
                     {stripeOn
-                      ? "Finalizing makes the invoice in Stripe and gives you its payment link. It can't be edited afterwards. Nothing is emailed until you send it."
+                      ? "Finalizing makes the invoice in Stripe and gives you its payment link. It can't be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment below."
                       : "Billing is not switched on for this site yet, so invoices can be drafted but not finalized."}
                     {stripeOn && isStripeTestMode() ? " Stripe is in test mode: no real money moves." : ""}
                   </p>
@@ -488,7 +492,7 @@ export default async function InvoicePage({
               <p className="mt-3 text-sm text-slate">
                 Finalized {invoice.finalized_at ? timestamp(invoice.finalized_at) : ""}.{" "}
                 {invoice.status === "paid"
-                  ? `Stripe confirmed payment of ${formatCents(invoice.amount_paid_cents ?? 0)}${invoice.paid_at ? ` on ${timestamp(invoice.paid_at)}` : ""}.`
+                  ? `${invoice.paid_note ? `Paid outside Stripe (${invoice.paid_note}), recorded in Stripe` : "Stripe confirmed payment"} of ${formatCents(invoice.amount_paid_cents ?? 0)}${invoice.paid_at ? ` on ${timestamp(invoice.paid_at)}` : ""}.`
                   : invoice.status === "void"
                     ? `Voided${invoice.voided_at ? ` ${timestamp(invoice.voided_at)}` : ""}.`
                     : invoice.sent_at
@@ -509,6 +513,37 @@ export default async function InvoicePage({
                     <p className="mt-2 text-sm text-slate">
                       {invoice.customer_email ? `Stripe emails it to ${invoice.customer_email}.` : "No email address on file. Copy the payment link and send it yourself."}
                     </p>
+                  </form>
+                  <form action={recordPaymentAction} className="mt-5 border-t border-line pt-4">
+                    <input type="hidden" name="id" value={invoice.id} />
+                    <p className="text-sm font-semibold">Paid in person?</p>
+                    <p className="mt-1 text-sm text-slate">
+                      For cash, a check, Zelle, or a card run on another machine. Stripe marks it paid outside Stripe and charges nothing.
+                    </p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <label className={labelClass}>
+                        How they paid
+                        <select name="method" defaultValue="" className={selectClass}>
+                          <option value="">Choose</option>
+                          {PAID_OUTSIDE_METHODS.map((method) => (
+                            <option key={method} value={method}>
+                              {method}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className={labelClass}>
+                        Note (optional)
+                        <Input name="note" maxLength={120} placeholder="Check number, who took it" autoComplete="off" className={fieldClass} />
+                      </label>
+                    </div>
+                    <label className="mt-3 flex items-start gap-2 text-sm">
+                      <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+                      <span>We have the full {formatCents(invoice.total_cents ?? 0)} in hand.</span>
+                    </label>
+                    <Button type="submit" size="md" className="mt-3">
+                      Record payment
+                    </Button>
                   </form>
                   <form action={voidInvoiceAction} className="mt-5 border-t border-line pt-4">
                     <input type="hidden" name="id" value={invoice.id} />

@@ -56,6 +56,8 @@ export interface InvoiceRow {
   paid_at: string | null;
   voided_at: string | null;
   amount_paid_cents: number | null;
+  /** How the customer paid, when staff recorded a payment taken outside Stripe. Null for Stripe payments. */
+  paid_note: string | null;
   customer_name: string | null;
   customer_company: string | null;
   customer_email: string | null;
@@ -80,7 +82,7 @@ const INVOICE_SELECT = `
          i.email_thread_id, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
          i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_url, i.stripe_status, i.finalized_at, i.sent_at,
-         i.paid_at, i.voided_at, i.amount_paid_cents,
+         i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
          c.stripe_customer_id
     FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id`;
@@ -498,4 +500,9 @@ export async function recordEmailOnly(email: IncomingEmail, kind: EmailKind): Pr
      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) ON CONFLICT (message_id) DO NOTHING`,
     [email.messageId, email.threadId, email.fromName, email.fromEmail, email.subject, email.body, JSON.stringify(email.attachments), kind, email.receivedAt],
   );
+}
+
+/** Notes how a payment taken outside Stripe was made. Only on an invoice Stripe has marked paid. */
+export async function setPaidNote(id: string, note: string): Promise<void> {
+  await (await pool()).query("UPDATE invoices SET paid_note = $2, updated_at = now() WHERE id = $1 AND status = 'paid'", [id, note]);
 }
