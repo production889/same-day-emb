@@ -15,6 +15,7 @@ const KIND_LABELS: Record<ApiUsageKind, string> = {
   mockup: "Logo previews",
   review: "Conversation reviews",
   followup: "Follow-up messages",
+  email: "Order emails read",
 };
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";

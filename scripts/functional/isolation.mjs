@@ -56,5 +56,16 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     NOTIFY_EMAIL_FROM: "Functional test <test@example.test>",
     ADMIN_PASSWORD: "functional-test-password",
     SITE_URL: siteOrigin,
+    // Invoicing: a made-up webhook signing secret, and a Gmail mailbox that is the local stand-in.
+    INVOICING_ENABLED: "true",
+    STRIPE_WEBHOOK_SECRET: "whsec_functional_test_not_real",
+    CRON_SECRET: "functional-test-cron-secret",
+    EMAIL_INTAKE_ENABLED: "true",
+    GMAIL_CLIENT_ID: "test-client-not-real",
+    GMAIL_CLIENT_SECRET: "test-secret-not-real",
+    GMAIL_REFRESH_TOKEN: "test-token-not-real",
+    GMAIL_BASE_URL: standInOrigin,
+    GOOGLE_TOKEN_URL: `${standInOrigin}/token`,
+    GMAIL_INTAKE_ADDRESS: "sales@example.test",
   };
 }

@@ -1,0 +1,106 @@
+# Invoicing
+
+Staff make invoices in the back office (`/admin/invoices`). Stripe makes the real invoice and takes the
+payment. Order emails can become invoice drafts by themselves. Nothing reaches a customer without a
+person finalizing it.
+
+## What exists
+
+| Part | Where |
+| --- | --- |
+| Rules: totals, what blocks finalizing, folding in a follow-up email, checking a reading against the email | `src/domain/invoice.ts` (unit tested) |
+| Storage: customers, invoices, source emails, handled Stripe events | `src/server/invoice-db.ts`, tables in `src/server/db.ts` |
+| Stripe Invoicing calls and webhook signature check | `src/server/stripe-invoices.ts` |
+| Finalize, send, void, status from Stripe | `src/server/invoicing.ts` |
+| Stripe webhook | `src/app/api/stripe/webhook/route.ts` |
+| Email reader (OpenAI), Gmail fetcher, intake | `src/server/ai/email-order.ts`, `src/server/gmail.ts`, `src/server/email-intake.ts` |
+| Scheduled mailbox check | `src/app/api/cron/email-intake/route.ts` |
+| Pages and actions | `src/app/admin/invoices/` |
+
+## The three steps
+
+1. **Save draft.** Stored in our database only. Stripe is not called.
+2. **Finalize and get payment link.** Creates the Stripe customer, a draft Stripe invoice
+   (`collection_method=send_invoice`, `auto_advance=false`), its lines, then finalizes it and stores
+   `hosted_invoice_url`. Nothing is emailed. The invoice can no longer be edited.
+3. **Email invoice to customer.** Asks Stripe to send it. Staff can copy the link instead.
+
+Finalizing is blocked, with the reason shown, until: there is a customer name; every line has a price;
+every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and
+payment due date are chosen; and an email draft has been marked reviewed.
+
+## Rules the code enforces
+
+- A price is never guessed. A missing price is stored as "not set", not zero. Prices come from staff, or
+  are copied from an approved quote. `src/config/pricing.ts` (the estimate rate card) is not used for
+  invoices. There are no owner-approved pricing rules for invoices yet.
+- An invoice made from an approved quote copies the approved lines to the cent and locks them. Its total
+  must equal the quote's approved total or no invoice is made. One live invoice per quote.
+- Tax is never worked out. Staff choose "no sales tax" or type the tax amount, which becomes its own
+  line. Stripe Tax is not used.
+- Only Stripe marks an invoice paid or void. The webhook checks Stripe's signature, records each event
+  id once, and then reads the invoice's state from Stripe itself. Opening an unpaid invoice (or the
+  list) also asks Stripe. An email that says "I paid" is attached to the invoice and changes nothing.
+- When an invoice made from a quote is paid, the quote is marked paid too, so the quote's own payment
+  link stops working.
+- Duplicates are stopped by the database: one draft per New invoice click (the page supplies the id),
+  one invoice per quote, one draft per email thread, each email handled once, each Stripe event handled
+  once. Finalizing takes a two-minute claim on the invoice, and every Stripe write that creates
+  something carries an idempotency key.
+- Email text and attachment names are customer data. The reader is told so, its answer has no field for
+  a price, a style or an action, and `checkReading` drops any quantity, deadline or pickup/shipping
+  choice that is not in the email text. Attachments are not downloaded or opened; only their file names
+  are kept.
+
+## Email intake
+
+Each new message is read with the earlier messages on its thread. An order, repeat order, change or
+quote request creates one draft for the thread, marked Needs review, or updates that draft. A later
+message updates quantities and adds new lines; it never removes a line and never touches a price or
+style staff entered. After the invoice is finalized, later messages are attached and flagged, and the
+invoice is not changed. A pickup or payment note on a thread with no draft is recorded and makes no
+draft. A quote request cannot be finalized until staff tick "the customer has placed this order".
+
+The intake reads mail that arrived after its first run. Older mail is never read.
+
+## Turning it on (owner steps)
+
+Nothing below is set. All of it is environment variables in Vercel, Production only.
+
+**Billing**
+
+1. `INVOICING_ENABLED=true`. Without it, drafts work and finalizing is refused.
+2. `STRIPE_SECRET_KEY` is already set. Use a test-mode key (`sk_test_…`) first if you want a trial run
+   with no real money; the invoice page then says "Stripe is in test mode".
+3. In Stripe: Developers, Webhooks, add an endpoint at `https://<site address>/api/stripe/webhook`,
+   payload "Snapshot", events `invoice.paid`, `invoice.voided`, `invoice.marked_uncollectible`,
+   `invoice.finalized`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`. A test-mode endpoint and a
+   live endpoint have different secrets. Until this is set, paid status still updates whenever the
+   invoice or the list is opened.
+4. In Stripe: check Settings, Invoices (branding, footer, which payment methods are offered on invoices).
+
+**Email intake**
+
+1. In Google Cloud, create an OAuth client for a project with the Gmail API enabled, and grant it the
+   `https://www.googleapis.com/auth/gmail.readonly` scope while signed in as sales@samedayemb.com. Keep
+   the refresh token.
+2. Set `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`.
+3. Optional: `GMAIL_INTAKE_LABEL` (default `INBOX`; a label such as `Orders` keeps other mail out) and
+   `GMAIL_INTAKE_ADDRESS` (default `sales@samedayemb.com`; the shop's own replies are skipped).
+4. `EMAIL_INTAKE_ENABLED=true`. `OPENAI_API_KEY` is already set and is what reads the emails.
+5. To check the mailbox on a schedule, set `CRON_SECRET` and add
+   `{ "path": "/api/cron/email-intake", "schedule": "…" }` to `vercel.json`. It is not scheduled now.
+   Staff can always press "Check email now" on the Invoices page.
+
+## What has not been run for real
+
+- Stripe: every call was run against the local stand-in in `scripts/functional/stand-ins.mjs`, written
+  from Stripe's documentation (read 2026-12-04). No request has gone to Stripe, in test mode or live.
+- Gmail: the fetcher has only read the stand-in mailbox. It has not connected to a real mailbox.
+- The email reader: the stand-in plays the model. Real emails have not been read by the real model.
+
+## Not built
+
+Deposits and partial payments, refunds and credit notes, Stripe Tax, saved pricing rules, copying a
+price from an earlier quote with one click, an alert to the owner when a non-quote invoice is paid,
+downloading email attachments, and per-person staff accounts (the back office still has one password).

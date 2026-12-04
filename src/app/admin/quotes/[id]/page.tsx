@@ -11,6 +11,7 @@ import { FOLLOW_UP_STAGE_LABELS, followUpStage, mailtoHref, smsHref, type Follow
 import { stockFollowUp } from "@/server/ai/follow-up";
 import { requireAdmin } from "@/server/auth";
 import { getGarmentOrder, getQuote, getQuoteSpend, listQuoteFiles } from "@/server/db";
+import { getInvoiceForQuote } from "@/server/invoice-db";
 import { isCustomerEmailConfigured } from "@/server/notify";
 import { syncPayment } from "@/server/payments";
 import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
@@ -26,6 +27,8 @@ import {
   updateContactAction,
   writeFollowUpAction,
 } from "../../actions";
+import { createInvoiceFromQuoteAction } from "../../invoices/actions";
+import { INVOICE_STATUS_LABELS } from "../../invoices/labels";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, apiCost, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -38,6 +41,8 @@ const ERRORS: Record<string, string> = {
   stripe: "Stripe is not set up on this site, so there is no payment link to send.",
   "delete-confirm": "Tick the box to confirm before deleting.",
   "delete-paid": "A paid order can't be deleted.",
+  "invoice-state": "Only an approved, unpaid quote can be turned into an invoice.",
+  "invoice-total": "The quote's lines did not add up to its approved total, so no invoice was made. Tell whoever looks after the site.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -88,7 +93,7 @@ export default async function AdminQuotePage({
   const followUp = written ?? stockFollowUp(quote);
   const textLink = followUp ? smsHref(quote.customer_phone, followUp.sms) : null;
   const emailLink = followUp ? mailtoHref(quote.customer_email, followUp.emailSubject, followUp.emailBody) : null;
-  const [files, order, spend] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id)]);
+  const [files, order, spend, invoice] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id), getInvoiceForQuote(quote.id)]);
   const spendCalls = spend.reduce((sum, line) => sum + line.calls, 0);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
@@ -402,6 +407,29 @@ export default async function AdminQuotePage({
                       </>
                     ) : (
                       <p className="mt-1 text-sm text-slate">Stripe is not set up on this site, so no payment link can be made.</p>
+                    )}
+                  </div>
+                ) : null}
+                {quote.status === "approved" || invoice !== null ? (
+                  <div className="mt-4 rounded-xl border border-line p-4">
+                    <p className="text-sm font-semibold">Invoice</p>
+                    {invoice !== null ? (
+                      <p className="mt-1 text-sm text-slate">
+                        <Link href={`/admin/invoices/${invoice.id}`} className="font-semibold text-lime hover:underline">
+                          Open invoice {invoice.number}
+                        </Link>{" "}
+                        ({INVOICE_STATUS_LABELS[invoice.status]})
+                      </p>
+                    ) : (
+                      <form action={createInvoiceFromQuoteAction}>
+                        <input type="hidden" name="quoteId" value={quote.id} />
+                        <p className="mt-1 text-sm text-slate">
+                          Makes an unsent invoice draft with this approved pricing, exactly as it is. Nothing is sent until you finalize it.
+                        </p>
+                        <Button type="submit" size="md" variant="outline" className="mt-3">
+                          Create invoice
+                        </Button>
+                      </form>
                     )}
                   </div>
                 ) : null}

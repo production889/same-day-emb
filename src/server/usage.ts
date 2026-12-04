@@ -8,7 +8,7 @@ import { insertApiUsage, type ApiUsageKind } from "./db";
  * Records one OpenAI call for the spend page. Best effort: tracking must never break a chat, so
  * nothing here throws.
  */
-export async function recordTextUsage(kind: Extract<ApiUsageKind, "chat" | "review" | "followup">, quoteId: string | null, model: string, usage: TextUsage | null): Promise<void> {
+export async function recordTextUsage(kind: Extract<ApiUsageKind, "chat" | "review" | "followup" | "email">, quoteId: string | null, model: string, usage: TextUsage | null): Promise<void> {
   try {
     await insertApiUsage({
       quoteId,

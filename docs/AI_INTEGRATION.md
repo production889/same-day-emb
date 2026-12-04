@@ -45,6 +45,9 @@ What exists now:
   filled in. Nothing is sent by the site. A standard message for the request's stage is always there;
   "Write it from the conversation" asks the AI for a personal one. An AI draft containing a price, a
   link or a placeholder is discarded for the standard wording, and links are added in code.
+- Order emails (`src/server/ai/email-order.ts`): the model reads a customer's email thread and reports the
+  items, quantities and the customer's own words. Its answer has no price field, and it is checked against
+  the email text in code before it reaches an invoice draft. See `docs/INVOICING.md`.
 - Reopening a chat (`src/app/api/intake/resume/route.ts`): the follow-up for an unfinished request links
   to `/?resume=<request id>`. The chat loads the earlier messages and the first name for that request and
   carries on under the same request. Email and phone are never sent back to the browser. A request that

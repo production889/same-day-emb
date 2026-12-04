@@ -1,0 +1,220 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { z } from "zod";
+
+import { DUE_DAY_OPTIONS, parseDollars, type InvoiceItem, type ItemKind } from "@/domain/invoice";
+import { requireAdmin } from "@/server/auth";
+import { getQuote } from "@/server/db";
+import { runEmailIntake } from "@/server/email-intake";
+import {
+  createInvoiceFromQuote,
+  createManualInvoice,
+  deleteDraftInvoice,
+  findOrCreateCustomer,
+  getInvoice,
+  markReviewed,
+  saveDraft,
+  updateCustomer,
+} from "@/server/invoice-db";
+import { finalizeInvoice, sendInvoice, voidInvoice } from "@/server/invoicing";
+import { checkoutLineItems } from "@/server/stripe";
+import { deleteStripeDraft } from "@/server/stripe-invoices";
+
+const uuid = z.uuid();
+const MAX_ITEM_ROWS = 40;
+
+const text = (formData: FormData, name: string, max: number): string =>
+  (formData.get(name) ?? "").toString().replace(/\r/g, "").trim().slice(0, max);
+const orNull = (value: string): string | null => (value === "" ? null : value);
+
+/** Opens a new, empty draft. The id is made when the page renders, so a double click opens one draft. */
+export async function createInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  await createManualInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}`);
+}
+
+/** Makes the unsent invoice draft for an approved quote, with the approved pricing copied as it is. */
+export async function createInvoiceFromQuoteAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("quoteId"));
+  if (!id.success) redirect("/admin");
+  const quote = await getQuote(id.data);
+  if (quote === null || quote.status !== "approved" || quote.final_total === null) redirect(`/admin/quotes/${id.data}?error=invoice-state`);
+
+  const lines = checkoutLineItems(quote);
+  const items: InvoiceItem[] = lines.map((line, index) => ({
+    kind: index === 0 && quote.final_per_piece !== null ? "item" : line.name === "Setup fee" ? "setup" : "shipping",
+    description: line.name,
+    style: null,
+    quantity: line.quantity,
+    unitCents: line.unitCents,
+    priceSource: "quote",
+    fromEmail: false,
+  }));
+  // The copied lines must add up to the approved total to the cent, or no invoice is made.
+  const sum = items.reduce((total, item) => total + (item.unitCents ?? 0) * item.quantity, 0);
+  if (items.length === 0 || sum !== Math.round(quote.final_total * 100)) redirect(`/admin/quotes/${quote.id}?error=invoice-total`);
+
+  const invoice = await createInvoiceFromQuote(quote, items);
+  redirect(invoice === null ? `/admin/quotes/${quote.id}?error=invoice-state` : `/admin/invoices/${invoice.id}`);
+}
+
+function readItems(formData: FormData): InvoiceItem[] | "bad-item" {
+  const items: InvoiceItem[] = [];
+  for (let index = 0; index < MAX_ITEM_ROWS; index += 1) {
+    if (!formData.has(`desc_${index}`)) break;
+    const description = text(formData, `desc_${index}`, 120).replace(/\s+/g, " ");
+    const quantityText = text(formData, `qty_${index}`, 8);
+    const priceText = text(formData, `price_${index}`, 14);
+    if (description === "" && quantityText === "" && priceText === "") continue;
+    const quantity = /^\d{1,6}$/.test(quantityText) ? Number(quantityText) : 0;
+    const unitCents = priceText === "" ? null : parseDollars(priceText);
+    if (description === "" || (priceText !== "" && unitCents === null)) return "bad-item";
+    items.push({
+      kind: "item",
+      description,
+      style: orNull(text(formData, `style_${index}`, 80).replace(/\s+/g, " ")),
+      quantity,
+      unitCents,
+      priceSource: unitCents === null ? null : "staff",
+      fromEmail: formData.get(`from_${index}`) === "email",
+    });
+  }
+  const extras: Array<[string, ItemKind, string]> = [
+    ["setupFee", "setup", "Setup fee"],
+    ["shipping", "shipping", "Shipping"],
+    ["discount", "discount", "Discount"],
+  ];
+  for (const [field, kind, label] of extras) {
+    const amountText = text(formData, field, 14);
+    if (amountText === "") continue;
+    const cents = parseDollars(amountText);
+    if (cents === null) return "bad-item";
+    if (cents > 0) items.push({ kind, description: label, style: null, quantity: 1, unitCents: cents, priceSource: "staff", fromEmail: false });
+  }
+  return items;
+}
+
+/** Saves the draft. Nothing goes to Stripe or to the customer. */
+export async function saveInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const invoice = await getInvoice(id.data);
+  if (invoice === null) redirect("/admin/invoices");
+  const back = `/admin/invoices/${invoice.id}`;
+  if (invoice.status !== "draft") redirect(`${back}?error=not-draft`);
+
+  // Customer: pick an existing one, or type the details.
+  const email = text(formData, "customerEmail", 120).toLowerCase();
+  if (email !== "" && !z.email().safeParse(email).success) redirect(`${back}?error=email`);
+  const details = {
+    name: orNull(text(formData, "customerName", 80)),
+    company: orNull(text(formData, "customerCompany", 80)),
+    email: orNull(email),
+    phone: orNull(text(formData, "customerPhone", 30)),
+  };
+  const picked = uuid.safeParse(formData.get("customerId"));
+  let customerId = invoice.customer_id;
+  if (picked.success && picked.data !== invoice.customer_id) {
+    customerId = picked.data;
+  } else if (invoice.customer_id !== null && formData.get("customerId") !== "new") {
+    if (!(await updateCustomer(invoice.customer_id, details))) redirect(`${back}?error=email-taken`);
+  } else if (details.name !== null || details.email !== null) {
+    customerId = await findOrCreateCustomer(details);
+  }
+
+  // An invoice made from a quote keeps the quote's pricing: its lines and tax cannot be edited here.
+  const fromQuote = invoice.source === "quote";
+  const items = fromQuote ? invoice.items : readItems(formData);
+  if (items === "bad-item") redirect(`${back}?error=item`);
+
+  const tax = formData.get("taxTreatment");
+  const taxTreatment = fromQuote ? invoice.tax_treatment : tax === "none" || tax === "added" ? tax : null;
+  const taxText = text(formData, "taxAmount", 14);
+  const taxCents = fromQuote ? invoice.tax_cents : taxTreatment === "added" && taxText !== "" ? parseDollars(taxText) : null;
+  if (!fromQuote && taxTreatment === "added" && taxText !== "" && taxCents === null) redirect(`${back}?error=item`);
+  const fulfillment = formData.get("fulfillment");
+  const dueDays = Number(formData.get("dueDays"));
+
+  const saved = await saveDraft(invoice.id, {
+    customerId,
+    items,
+    fulfillment: fulfillment === "pickup" || fulfillment === "shipping" ? fulfillment : null,
+    deadline: orNull(text(formData, "deadline", 120)),
+    decoration: orNull(text(formData, "decoration", 200)),
+    notes: orNull(text(formData, "notes", 500)),
+    taxTreatment,
+    taxCents,
+    dueDays: DUE_DAY_OPTIONS.some((option) => option === dueDays) ? dueDays : null,
+  });
+  redirect(`${back}?${saved ? "notice=saved" : "error=not-draft"}`);
+}
+
+/** Staff confirm they checked an email draft against the email. Required before it can be finalized. */
+export async function markReviewedAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  if (formData.get("confirm") !== "yes") redirect(`/admin/invoices/${id.data}?error=review-confirm`);
+  const saved = await markReviewed(id.data);
+  redirect(`/admin/invoices/${id.data}?${saved ? "notice=reviewed" : "error=not-draft"}`);
+}
+
+/** Finalizes the draft in Stripe and gets its payment link. Nothing is emailed. */
+export async function finalizeInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const result = await finalizeInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=finalized" : `error=${result}`}`);
+}
+
+/** Has Stripe email the finalized invoice to the customer. */
+export async function sendInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const result = await sendInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=sent" : `error=${result}`}`);
+}
+
+export async function voidInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  if (formData.get("confirm") !== "yes") redirect(`/admin/invoices/${id.data}?error=void-confirm`);
+  const result = await voidInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=voided" : `error=${result}`}`);
+}
+
+export async function deleteInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  if (formData.get("confirm") !== "yes") redirect(`/admin/invoices/${id.data}?error=delete-confirm`);
+  const invoice = await getInvoice(id.data);
+  if (invoice?.status === "draft" && invoice.stripe_invoice_id !== null) {
+    // A finalize attempt that failed can leave an unused draft in Stripe. Remove it with ours.
+    await deleteStripeDraft(invoice.stripe_invoice_id).catch(() => {});
+  }
+  const deleted = await deleteDraftInvoice(id.data);
+  redirect(deleted ? "/admin/invoices?notice=deleted" : `/admin/invoices/${id.data}?error=not-draft`);
+}
+
+/** Checks the mailbox now instead of waiting for the schedule. */
+export async function checkEmailAction(): Promise<void> {
+  await requireAdmin();
+  let outcome = "intake-off";
+  try {
+    const result = await runEmailIntake();
+    if (result !== null) outcome = "intake-done";
+  } catch {
+    outcome = "intake-failed";
+  }
+  redirect(`/admin/invoices?notice=${outcome}`);
+}
