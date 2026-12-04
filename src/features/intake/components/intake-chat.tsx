@@ -32,11 +32,22 @@ interface ContactDetails {
 
 /** After this many customer messages, the chat offers the phone number box. */
 const PHONE_PROMPT_AFTER_MESSAGES = 2;
+const MAX_MESSAGES_SENT = 40;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const isPhone = (value: string) => {
   const digits = value.replace(/\D/g, "").length;
   return digits >= 10 && digits <= 15;
 };
+
+interface ResumeResponse {
+  resumable?: boolean;
+  messages?: Array<{ role: "user" | "assistant"; content: string }>;
+  name?: string | null;
+  hasPhone?: boolean;
+  artworkAttached?: boolean;
+  itemPhotoAttached?: boolean;
+  mockupShown?: boolean;
+}
 
 interface StatusResponse {
   stage?: "unknown" | "reviewing" | "approved" | "ready-to-pay" | "paid";
@@ -189,6 +200,8 @@ export function IntakeChat() {
   const lastPreviewKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLLIElement | null>(null);
   const lastStageRef = useRef<string | null>(null);
+  /** For a chat reopened from a follow-up link: what the customer had already attached. */
+  const resumedRef = useRef({ artworkAttached: false, itemPhotoAttached: false, mockupShown: false });
 
   // Before the first message the card is only the composer. After it, the conversation opens above.
   const started = messages.length > 1;
@@ -218,6 +231,49 @@ export function IntakeChat() {
       return null;
     }
   }
+
+  // A follow-up link (?resume=<id>) reopens an unfinished chat where the customer stopped.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("resume");
+    if (id === null || !/^[0-9a-f-]{36}$/.test(id)) return;
+    let cancelled = false;
+    void fetch(`/api/intake/resume?conversationId=${id}`)
+      .then((response) => (response.ok ? (response.json() as Promise<ResumeResponse>) : null))
+      .then((data) => {
+        if (cancelled || data === null) return;
+        // The id stays out of the address bar and the browser history once it has been used.
+        window.history.replaceState(null, "", window.location.pathname);
+        if (data.resumable !== true) {
+          // Finished since the message was sent: let the usual check show their quote or payment link.
+          void fetchStatus(id).then((status) => {
+            if (!cancelled && status !== null && (status.stage === "approved" || status.stage === "ready-to-pay")) setEarlier(status);
+          });
+          return;
+        }
+        conversationIdRef.current = id;
+        if (data.name) contactRef.current = { name: data.name };
+        resumedRef.current = {
+          artworkAttached: data.artworkAttached === true,
+          itemPhotoAttached: data.itemPhotoAttached === true,
+          mockupShown: data.mockupShown === true,
+        };
+        if (data.hasPhone === true) setPhoneSettled(true);
+        const earlierTurns = (data.messages ?? []).map((turn) => ({ role: turn.role, content: turn.content }));
+        const restored: ChatMessage[] = [
+          ...(earlierTurns[0]?.role === "assistant" ? [] : [OPENING]),
+          ...earlierTurns,
+          { role: "assistant", content: data.name ? `Welcome back, ${data.name.split(" ")[0]}. We can pick up right where you left off.` : "Welcome back. We can pick up right where you left off." },
+        ];
+        messagesRef.current = restored;
+        setMessages(restored);
+      })
+      .catch(() => {
+        // The page still works as a fresh chat.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // A visitor who comes back after the owner approved their quote is shown the link straight away.
   useEffect(() => {
@@ -332,13 +388,15 @@ export function IntakeChat() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           conversationId: conversationId(),
-          artworkAttached: logoRef.current !== null,
-          mockupShown: mockupShownRef.current,
-          itemPhotoAttached: itemPhotoRef.current !== null,
+          artworkAttached: logoRef.current !== null || resumedRef.current.artworkAttached,
+          mockupShown: mockupShownRef.current || resumedRef.current.mockupShown,
+          itemPhotoAttached: itemPhotoRef.current !== null || resumedRef.current.itemPhotoAttached,
           ...(contactRef.current ? { contact: contactRef.current } : {}),
           messages: messagesRef.current
             .filter((message) => message.image === undefined && message.link === undefined)
-            .map(({ role, content }) => ({ role, content })),
+            .map(({ role, content }) => ({ role, content }))
+            // The server takes at most 40 messages; a long or reopened chat sends its most recent ones.
+            .slice(-MAX_MESSAGES_SENT),
         }),
       });
       const data = (await response.json()) as IntakeResponse;

@@ -112,6 +112,19 @@ try {
   check("with a phone on file, the final form only asks for email", JSON.stringify(withPhone.missingContact) === '["email"]' && withPhone.complete === false);
   check("no owner alert until the request is complete", standIns.emails.length === 0);
 
+  // A follow-up link reopens the unfinished chat, and details already on file are kept.
+  const resume = await (await fetch(`${origin}/api/intake/resume?conversationId=${conversationId}`)).json();
+  check(
+    "an unfinished chat can be reopened with its conversation and name",
+    resume.resumable === true && resume.name === "Test Person" && resume.hasPhone === true && resume.messages?.some((turn) => turn.content.includes("50 navy polos")),
+    JSON.stringify(resume).slice(0, 200),
+  );
+  check("reopening does not hand back the email or phone", !JSON.stringify(resume).includes("555-0100") && !("email" in resume) && !("phone" in resume));
+  check("an unknown chat cannot be reopened", (await (await fetch(`${origin}/api/intake/resume?conversationId=${randomUUID()}`)).json()).resumable === false);
+  const reopened = await (await turn({ contact: { name: "Test Person" } })).json();
+  const keptRow = (await database.query("SELECT customer_phone FROM quotes WHERE id = $1", [conversationId])).rows[0];
+  check("a turn that sends only the name keeps the phone on file", keptRow?.customer_phone === "(909) 555-0100" && JSON.stringify(reopened.missingContact) === '["email"]');
+
   const done = await turn({ contact });
   const doneBody = await done.json();
   check("request completes with contact details", done.status === 200 && doneBody.complete === true);
@@ -177,6 +190,7 @@ try {
   await fetch(`${origin}/q/${token}`);
   check("viewing the page again does not send a second alert", standIns.emails.length === emailsBeforePayment + 1);
   check("the chat sees the payment", (await status()).stage === "paid");
+  check("a finished request cannot be reopened as a chat", (await (await fetch(`${origin}/api/intake/resume?conversationId=${conversationId}`)).json()).resumable === false);
 
   await runInvoicingChecks({ origin, database, standIns, check });
 } catch (error) {
