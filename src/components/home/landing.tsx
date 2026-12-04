@@ -4,7 +4,7 @@ import Link from "next/link";
 import customApparel from "@/assets/landing/custom-apparel.jpg";
 import embroidery from "@/assets/landing/embroidery.jpg";
 import teamsEvents from "@/assets/landing/teams-events.jpg";
-import { landing } from "@/config/site";
+import { landing, signInHref } from "@/config/site";
 import { IntakeChat } from "@/features/intake/components/intake-chat";
 
 const GALLERY: ReadonlyArray<{ image: StaticImageData; label: string; alt: string }> = [
@@ -26,7 +26,12 @@ export function Landing() {
           <Link href="/" aria-label="Same Day home" className="landing-wordmark rounded-sm text-[1.3rem] uppercase">
             {landing.wordmark}
           </Link>
-          <p className="text-[0.6875rem] font-semibold tracking-[0.04em] uppercase">{landing.headerNote}</p>
+          <div className="flex items-center gap-6">
+            <p className="text-[0.6875rem] font-semibold tracking-[0.04em] uppercase">{landing.headerNote}</p>
+            <Link href={signInHref} className="flex min-h-11 items-center rounded-sm text-[0.6875rem] font-semibold tracking-[0.04em] uppercase hover:underline">
+              Sign In
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -94,6 +99,11 @@ export function Landing() {
                 <button type="button" popoverTarget="talk-to-a-human" className="min-h-11 rounded-sm hover:underline">
                   Talk to a human
                 </button>
+              </li>
+              <li>
+                <Link href={signInHref} className="rounded-sm hover:underline">
+                  Sign In
+                </Link>
               </li>
             </ul>
           </nav>
