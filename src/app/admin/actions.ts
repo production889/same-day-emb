@@ -10,6 +10,8 @@ import { writeFollowUp } from "@/server/ai/follow-up";
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
 import { approveQuote, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, type QuoteRow } from "@/server/db";
 import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
+import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
+import { hi, textCustomer, type TextResult } from "@/server/texting";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 import { isStripeConfigured } from "@/server/stripe";
 
@@ -73,7 +75,8 @@ export async function approveQuoteAction(formData: FormData): Promise<void> {
   );
   if (quote === null) redirect(`/admin/quotes/${parsed.data.id}?error=state`);
   const emailed = await emailQuote(quote);
-  redirect(`/admin/quotes/${quote.id}${emailed ? "" : "?notice=not-emailed"}`);
+  const texted = await textQuoteLink(quote);
+  redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "approved" : "not-emailed"}&text=${texted}`);
 }
 
 const contactSchema = z.object({
@@ -120,7 +123,40 @@ export async function sendPaymentLinkAction(formData: FormData): Promise<void> {
   } catch (error) {
     console.error("payment link email failed:", error instanceof Error ? error.name : "unknown error");
   }
-  redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "link-sent" : "link-released"}`);
+  const texted =
+    quote.public_token === null
+      ? "failed"
+      : await textCustomer({
+          phone: quote.customer_phone,
+          body: `${hi(quote.customer_name)} your order with Same Day Embroidery is ready for payment. Pay securely here: ${customerPayUrl(quote.public_token)}`,
+          kind: "payment-link",
+          quoteId: quote.id,
+        });
+  redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "link-sent" : "link-released"}&text=${texted}`);
+}
+
+/** Texts the customer the link to their approved quote. */
+async function textQuoteLink(quote: QuoteRow): Promise<TextResult> {
+  if (quote.public_token === null) return "failed";
+  return textCustomer({
+    phone: quote.customer_phone,
+    body: `${hi(quote.customer_name)} your quote from Same Day Embroidery is ready: ${customerQuoteUrl(quote.public_token)}`,
+    kind: "quote-link",
+    quoteId: quote.id,
+  });
+}
+
+/** Sends the follow-up (as edited on the page) from the shop's texting number. */
+export async function textFollowUpAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = quoteId.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin");
+  const quote = await getQuote(id.data);
+  if (quote === null) redirect("/admin");
+  const body = (formData.get("body") ?? "").toString().replace(/\r/g, "").trim().slice(0, 600);
+  if (body === "") redirect(`/admin/quotes/${quote.id}?error=text-empty#follow-up`);
+  const result = await textCustomer({ phone: quote.customer_phone, body, kind: "follow-up", quoteId: quote.id });
+  redirect(`/admin/quotes/${quote.id}?text=${result}#follow-up`);
 }
 
 /** Writes a follow-up message for this request, from its conversation and where it stands. Sends nothing. */

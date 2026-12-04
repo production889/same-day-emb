@@ -718,6 +718,7 @@ export function IntakeChat() {
                     disabled={busy}
                     className="h-12 rounded-lg border-line-strong bg-charcoal px-3.5 text-base text-foreground md:text-base dark:bg-charcoal"
                   />
+                  <span className="text-xs text-slate">{landing.smsConsent}</span>
                 </label>
               ) : null}
             </div>
@@ -775,6 +776,7 @@ export function IntakeChat() {
                     Not now
                   </button>
                 </div>
+                <p className="mt-2 text-xs text-slate">{landing.smsConsent}</p>
               </form>
             ) : null}
             <form

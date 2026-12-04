@@ -7,6 +7,9 @@ import type { MockupSpec } from "@/server/ai/mockup";
 import { claimOwnerNotification, getQuote, listActiveGuidance, releaseOwnerNotification, saveQuote } from "@/server/db";
 import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
+import { siteUrl } from "@/server/site-url";
+import { alertOwnerByText } from "@/server/texting";
+import { isTwilioConfigured, ownerAlertPhone } from "@/server/twilio";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,17 +57,30 @@ function plainWords(value: string | null): string | null {
   return cleaned === "" ? null : cleaned;
 }
 
-/** Emails the owner once per finished quote. A failed send is logged and can be retried by the next turn. */
+/**
+ * Tells the owner once per finished quote, by email and by text (whichever are set up). A failed alert
+ * is logged and can be retried by the next turn.
+ */
 async function alertOwner(conversationId: string): Promise<void> {
-  if (!isOwnerEmailConfigured()) return;
+  const byText = isTwilioConfigured() && ownerAlertPhone() !== null;
+  if (!isOwnerEmailConfigured() && !byText) return;
   try {
     if (!(await claimOwnerNotification(conversationId))) return;
     const quote = await getQuote(conversationId);
-    const sent = quote !== null && (await sendOwnerQuoteEmail(quote));
-    if (!sent) await releaseOwnerNotification(conversationId);
+    if (quote === null) {
+      await releaseOwnerNotification(conversationId);
+      return;
+    }
+    const emailed = isOwnerEmailConfigured() && (await sendOwnerQuoteEmail(quote));
+    const texted =
+      byText &&
+      (await alertOwnerByText(
+        `New quote waiting: ${[quote.quantity, quote.garment_color, quote.product].filter(Boolean).join(" ") || "a request"} for ${quote.customer_name ?? "a customer"}. ${siteUrl()}/admin/quotes/${quote.id}`,
+      ));
+    if (!emailed && !texted) await releaseOwnerNotification(conversationId);
   } catch (error) {
     await releaseOwnerNotification(conversationId).catch(() => undefined);
-    console.error("owner email failed:", error instanceof Error ? error.name : "unknown error");
+    console.error("owner alert failed:", error instanceof Error ? error.name : "unknown error");
   }
 }
 

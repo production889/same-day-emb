@@ -1,9 +1,11 @@
 import "server-only";
 
-import { canFinalize, totals } from "@/domain/invoice";
+import { canFinalize, formatCents, totals } from "@/domain/invoice";
 
 import { getQuote, markQuotePaidByOwner } from "./db";
 import { isCustomerEmailConfigured, sendCustomerPaidInvoiceEmail } from "./notify";
+import { siteUrl } from "./site-url";
+import { alertOwnerByText, hi, textCustomer, type TextResult } from "./texting";
 import {
   applyStripeStatus,
   claimFinalize,
@@ -233,7 +235,7 @@ export async function recordPaymentOutsideStripe(id: string, method: string, not
     logFailure("recording a payment outside Stripe failed", error);
   }
   try {
-    await refreshFromStripe(invoice.stripe_invoice_id);
+    await refreshFromStripe(invoice.stripe_invoice_id, true);
   } catch (error) {
     logFailure("invoice status check failed", error);
   }
@@ -243,8 +245,14 @@ export async function recordPaymentOutsideStripe(id: string, method: string, not
 }
 
 /** A paid invoice made from a quote also closes that quote, so its other payment link stops working. */
-async function afterStatusChange(invoice: InvoiceRow): Promise<void> {
-  if (invoice.status !== "paid" || invoice.quote_id === null) return;
+async function afterStatusChange(invoice: InvoiceRow, recordedByStaff: boolean): Promise<void> {
+  if (invoice.status !== "paid") return;
+  if (!recordedByStaff) {
+    await alertOwnerByText(
+      `Paid: ${invoice.customer_name ?? "A customer"} paid ${formatCents(invoice.amount_paid_cents ?? 0)} on invoice ${invoice.number}. ${siteUrl()}/admin/invoices/${invoice.id}`,
+    );
+  }
+  if (invoice.quote_id === null) return;
   try {
     await markQuotePaidByOwner(invoice.quote_id, (invoice.amount_paid_cents ?? 0) / 100, `Stripe invoice ${invoice.stripe_invoice_id}`);
   } catch (error) {
@@ -256,11 +264,11 @@ async function afterStatusChange(invoice: InvoiceRow): Promise<void> {
  * Reads an invoice's current state from Stripe and records it. Used by the webhook and whenever an
  * open invoice is viewed. Asking Stripe directly means an old or out-of-order event cannot mislead us.
  */
-export async function refreshFromStripe(stripeInvoiceId: string): Promise<void> {
+export async function refreshFromStripe(stripeInvoiceId: string, recordedByStaff = false): Promise<void> {
   const current = await getStripeInvoice(stripeInvoiceId);
   const changed = await applyStripeStatus(stripeInvoiceId, { status: current.status, amountPaidCents: current.amountPaidCents, url: current.hostedUrl });
   await saveStripeLinks(stripeInvoiceId, { url: current.hostedUrl, pdfUrl: current.pdfUrl, number: current.number });
-  if (changed !== null) await afterStatusChange(changed);
+  if (changed !== null) await afterStatusChange(changed, recordedByStaff);
 }
 
 /** Brings an open invoice up to date when staff look at it. Never throws. */
@@ -273,4 +281,25 @@ export async function syncInvoice(invoice: InvoiceRow): Promise<InvoiceRow> {
     logFailure("invoice status check failed", error);
     return invoice;
   }
+}
+
+/** Texts the customer the link to their invoice: to pay it, or, once paid, to download it and the receipt. */
+export async function textInvoiceLink(id: string, phone: string | null): Promise<TextResult | "not-open"> {
+  let invoice = await getInvoice(id);
+  if (invoice === null || (invoice.status !== "open" && invoice.status !== "paid") || invoice.stripe_invoice_id === null) return "not-open";
+  const stripeInvoiceId = invoice.stripe_invoice_id;
+  if (phone !== null && invoice.customer_id !== null && phone !== invoice.customer_phone) {
+    await updateCustomer(invoice.customer_id, { name: invoice.customer_name, company: invoice.customer_company, email: invoice.customer_email, phone });
+    invoice = (await getInvoice(id)) ?? invoice;
+  }
+  if (invoice.stripe_url === null) {
+    await refreshLinks(stripeInvoiceId).catch((error) => logFailure("could not fetch the invoice link", error));
+    invoice = (await getInvoice(id)) ?? invoice;
+  }
+  if (invoice.stripe_url === null) return "failed";
+  const body =
+    invoice.status === "paid"
+      ? `${hi(invoice.customer_name)} here is a copy of your paid invoice from Same Day Embroidery: ${invoice.stripe_url}`
+      : `${hi(invoice.customer_name)} here is your invoice from Same Day Embroidery for ${formatCents(invoice.total_cents ?? 0)}. You can view and pay it here: ${invoice.stripe_url}`;
+  return textCustomer({ phone: invoice.customer_phone, body, kind: "invoice-link", invoiceId: invoice.id });
 }

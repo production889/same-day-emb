@@ -57,6 +57,11 @@ export const landing = {
   /** The shop's text line, from the owner. `textHref` opens the phone's messaging app. */
   textNumber: "909-264-4894",
   textHref: "sms:+19092644894",
+  /**
+   * Shown under every phone box in the chat. Texting customers needs their agreement, and this should
+   * match the opt-in described to Twilio in the toll-free verification. Owner to confirm the wording.
+   */
+  smsConsent: "By adding your number, you agree to get texts from Same Day Embroidery about your order. Msg & data rates may apply. Reply STOP to opt out.",
 } as const;
 
 /** Suggested prompts under the composer. Each one starts the conversation with `message`. */

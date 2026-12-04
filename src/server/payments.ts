@@ -2,6 +2,8 @@ import "server-only";
 
 import { getQuote, listQuotesAwaitingPayment, markQuotePaid, saveBillingFromPayment, setStripeSession, type QuoteRow } from "./db";
 import { sendOwnerPaidEmail } from "./notify";
+import { siteUrl } from "./site-url";
+import { alertOwnerByText } from "./texting";
 import { createCheckoutSession, getCheckoutSession, isStripeConfigured, type CheckoutSession } from "./stripe";
 
 /** Records a paid checkout: status, billing details from Stripe's page, and one alert to the owner. */
@@ -19,7 +21,10 @@ async function recordPayment(quote: QuoteRow, session: CheckoutSession): Promise
       ...(zip ? { zip } : {}),
     });
     const paid = await getQuote(quote.id);
-    if (paid !== null) await sendOwnerPaidEmail(paid);
+    if (paid !== null) {
+      await sendOwnerPaidEmail(paid);
+      await alertOwnerByText(`Paid: ${paid.customer_name ?? "A customer"} paid $${(paid.amount_paid ?? 0).toFixed(2)} for their quote. ${siteUrl()}/admin/quotes/${paid.id}`);
+    }
   } catch (error) {
     // The payment is already recorded. A failed follow-up must not hide that from the customer.
     console.error("after-payment step failed:", error instanceof Error ? error.name : "unknown error");

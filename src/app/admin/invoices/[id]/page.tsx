@@ -21,6 +21,7 @@ import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInv
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
+import { isTwilioConfigured } from "@/server/twilio";
 
 import { money, timestamp } from "../../format";
 import {
@@ -29,6 +30,7 @@ import {
   markReviewedAction,
   recordPaymentAction,
   saveInvoiceAction,
+  textInvoiceAction,
   sendInvoiceAction,
   voidInvoiceAction,
 } from "../actions";
@@ -68,6 +70,14 @@ const NOTICES: Record<string, string> = {
   "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
 };
 
+const TEXT_NOTICES: Record<string, string> = {
+  sent: "Invoice link texted to the customer.",
+  off: "Texting isn't set up yet, so no text was sent.",
+  "no-phone": "That isn't a mobile number we can text. Check it and try again.",
+  "opted-out": "This customer replied STOP to texts, so no text was sent.",
+  failed: "The text didn't go through. Try again in a minute.",
+};
+
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground";
@@ -83,7 +93,7 @@ export default async function InvoicePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; text?: string }>;
 }) {
   await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
@@ -91,7 +101,8 @@ export default async function InvoicePage({
   if (found === null) notFound();
   // Ask Stripe where a finalized invoice stands, so the status here is Stripe's and not a guess.
   const invoice = await ensureInvoiceLinks(await syncInvoice(found));
-  const { error, notice } = await searchParams;
+  const { error, notice, text } = await searchParams;
+  const textingOn = isTwilioConfigured();
 
   const draft = toDraft(invoice);
   const sum = totals(draft);
@@ -147,6 +158,11 @@ export default async function InvoicePage({
       {notice && NOTICES[notice] ? (
         <p role="status" className="mt-4 font-semibold text-lime">
           {NOTICES[notice]}
+        </p>
+      ) : null}
+      {text && TEXT_NOTICES[text] ? (
+        <p role="status" className={`mt-4 font-semibold ${text === "sent" ? "text-lime" : "text-notice"}`}>
+          {TEXT_NOTICES[text]}
         </p>
       ) : null}
       {invoice.email_after_finalize_at ? (
@@ -504,6 +520,21 @@ export default async function InvoicePage({
                   {invoice.sent_at ? ` Last emailed ${timestamp(invoice.sent_at)}.` : ""} A new address here is saved to the customer.
                 </p>
               </form>
+              {textingOn ? (
+                <form action={textInvoiceAction} className="mt-5 border-t border-line pt-4">
+                  <input type="hidden" name="id" value={invoice.id} />
+                  <label className={labelClass}>
+                    Customer&apos;s mobile
+                    <Input name="phone" type="tel" maxLength={30} defaultValue={invoice.customer_phone ?? ""} placeholder="(909) 555-0123" autoComplete="off" className={fieldClass} />
+                  </label>
+                  <Button type="submit" size="md" variant="outline" className="mt-3">
+                    Text the invoice link
+                  </Button>
+                  <p className="mt-2 text-sm text-slate">
+                    {invoice.status === "paid" ? "Texts the link where they can download the invoice and receipt." : "Texts the link where they can view and pay it."} A new number here is saved to the customer.
+                  </p>
+                </form>
+              ) : null}
             </section>
           ) : null}
 

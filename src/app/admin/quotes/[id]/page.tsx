@@ -7,7 +7,7 @@ import { Mail, MessageSquareText } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { FOLLOW_UP_STAGE_LABELS, followUpStage, mailtoHref, smsHref, type FollowUpStage } from "@/domain/follow-up";
+import { FOLLOW_UP_STAGE_LABELS, dialable, followUpStage, mailtoHref, smsHref, type FollowUpStage } from "@/domain/follow-up";
 import { stockFollowUp } from "@/server/ai/follow-up";
 import { requireAdmin } from "@/server/auth";
 import { getGarmentOrder, getQuote, getQuoteSpend, listQuoteFiles } from "@/server/db";
@@ -16,6 +16,7 @@ import { isCustomerEmailConfigured } from "@/server/notify";
 import { syncPayment } from "@/server/payments";
 import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
 import { isStripeConfigured } from "@/server/stripe";
+import { isTwilioConfigured, shopTextNumber } from "@/server/twilio";
 
 import {
   approveQuoteAction,
@@ -25,6 +26,7 @@ import {
   resendQuoteEmailAction,
   sendPaymentLinkAction,
   updateContactAction,
+  textFollowUpAction,
   writeFollowUpAction,
 } from "../../actions";
 import { createInvoiceFromQuoteAction } from "../../invoices/actions";
@@ -41,12 +43,14 @@ const ERRORS: Record<string, string> = {
   stripe: "Stripe is not set up on this site, so there is no payment link to send.",
   "delete-confirm": "Tick the box to confirm before deleting.",
   "delete-paid": "A paid order can't be deleted.",
+  "text-empty": "Write a message before sending the text.",
   "invoice-state": "Only an approved, unpaid quote can be turned into an invoice.",
   "invoice-total": "The quote's lines did not add up to its approved total, so no invoice was made. Tell whoever looks after the site.",
 };
 
 const NOTICES: Record<string, string> = {
   emailed: "Quote email sent.",
+  approved: "Quote approved and emailed to the customer.",
   "contact-saved": "Customer details saved.",
   "marked-paid": "Marked as paid.",
   "follow-up-ready": "Follow-up written from the conversation. Read it, then send it by text or email.",
@@ -59,6 +63,15 @@ const NOTICES: Record<string, string> = {
     "The quote was not emailed. Either the customer gave no email address, email is not set up, or the send failed. Copy the customer link below and send it yourself.",
 };
 
+/** What happened to a text the page just sent. */
+const TEXT_NOTICES: Record<string, string> = {
+  sent: "Texted to the customer.",
+  off: "Texting isn't set up yet, so no text was sent.",
+  "no-phone": "No mobile number on file, so no text was sent.",
+  "opted-out": "This customer replied STOP to texts, so no text was sent.",
+  failed: "The text didn't go through. Try again in a minute.",
+};
+
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 const termClass = "text-slate";
 const contactFieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
@@ -69,7 +82,7 @@ export default async function AdminQuotePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; text?: string }>;
 }) {
   await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
@@ -78,7 +91,10 @@ export default async function AdminQuotePage({
   // Ask Stripe whether an approved quote has been paid since we last looked.
   const quote = await syncPayment(found);
 
-  const { error, notice } = await searchParams;
+  const { error, notice, text } = await searchParams;
+  const textNotice = text ? TEXT_NOTICES[text] : undefined;
+  const textingOn = isTwilioConfigured();
+  const customerPhone = dialable(quote.customer_phone);
   const message = error ? ERRORS[error] : undefined;
   const noticeText = notice ? NOTICES[notice] : undefined;
   const customerLink = quote.public_token ? customerQuoteUrl(quote.public_token) : null;
@@ -127,6 +143,11 @@ export default async function AdminQuotePage({
       {noticeText ? (
         <p role="status" className="mt-6 rounded-lg border border-line-strong px-4 py-3">
           {noticeText}
+        </p>
+      ) : null}
+      {textNotice ? (
+        <p role="status" className={`mt-2 font-semibold ${text === "sent" ? "text-lime" : "text-notice"}`}>
+          {textNotice}
         </p>
       ) : null}
 
@@ -198,14 +219,43 @@ export default async function AdminQuotePage({
                     <p className="mt-3 text-xs font-semibold tracking-wider text-slate uppercase">
                       {written ? "Written from the conversation" : "Standard message"}
                     </p>
-                    <p className="mt-2 rounded-xl border border-line bg-raised/60 p-4 text-sm leading-relaxed whitespace-pre-line">
-                      {followUp.sms}
-                    </p>
+                    {textingOn && customerPhone ? (
+                      <form action={textFollowUpAction} className="mt-2">
+                        <input type="hidden" name="id" value={quote.id} />
+                        <label htmlFor="follow-up-text" className="sr-only">
+                          Text message
+                        </label>
+                        <textarea
+                          id="follow-up-text"
+                          name="body"
+                          defaultValue={followUp.sms}
+                          maxLength={600}
+                          rows={4}
+                          className="w-full rounded-xl border border-line-strong bg-raised/60 p-4 text-sm leading-relaxed text-foreground"
+                        />
+                        <div className="mt-2 flex flex-wrap items-center gap-3">
+                          <Button type="submit" size="md">
+                            <MessageSquareText aria-hidden="true" className="size-4" />
+                            Send text
+                          </Button>
+                          <Link href={`/admin/texts?phone=${encodeURIComponent(customerPhone)}`} className="text-sm font-semibold text-lime hover:underline">
+                            Texts with this customer
+                          </Link>
+                        </div>
+                        <p className="mt-2 text-sm text-slate">
+                          Sends from the shop&apos;s number{shopTextNumber() ? ` (${shopTextNumber()})` : ""}. Edit the message first if you like. Their replies show in the Texts tab.
+                        </p>
+                      </form>
+                    ) : (
+                      <p className="mt-2 rounded-xl border border-line bg-raised/60 p-4 text-sm leading-relaxed whitespace-pre-line">
+                        {followUp.sms}
+                      </p>
+                    )}
                     <div className="mt-3 flex flex-wrap gap-3">
                       {textLink ? (
-                        <a href={textLink} className={buttonVariants({ size: "md" })}>
+                        <a href={textLink} className={buttonVariants({ size: "md", variant: textingOn && customerPhone ? "outline" : "default" })}>
                           <MessageSquareText aria-hidden="true" className="size-4" />
-                          Text
+                          {textingOn && customerPhone ? "Text from my phone" : "Text"}
                         </a>
                       ) : null}
                       {emailLink ? (
