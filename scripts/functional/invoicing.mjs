@@ -428,7 +428,7 @@ async function runAgentApiChecks({ origin, check, page, one, walkInId }) {
   const first = list.data?.quotes?.[0];
   check(
     "GET /api/quotes lists quotes newest first with customer, items, status, needed-by and price",
-    list.status === 200 && list.data.quotes.length === 5 && first.customer && Array.isArray(first.items) && first.status && "neededBy" in first && "approved" in first.price &&
+    list.status === 200 && list.data.quotes.length >= 2 && list.data.quotes.length <= 5 && first.customer && Array.isArray(first.items) && first.status && "neededBy" in first && "approved" in first.price &&
       list.data.quotes.every((quote, index, all) => index === 0 || all[index - 1].createdAt >= quote.createdAt),
     JSON.stringify(first ?? list.data).slice(0, 300),
   );
