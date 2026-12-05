@@ -436,6 +436,8 @@ async function runAgentApiChecks({ origin, check, page, one, walkInId }) {
   check("a bad status filter is a JSON 400", (await call("GET", "/api/quotes?status=everything")).status === 400);
 
   const id = "7a1f0c52-3b8e-4d6a-9c41-5e2b7f90a1d3";
+  // The test database is kept between local runs, so clear the quote this test creates.
+  await one("DELETE FROM quotes WHERE id = $1", [id]);
   const newQuote = { id, customerName: "Jordan Lee", customerEmail: "Jordan@Example.test", items: [{ description: "polos", color: "navy", quantity: 36 }], neededBy: "2026-12-18", notes: "Asked by phone." };
   const created = await call("POST", "/api/quotes", newQuote);
   const row = await one("SELECT status, source, customer_email, product, quantity, requested_date, final_total, per_piece_low, public_token FROM quotes WHERE id = $1", [id]);
