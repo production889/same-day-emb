@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { toCents } from "@/domain/quote-lines";
 import { getLatestMockup, getQuoteByToken } from "@/server/db";
 import { syncPayment } from "@/server/payments";
 import { isStripeConfigured } from "@/server/stripe";
@@ -44,10 +45,16 @@ export default async function CustomerQuotePage({
   const isPaid = quote.status === "paid";
   const neededBy = calendarDay(quote.requested_date);
   const method = quote.decoration_method === "embroidery" ? "Embroidery" : quote.decoration_method === "dtf" ? "DTF print" : null;
-  const job = [quote.quantity, quote.garment_color, quote.product].filter((part) => part !== null && part !== "").join(" ");
+  const job =
+    quote.line_items !== null
+      ? (quote.product ?? "")
+      : [quote.quantity, quote.garment_color, quote.product].filter((part) => part !== null && part !== "").join(" ");
 
   const lines: Array<[label: string, amount: number]> = [];
-  if (quote.final_per_piece !== null && quote.quantity !== null) {
+  if (quote.final_items !== null && quote.final_items.length > 0) {
+    // Several items: one line each, with its own price.
+    for (const line of quote.final_items) lines.push([`${line.quantity} × ${line.description} at ${dollars.format(line.perPiece)} each`, (toCents(line.perPiece) * line.quantity) / 100]);
+  } else if (quote.final_per_piece !== null && quote.quantity !== null) {
     lines.push([`${quote.quantity} × ${dollars.format(quote.final_per_piece)} each`, quote.final_per_piece * quote.quantity]);
   }
   if (quote.final_setup_fee) lines.push(["Setup fee", quote.final_setup_fee]);

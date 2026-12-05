@@ -6,9 +6,10 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { lineName, totalCents, type ApprovedLine, type QuoteLine } from "@/domain/quote-lines";
 import { writeFollowUp } from "@/server/ai/follow-up";
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { approveQuote, approveQuoteItems, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, type QuoteRow } from "@/server/db";
 import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
 import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
 import { hi, textCustomer, type TextResult } from "@/server/texting";
@@ -52,6 +53,9 @@ export async function signOutAction(): Promise<void> {
 
 export async function approveQuoteAction(formData: FormData): Promise<void> {
   await requireAdmin();
+  const rawId = quoteId.safeParse(formData.get("id"));
+  const existing = rawId.success ? await getQuote(rawId.data) : null;
+  if (existing !== null && existing.line_items !== null) return approveManyItems(existing, existing.line_items, formData);
   const parsed = approvalSchema.safeParse({
     id: formData.get("id"),
     perPiece: formData.get("perPiece"),
@@ -133,6 +137,30 @@ export async function sendPaymentLinkAction(formData: FormData): Promise<void> {
           quoteId: quote.id,
         });
   redirect(`/admin/quotes/${quote.id}?notice=${emailed ? "link-sent" : "link-released"}&text=${texted}`);
+}
+
+/** Approves a quote with several items: the owner sets a price for each line on the form. */
+async function approveManyItems(quote: QuoteRow, requested: QuoteLine[], formData: FormData): Promise<never> {
+  const amount = (name: string, max: number) => z.coerce.number().min(0).max(max).safeParse(formData.get(name) || "0");
+  const setupFee = amount("setupFee", 10_000);
+  const otherCharges = amount("otherCharges", 100_000);
+  const lines: ApprovedLine[] = [];
+  for (const [index, line] of requested.entries()) {
+    const raw = formData.get(`linePrice_${index}`);
+    const price = amount(`linePrice_${index}`, 10_000);
+    if (raw === null || raw === "" || !price.success) redirect(`/admin/quotes/${quote.id}?error=price`);
+    // Whole cents only, so the total the customer sees matches what Stripe charges.
+    lines.push({ description: lineName(line), quantity: line.quantity, perPiece: Math.round(price.data * 100) / 100 });
+  }
+  if (!setupFee.success || !otherCharges.success) redirect(`/admin/quotes/${quote.id}?error=price`);
+  const charges = { setupFee: Math.round(setupFee.data * 100) / 100, otherCharges: Math.round(otherCharges.data * 100) / 100 };
+  const total = totalCents(lines, charges.setupFee, charges.otherCharges);
+  if (total === null || total <= 0) redirect(`/admin/quotes/${quote.id}?error=price`);
+  const approved = await approveQuoteItems(quote.id, lines, charges, total / 100, randomBytes(32).toString("hex"));
+  if (approved === null) redirect(`/admin/quotes/${quote.id}?error=state`);
+  const emailed = await emailQuote(approved);
+  const texted = await textQuoteLink(approved);
+  redirect(`/admin/quotes/${approved.id}?notice=${emailed ? "approved" : "not-emailed"}&text=${texted}`);
 }
 
 /** Texts the customer the link to their approved quote. */
