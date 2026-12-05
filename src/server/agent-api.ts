@@ -5,6 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 import { totals } from "@/domain/invoice";
+import { MAX_LINES, lineName, summarize, toCents, totalCents, type QuoteLine } from "@/domain/quote-lines";
 
 import { isOverRateLimit, pool, type QuoteRow, type QuoteStatus } from "./db";
 import { toDraft, type InvoiceRow } from "./invoice-db";
@@ -62,14 +63,36 @@ export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]
 // Quotes
 // ---------------------------------------------------------------------------
 
-/** The assistant's price with its total, or null when it has not priced the quote. */
-export function agentPrice(quote: QuoteRow): { perPiece: number; setupFee: number; otherCharges: number; total: number | null } | null {
-  if (quote.proposed_per_piece === null) return null;
+/**
+ * The assistant's price with its total, or null when it has not priced the quote. On a quote with
+ * several items the prices are per line, so `perPiece` is null and `items` holds them.
+ */
+export function agentPrice(quote: QuoteRow): { perPiece: number | null; items?: PricedLine[]; setupFee: number; otherCharges: number; total: number | null } | null {
   const setupFee = quote.proposed_setup_fee ?? 0;
   const otherCharges = quote.proposed_other_charges ?? 0;
+  if (quote.line_items !== null) {
+    if (quote.line_items.every((line) => line.perPiece === null)) return null;
+    const total = totalCents(quote.line_items, setupFee, otherCharges);
+    return { perPiece: null, items: quote.line_items.map(pricedLine), setupFee, otherCharges, total: total === null ? null : total / 100 };
+  }
+  if (quote.proposed_per_piece === null) return null;
   const total = quote.quantity === null ? null : Math.round((quote.proposed_per_piece * quote.quantity + setupFee + otherCharges) * 100) / 100;
   return { perPiece: quote.proposed_per_piece, setupFee, otherCharges, total };
 }
+
+interface PricedLine {
+  description: string;
+  quantity: number;
+  perPiece: number | null;
+  lineTotal: number | null;
+}
+
+const pricedLine = (line: { description: string; color?: string | null; quantity: number; perPiece: number | null }): PricedLine => ({
+  description: lineName(line),
+  quantity: line.quantity,
+  perPiece: line.perPiece,
+  lineTotal: line.perPiece === null ? null : (toCents(line.perPiece) * line.quantity) / 100,
+});
 
 export function quoteSummary(quote: QuoteRow) {
   return {
@@ -79,7 +102,13 @@ export function quoteSummary(quote: QuoteRow) {
     updatedAt: quote.updated_at,
     source: quote.source ?? "website-chat",
     customer: { name: quote.customer_name, email: quote.customer_email, phone: quote.customer_phone },
-    items: quote.product || quote.quantity ? [{ description: quote.product, color: quote.garment_color, quantity: quote.quantity }] : [],
+    items:
+      quote.line_items !== null
+        ? // Several items: each line carries its own price.
+          quote.line_items.map((line) => ({ description: line.description, color: line.color, quantity: line.quantity, perPiece: line.perPiece, lineTotal: pricedLine(line).lineTotal }))
+        : quote.product || quote.quantity
+          ? [{ description: quote.product, color: quote.garment_color, quantity: quote.quantity }]
+          : [],
     neededBy: quote.requested_date,
     price: {
       /** The starting estimate the website showed the customer, per piece. Not a quote. */
@@ -90,7 +119,9 @@ export function quoteSummary(quote: QuoteRow) {
       approved:
         quote.final_total === null
           ? null
-          : { perPiece: quote.final_per_piece, setupFee: quote.final_setup_fee, otherCharges: quote.other_charges, total: quote.final_total },
+          : quote.final_items !== null && quote.final_items.length > 0
+            ? { items: quote.final_items.map(pricedLine), setupFee: quote.final_setup_fee, otherCharges: quote.other_charges, total: quote.final_total }
+            : { perPiece: quote.final_per_piece, setupFee: quote.final_setup_fee, otherCharges: quote.other_charges, total: quote.final_total },
     },
     paid: quote.status === "paid" ? { at: quote.paid_at, amount: quote.amount_paid } : null,
     notes: quote.agent_notes,
@@ -131,18 +162,19 @@ export interface NewAgentQuote {
   customerName: string;
   customerEmail: string;
   customerPhone: string | null;
-  item: { description: string; color: string | null; quantity: number };
+  /** One line is stored on the quote itself; two or more are stored as a list. */
+  items: QuoteLine[];
   neededBy: string | null;
   decorationMethod: string | null;
   placement: string | null;
   notes: string | null;
-  price: AgentPrice | null;
+  charges: { setupFee: number; otherCharges: number } | null;
 }
 
 export const priceSchema = z
   .object({
-    /** Dollars each. */
-    perPiece: z.number().min(0.01).max(10_000),
+    /** Dollars each, for a quote with one item. A quote with several items prices each item instead. */
+    perPiece: z.number().min(0.01).max(10_000).optional(),
     setupFee: z.number().min(0).max(10_000).default(0),
     /** Shipping, tax or anything else, in dollars. */
     otherCharges: z.number().min(0).max(100_000).default(0),
@@ -151,30 +183,54 @@ export const priceSchema = z
 
 export type AgentPrice = z.infer<typeof priceSchema>;
 
-/** Creates a request for the owner to review. No price is set. Returns false when that id already exists. */
+/** How a list of lines is stored: one line in the quote's own columns, several as a list. */
+function stored(items: QuoteLine[]) {
+  const [only] = items;
+  if (items.length === 1 && only) return { product: only.description, color: only.color, quantity: only.quantity, perPiece: only.perPiece, lineItems: null };
+  const summary = summarize(items);
+  return { product: summary.product, color: null, quantity: summary.quantity, perPiece: null, lineItems: JSON.stringify(items) };
+}
+
+/** Creates a request for the owner to review. Returns false when that id already exists. */
 export async function createAgentQuote(quote: NewAgentQuote): Promise<boolean> {
+  const shape = stored(quote.items);
   const result = await (await pool()).query(
     `INSERT INTO quotes (id, status, source, customer_name, customer_email, customer_phone, product, garment_color, quantity,
                          requested_date, decoration_method, placement, agent_notes, transcript,
-                         proposed_per_piece, proposed_setup_fee, proposed_other_charges)
-     VALUES ($1, 'awaiting-approval', 'agent', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, '[]'::jsonb, $12, $13, $14)
+                         proposed_per_piece, proposed_setup_fee, proposed_other_charges, line_items)
+     VALUES ($1, 'awaiting-approval', 'agent', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, '[]'::jsonb, $12, $13, $14, $15::jsonb)
      ON CONFLICT (id) DO NOTHING`,
     [
       quote.id,
       quote.customerName,
       quote.customerEmail,
       quote.customerPhone,
-      quote.item.description,
-      quote.item.color,
-      quote.item.quantity,
+      shape.product,
+      shape.color,
+      shape.quantity,
       quote.neededBy,
       quote.decorationMethod,
       quote.placement,
       quote.notes,
-      quote.price?.perPiece ?? null,
-      quote.price?.setupFee ?? null,
-      quote.price?.otherCharges ?? null,
+      shape.perPiece,
+      quote.charges?.setupFee ?? null,
+      quote.charges?.otherCharges ?? null,
+      shape.lineItems,
     ],
+  );
+  return result.rowCount === 1;
+}
+
+/**
+ * Replaces the items on a quote the assistant created and the owner has not decided yet. Returns false
+ * otherwise. Quotes from the website chat keep the item the customer described.
+ */
+export async function setAgentItems(id: string, items: QuoteLine[]): Promise<boolean> {
+  const shape = stored(items);
+  const result = await (await pool()).query(
+    `UPDATE quotes SET product = $2, garment_color = $3, quantity = $4, proposed_per_piece = $5, line_items = $6::jsonb, updated_at = now()
+      WHERE id = $1 AND source = 'agent' AND status = 'awaiting-approval'`,
+    [id, shape.product, shape.color, shape.quantity, shape.perPiece, shape.lineItems],
   );
   return result.rowCount === 1;
 }
@@ -185,12 +241,14 @@ export async function setAgentNotes(id: string, notes: string | null): Promise<v
 }
 
 /**
- * Saves the assistant's price on a quote nobody has decided yet. Null clears it. Returns false when the
- * quote is already approved, paid or rejected: that price is the owner's and is not touched.
+ * Saves the assistant's price on a quote nobody has decided yet. Null clears it. On a quote with several
+ * items only the setup fee and other charges are saved here: each line's price lives on the line.
+ * Returns false when the quote is already approved, paid or rejected: that price is the owner's.
  */
-export async function setAgentPrice(id: string, price: AgentPrice | null): Promise<boolean> {
+export async function setAgentPrice(id: string, price: { perPiece?: number | undefined; setupFee: number; otherCharges: number } | null): Promise<boolean> {
   const result = await (await pool()).query(
-    `UPDATE quotes SET proposed_per_piece = $2, proposed_setup_fee = $3, proposed_other_charges = $4, updated_at = now()
+    `UPDATE quotes SET proposed_per_piece = CASE WHEN line_items IS NULL THEN $2::double precision ELSE NULL END,
+            proposed_setup_fee = $3, proposed_other_charges = $4, updated_at = now()
       WHERE id = $1 AND status IN ('in-progress', 'awaiting-approval')`,
     [id, price?.perPiece ?? null, price?.setupFee ?? null, price?.otherCharges ?? null],
   );
@@ -309,4 +367,55 @@ export async function setArtwork(id: string, path: string | null): Promise<boole
     [id, path],
   );
   return result.rowCount === 1;
+}
+
+// ---------------------------------------------------------------------------
+// Items sent by the assistant
+// ---------------------------------------------------------------------------
+
+const itemText = (max: number) => z.string().trim().min(1).max(max);
+
+export const itemsSchema = z
+  .array(
+    z
+      .object({
+        description: itemText(120),
+        quantity: z.number().int().min(1).max(100_000),
+        color: itemText(40).optional(),
+        /** Dollars each, zero or more. Needed on every item when there are two or more. */
+        perPiece: z.number().min(0).max(10_000).optional(),
+      })
+      .strict(),
+  )
+  .min(1, "At least one item is needed.")
+  .max(MAX_LINES, `A quote holds at most ${MAX_LINES} items.`);
+
+/**
+ * Checks the items and price sent together, and returns them ready to store, or an error message.
+ * One item: priced by its own perPiece or by price.perPiece (not both, unless equal).
+ * Several items: every item needs perPiece, and price may only carry setupFee and otherCharges.
+ */
+export function readItems(
+  items: z.infer<typeof itemsSchema>,
+  price: AgentPrice | null | undefined,
+): { lines: QuoteLine[]; charges: { setupFee: number; otherCharges: number } | null } | string {
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  const charges = price ? { setupFee: cents(price.setupFee), otherCharges: cents(price.otherCharges) } : null;
+  const [only] = items;
+  if (items.length === 1 && only) {
+    if (only.perPiece !== undefined && price?.perPiece !== undefined && cents(only.perPiece) !== cents(price.perPiece)) {
+      return "items.0.perPiece and price.perPiece disagree. Send one of them.";
+    }
+    const perPiece = only.perPiece ?? price?.perPiece;
+    if (perPiece === undefined && price) return "price.perPiece: a price needs perPiece.";
+    if (perPiece !== undefined && perPiece < 0.01) return "perPiece must be at least 0.01 on a quote with one item.";
+    return { lines: [{ description: only.description, color: only.color ?? null, quantity: only.quantity, perPiece: perPiece === undefined ? null : cents(perPiece) }], charges: perPiece === undefined ? null : (charges ?? { setupFee: 0, otherCharges: 0 }) };
+  }
+  if (price?.perPiece !== undefined) return "price.perPiece: with several items, put perPiece on each item instead.";
+  const lines: QuoteLine[] = [];
+  for (const [index, item] of items.entries()) {
+    if (item.perPiece === undefined) return `items.${index}.perPiece: every item needs a perPiece price when a quote has several items.`;
+    lines.push({ description: item.description, color: item.color ?? null, quantity: item.quantity, perPiece: cents(item.perPiece) });
+  }
+  return { lines, charges: charges ?? { setupFee: 0, otherCharges: 0 } };
 }

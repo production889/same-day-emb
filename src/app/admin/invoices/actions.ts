@@ -47,8 +47,8 @@ export async function createInvoiceFromQuoteAction(formData: FormData): Promise<
   if (quote === null || quote.status !== "approved" || quote.final_total === null) redirect(`/admin/quotes/${id.data}?error=invoice-state`);
 
   const lines = checkoutLineItems(quote);
-  const items: InvoiceItem[] = lines.map((line, index) => ({
-    kind: index === 0 && quote.final_per_piece !== null ? "item" : line.name === "Setup fee" ? "setup" : "shipping",
+  const items: InvoiceItem[] = lines.map((line) => ({
+    kind: line.kind,
     description: line.name,
     style: null,
     quantity: line.quantity,

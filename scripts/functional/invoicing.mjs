@@ -402,12 +402,12 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
   await runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId });
-  await runAgentApiChecks({ origin, check, page, submit, one, walkInId });
+  await runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns });
 }
 
 const AGENT_KEY = "functional-test-agent-key-not-real-0000";
 
-async function runAgentApiChecks({ origin, check, page, submit, one, walkInId }) {
+async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns }) {
   const call = async (method, path, body, key = AGENT_KEY) => {
     const response = await fetch(`${origin}${path}`, {
       method,
@@ -549,6 +549,108 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId })
   check("once the owner has approved, the assistant cannot swap or remove the artwork", lateArtwork.status === 409 && (await one("SELECT artwork_path FROM quotes WHERE id = $1", [id])).artwork_path === imagePath);
   const deletedUpload = await fetch(imageUrl, { method: "DELETE", headers: { authorization: `Bearer ${AGENT_KEY}` } });
   check("an upload cannot be deleted", deletedUpload.status === 405 && (await fetch(imageUrl)).status === 200);
+
+  // --- Several items on one quote -----------------------------------------------------------------
+  const multi = "3d6b9f04-2c1e-4a87-8f53-b0e4d7a6c912";
+  await one("DELETE FROM quotes WHERE id = $1", [multi]);
+  const twoItems = [
+    { description: "Yupoong Flexfit caps", color: "black", quantity: 12, perPiece: 14.5 },
+    { description: "New Era snapbacks", quantity: 12, perPiece: 22 },
+  ];
+  const job = { id: multi, customerName: "Casey Tran", customerEmail: "casey@example.test", items: twoItems, price: { setupFee: 30 }, neededBy: "2026-12-20" };
+  const madeMulti = await call("POST", "/api/quotes", job);
+  const multiRow = await one("SELECT status, product, quantity, garment_color, line_items, proposed_per_piece, proposed_setup_fee, final_total, final_items FROM quotes WHERE id = $1", [multi]);
+  check(
+    "POST /api/quotes with two items makes one quote with two lines, awaiting approval",
+    madeMulti.status === 201 && multiRow.status === "awaiting-approval" && multiRow.line_items.length === 2 && multiRow.quantity === 24 && multiRow.product === "black Yupoong Flexfit caps and New Era snapbacks" && multiRow.final_total === null && multiRow.final_items === null && (await one("SELECT count(*)::int AS n FROM quotes WHERE customer_email = 'casey@example.test'")).n === 1,
+    JSON.stringify(madeMulti.data).slice(0, 300),
+  );
+  const gotMulti = await call("GET", `/api/quotes/${multi}`);
+  const gotItems = gotMulti.data?.quote?.items ?? [];
+  check(
+    "GET shows both lines with their own prices and the correct total",
+    gotItems.length === 2 && gotItems[0].perPiece === 14.5 && gotItems[0].lineTotal === 174 && gotItems[1].perPiece === 22 && gotItems[1].lineTotal === 264 && gotMulti.data.quote.price.pricedByAssistant.total === 468 && gotMulti.data.quote.price.pricedByAssistant.setupFee === 30 && gotMulti.data.quote.price.approved === null,
+    JSON.stringify(gotMulti.data?.quote?.price),
+  );
+  const badItems = await Promise.all([
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { description: "snapbacks", quantity: 12 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], quantity: 1.5 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], quantity: 0 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], perPiece: -1 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], description: "" }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, price: { perPiece: 5 } }),
+  ]);
+  check(
+    "no items, or an item without a description, a whole positive quantity or a price, is a JSON 400 and saves nothing",
+    badItems.every((result) => result.status === 400 && result.isJson) && (await one("SELECT count(*)::int AS n FROM quotes WHERE customer_email = 'casey@example.test'")).n === 1,
+    JSON.stringify(badItems.map((result) => result.status)),
+  );
+
+  const single = "9e4c1a70-6b2d-4f85-a3c9-7d0e5b8f1a26";
+  await one("DELETE FROM quotes WHERE id = $1", [single]);
+  const madeSingle = await call("POST", "/api/quotes", { id: single, customerName: "Sam Ortiz", customerEmail: "sam2@example.test", items: [{ description: "polos", color: "navy", quantity: 30 }], price: { perPiece: 19 } });
+  const singleRow = await one("SELECT line_items, product, quantity, proposed_per_piece FROM quotes WHERE id = $1", [single]);
+  check(
+    "a one-item quote is created and returned exactly as before",
+    madeSingle.status === 201 && JSON.stringify(madeSingle.data.quote.items) === JSON.stringify([{ description: "polos", color: "navy", quantity: 30 }]) && JSON.stringify(madeSingle.data.quote.price.pricedByAssistant) === JSON.stringify({ perPiece: 19, setupFee: 0, otherCharges: 0, total: 570 }) && singleRow.line_items === null && singleRow.product === "polos" && singleRow.proposed_per_piece === 19,
+    JSON.stringify(madeSingle.data?.quote?.price),
+  );
+
+  const three = await call("PATCH", `/api/quotes/${multi}`, { items: [{ ...twoItems[0], quantity: 24 }, twoItems[1], { description: "beanies", quantity: 6, perPiece: 9.99 }] });
+  check("PATCH can add a line and change another, and the total follows", three.status === 200 && three.data.quote.items.length === 3 && three.data.quote.price.pricedByAssistant.total === 24 * 14.5 + 264 + 59.94 + 30, JSON.stringify(three.data?.quote?.price?.pricedByAssistant));
+  const backToOne = await call("PATCH", `/api/quotes/${multi}`, { items: [twoItems[1]] });
+  check("PATCH can remove lines down to one", backToOne.status === 200 && backToOne.data.quote.items.length === 1 && backToOne.data.quote.price.pricedByAssistant.total === 294 && (await one("SELECT line_items FROM quotes WHERE id = $1", [multi])).line_items === null);
+  await call("PATCH", `/api/quotes/${multi}`, { items: twoItems });
+  const chatId = "1b7d3e96-4a05-4c2f-9e68-a3f5c0d2b741";
+  await one("DELETE FROM quotes WHERE id = $1", [chatId]);
+  await one("INSERT INTO quotes (id, status, customer_name, customer_email, product, quantity) VALUES ($1, 'awaiting-approval', 'Chat Customer', 'chat@example.test', 'hoodies', 15)", [chatId]);
+  const chatQuote = await one("SELECT id, product, quantity FROM quotes WHERE id = $1", [chatId]);
+  const foreign = await call("PATCH", `/api/quotes/${chatQuote.id}`, { items: twoItems });
+  const chatAfter = await one("SELECT product, quantity, line_items FROM quotes WHERE id = $1", [chatQuote.id]);
+  check("quotes that came from the website chat keep their items", foreign.status === 409 && chatAfter.product === chatQuote.product && chatAfter.quantity === chatQuote.quantity && chatAfter.line_items === null);
+
+  const multiPage = (await page(`/admin/quotes/${multi}`)).replace(/<!-- -->/g, "");
+  check(
+    "the owner's page lists every line, each with its own price box filled in",
+    multiPage.includes("12 × black Yupoong Flexfit caps") && multiPage.includes("12 × New Era snapbacks") && /name="linePrice_0"[^>]*value="14.50"/.test(multiPage) && /name="linePrice_1"[^>]*value="22.00"/.test(multiPage) && !multiPage.includes('name="perPiece"'),
+  );
+  await submit(`/admin/quotes/${multi}`, 'id="approve-form"', { linePrice_1: "21" });
+  const approvedMulti = await one("SELECT status, final_total, final_per_piece, final_items, final_setup_fee, public_token FROM quotes WHERE id = $1", [multi]);
+  check(
+    "the owner approves each line's price, and the total is the sum of the lines plus setup",
+    approvedMulti.status === "approved" && Number(approvedMulti.final_total) === 174 + 252 + 30 && approvedMulti.final_per_piece === null && approvedMulti.final_items.length === 2 && approvedMulti.final_items[1].perPiece === 21,
+    JSON.stringify(approvedMulti),
+  );
+  const multiCustomer = (await fetch(`${origin}/q/${approvedMulti.public_token}`).then((response) => response.text())).replace(/<!-- -->/g, "");
+  check(
+    "the customer's quote page lists every line and the total",
+    multiCustomer.includes("12 × black Yupoong Flexfit caps at $14.50 each") && multiCustomer.includes("12 × New Era snapbacks at $21.00 each") && multiCustomer.includes("$456.00"),
+  );
+  const multiEmail = standIns.emails.findLast((email) => email.to?.[0] === "casey@example.test");
+  check("the quote email lists every line", multiEmail?.text?.includes("12 x black Yupoong Flexfit caps: $14.50 each") && multiEmail.text.includes("12 x New Era snapbacks: $21.00 each") && multiEmail.text.includes("Total: $456.00"), String(multiEmail?.text).slice(0, 300));
+  const lateItems = await call("PATCH", `/api/quotes/${multi}`, { items: [twoItems[0]] });
+  check("once approved, the assistant cannot change the items", lateItems.status === 409 && (await one("SELECT final_items FROM quotes WHERE id = $1", [multi])).final_items.length === 2);
+  const multiLink = await call("POST", `/api/quotes/${multi}/payment-link`);
+  check("the payment link is for the full total of all lines", multiLink.status === 200 && multiLink.data.total === 456);
+
+  await submit(`/admin/quotes/${multi}`, "Send payment link to customer");
+  const checkoutsBefore = standIns.checkouts.size;
+  await fetch(`${origin}/q/${approvedMulti.public_token}/pay`, { redirect: "manual" });
+  const checkout = [...standIns.checkouts.values()].at(-1);
+  const names = [0, 1, 2].map((index) => checkout?.params.get(`line_items[${index}][price_data][product_data][name]`));
+  check(
+    "Stripe Checkout charges one line per item, adding up to the approved total",
+    standIns.checkouts.size === checkoutsBefore + 1 && checkout.amount === 45600 && names[0] === "black Yupoong Flexfit caps" && names[1] === "New Era snapbacks" && names[2] === "Setup fee",
+    JSON.stringify({ names, amount: checkout?.amount }),
+  );
+  const invoiceMade = await submit(`/admin/quotes/${multi}`, "Create invoice");
+  const invoiceRow = await one("SELECT items FROM invoices WHERE quote_id = $1", [multi]);
+  check(
+    "an invoice made from the quote lists every line with its quantity and price, and adds up to the same total",
+    invoiceMade.location?.includes("/admin/invoices/") && invoiceRow.items.length === 3 && invoiceRow.items[0].kind === "item" && invoiceRow.items[0].quantity === 12 && invoiceRow.items[0].unitCents === 1450 && invoiceRow.items[1].kind === "item" && invoiceRow.items[1].unitCents === 2100 && invoiceRow.items[2].kind === "setup" && invoiceRow.items.reduce((sum, item) => sum + item.unitCents * item.quantity, 0) === 45600,
+    JSON.stringify(invoiceRow?.items),
+  );
 
   const deleted = await call("DELETE", `/api/quotes/${id}`);
   const deletedOrder = await call("DELETE", `/api/orders/${walkInId}`);

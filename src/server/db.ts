@@ -1,5 +1,7 @@
 import "server-only";
 
+import type { ApprovedLine, QuoteLine } from "@/domain/quote-lines";
+
 import { Pool } from "pg";
 
 import type { PriceEstimate } from "@/domain/pricing";
@@ -91,6 +93,10 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_setup_fee DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_other_charges DOUBLE PRECISION;
 -- The path of the artwork image the assistant attached (/api/uploads/<id>/<name>). Null for none.
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS artwork_path TEXT;
+-- Only on a quote with two or more items (see src/domain/quote-lines.ts): the lines as requested and
+-- priced by the assistant, and the lines as the owner approved them. Null on a one-item quote.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS line_items JSONB;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS final_items JSONB;
 -- Images uploaded through the agent API. Kept for good: nothing deletes them, so their links never expire.
 CREATE TABLE IF NOT EXISTS uploads (
   id UUID PRIMARY KEY,
@@ -546,6 +552,10 @@ export interface QuoteRow {
   proposed_other_charges: number | null;
   /** Path on this site of the artwork image the assistant attached. Null for none. */
   artwork_path: string | null;
+  /** Set only on a quote with two or more items: the requested lines, with the assistant's prices. */
+  line_items: QuoteLine[] | null;
+  /** Set only on a quote with two or more items: the lines as the owner approved them. */
+  final_items: ApprovedLine[] | null;
 }
 
 export interface BillingDetails {
@@ -590,7 +600,7 @@ const QUOTE_COLUMNS = `
   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
   to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS decided_at,
   to_char(notified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS notified_at,
-  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges, artwork_path
+  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges, artwork_path, line_items, final_items
 `;
 
 export async function listQuotes(status: QuoteStatus): Promise<QuoteRow[]> {
@@ -659,9 +669,28 @@ export async function approveQuote(id: string, price: ApprovalPrice, publicToken
             final_per_piece = $2::numeric, final_setup_fee = $3::numeric, other_charges = $4::numeric,
             final_total = round(($2::numeric * coalesce(quantity, 0) + $3::numeric + $4::numeric), 2),
             public_token = $5
-      WHERE id = $1 AND status = 'awaiting-approval'
+      WHERE id = $1 AND status = 'awaiting-approval' AND line_items IS NULL
       RETURNING ${QUOTE_COLUMNS}`,
     [id, price.perPiece, price.setupFee, price.otherCharges, publicToken],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Approves a quote that has several items, each at the price the owner set for it. */
+export async function approveQuoteItems(
+  id: string,
+  lines: ApprovedLine[],
+  charges: { setupFee: number; otherCharges: number },
+  total: number,
+  publicToken: string,
+): Promise<QuoteRow | null> {
+  const result = await (await pool()).query<QuoteRow>(
+    `UPDATE quotes SET status = 'approved', decided_at = now(), updated_at = now(),
+            final_per_piece = NULL, final_items = $2::jsonb, final_setup_fee = $3::numeric, other_charges = $4::numeric,
+            final_total = $5::numeric, public_token = $6
+      WHERE id = $1 AND status = 'awaiting-approval' AND line_items IS NOT NULL
+      RETURNING ${QUOTE_COLUMNS}`,
+    [id, JSON.stringify(lines), charges.setupFee, charges.otherCharges, total, publicToken],
   );
   return result.rows[0] ?? null;
 }

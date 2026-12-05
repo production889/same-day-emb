@@ -152,7 +152,9 @@ export async function sendCustomerQuoteEmail(quote: QuoteRow): Promise<boolean> 
     "Thanks for your request. Your quote from Same Day Embroidery is ready.",
     "",
     `Order: ${job}`,
-    `Price each: ${money(quote.final_per_piece)}`,
+    ...(quote.final_items !== null && quote.final_items.length > 0
+      ? quote.final_items.map((line) => `${line.quantity} x ${oneLine(line.description, "items")}: ${money(line.perPiece)} each`)
+      : [`Price each: ${money(quote.final_per_piece)}`]),
   ];
   if (quote.final_setup_fee) lines.push(`Setup fee: ${money(quote.final_setup_fee)}`);
   if (quote.other_charges) lines.push(`Shipping, tax and other charges: ${money(quote.other_charges)}`);
