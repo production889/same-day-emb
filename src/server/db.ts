@@ -89,6 +89,16 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS agent_notes TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_per_piece DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_setup_fee DOUBLE PRECISION;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_other_charges DOUBLE PRECISION;
+-- The path of the artwork image the assistant attached (/api/uploads/<id>/<name>). Null for none.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS artwork_path TEXT;
+-- Images uploaded through the agent API. Kept for good: nothing deletes them, so their links never expire.
+CREATE TABLE IF NOT EXISTS uploads (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  file_name TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  bytes BYTEA NOT NULL
+);
 CREATE TABLE IF NOT EXISTS quote_files (
   quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,
@@ -534,6 +544,8 @@ export interface QuoteRow {
   proposed_per_piece: number | null;
   proposed_setup_fee: number | null;
   proposed_other_charges: number | null;
+  /** Path on this site of the artwork image the assistant attached. Null for none. */
+  artwork_path: string | null;
 }
 
 export interface BillingDetails {
@@ -578,7 +590,7 @@ const QUOTE_COLUMNS = `
   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
   to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS decided_at,
   to_char(notified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS notified_at,
-  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges
+  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges, artwork_path
 `;
 
 export async function listQuotes(status: QuoteStatus): Promise<QuoteRow[]> {

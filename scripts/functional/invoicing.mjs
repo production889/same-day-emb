@@ -402,12 +402,12 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
   await runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId });
-  await runAgentApiChecks({ origin, check, page, one, walkInId });
+  await runAgentApiChecks({ origin, check, page, submit, one, walkInId });
 }
 
 const AGENT_KEY = "functional-test-agent-key-not-real-0000";
 
-async function runAgentApiChecks({ origin, check, page, one, walkInId }) {
+async function runAgentApiChecks({ origin, check, page, submit, one, walkInId }) {
   const call = async (method, path, body, key = AGENT_KEY) => {
     const response = await fetch(`${origin}${path}`, {
       method,
@@ -500,6 +500,55 @@ async function runAgentApiChecks({ origin, check, page, one, walkInId }) {
   const order = await call("GET", `/api/orders/${walkInId}`);
   check("GET /api/orders/:id returns the full order", order.status === 200 && order.data.order.payment.paidOutsideStripe === "Cash: receipt 12" && order.data.order.payment.amountPaid === 120);
   check("an unknown order is a JSON 404", (await call("GET", "/api/orders/00000000-0000-4000-8000-000000000000")).data?.error?.code === "not_found");
+
+  // --- Image uploads ----------------------------------------------------------------------------
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2000, 7)]);
+  const upload = async (bytes, name, type, key = AGENT_KEY) => {
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type }), name);
+    const response = await fetch(`${origin}/api/uploads`, { method: "POST", headers: key ? { authorization: `Bearer ${key}` } : {}, body: form });
+    return { status: response.status, data: await response.json().catch(() => null) };
+  };
+  check("an upload without the key is refused", (await upload(png, "hats.png", "image/png", "")).status === 401 && (await one("SELECT count(*)::int AS n FROM uploads WHERE file_name = 'hats.png'")).n === 0);
+  const uploaded = await upload(png, "Hats Mockup (final).png", "image/png");
+  const imageUrl = uploaded.data?.url ?? "";
+  check("POST /api/uploads stores an image and returns its address, keeping a readable name", uploaded.status === 201 && imageUrl.startsWith(`${origin}/api/uploads/`) && imageUrl.endsWith("/Hats-Mockup-final.png"), JSON.stringify(uploaded.data));
+  const served = await fetch(imageUrl);
+  check(
+    "the image is served to anyone with its address, exactly as uploaded",
+    served.status === 200 && served.headers.get("content-type") === "image/png" && served.headers.get("x-content-type-options") === "nosniff" && Buffer.from(await served.arrayBuffer()).equals(png),
+  );
+  const fake = await upload(Buffer.from("<script>alert(1)</script>"), "logo.png", "image/png");
+  const svg = await upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), "logo.svg", "image/svg+xml");
+  check("a file that is not really a PNG, JPG or WebP is refused with a JSON 400", fake.status === 400 && fake.data?.error?.code === "not_an_image" && svg.status === 400);
+  const huge = await upload(Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)]), "huge.png", "image/png");
+  check("an image over the size limit is refused with a JSON 413", huge.status === 413 && huge.data?.error?.code === "too_large");
+
+  const attached = await call("PATCH", `/api/quotes/${id}`, { decoration: { artwork: imageUrl } });
+  check(
+    "PATCH attaches the uploaded image as the quote's artwork and keeps its price and notes",
+    attached.status === 200 && attached.data.quote.decoration.artwork === imageUrl && attached.data.quote.price.pricedByAssistant.perPiece === 21.5 && attached.data.quote.notes.startsWith("Repeat customer") && "method" in attached.data.quote.decoration && "placement" in attached.data.quote.decoration,
+    JSON.stringify(attached.data?.quote?.decoration ?? attached.data),
+  );
+  const outside = await call("PATCH", `/api/quotes/${id}`, { decoration: { artwork: "https://example.com/tracker.png" } });
+  const madeUp = await call("PATCH", `/api/quotes/${id}`, { decoration: { artwork: `${origin}/api/uploads/00000000-0000-4000-8000-000000000000/x.png` } });
+  check("only an image uploaded here can be attached, never one on another site", outside.status === 400 && madeUp.status === 400 && (await call("GET", `/api/quotes/${id}`)).data.quote.decoration.artwork === imageUrl);
+  const imagePath = new URL(imageUrl).pathname;
+  check("the owner sees the artwork on the quote page", (await page(`/admin/quotes/${id}`)).includes(`src="${imagePath}"`));
+
+  // The owner approves (the form holds Jr's price); the customer's page then shows the artwork.
+  await submit(`/admin/quotes/${id}`, 'id="approve-form"');
+  const afterApproval = await one("SELECT status, final_total, public_token FROM quotes WHERE id = $1", [id]);
+  check("the owner approving with the form as filled in uses the assistant's price", afterApproval.status === "approved" && Number(afterApproval.final_total) === 816.25, JSON.stringify(afterApproval));
+  const customerPage = await fetch(`${origin}/q/${afterApproval.public_token}`).then((response) => response.text());
+  check("the customer's quote page shows the artwork", customerPage.includes(`src="${imagePath}"`) && customerPage.includes("Artwork for your order"));
+  const plain = await one("SELECT public_token FROM quotes WHERE status = 'approved' AND artwork_path IS NULL AND public_token IS NOT NULL LIMIT 1");
+  const plainPage = await fetch(`${origin}/q/${plain.public_token}`).then((response) => response.text());
+  check("a quote with no artwork shows no image or empty box", !plainPage.includes("Artwork for your order") && !plainPage.includes("/api/uploads/"));
+  const lateArtwork = await call("PATCH", `/api/quotes/${id}`, { decoration: { artwork: null } });
+  check("once the owner has approved, the assistant cannot swap or remove the artwork", lateArtwork.status === 409 && (await one("SELECT artwork_path FROM quotes WHERE id = $1", [id])).artwork_path === imagePath);
+  const deletedUpload = await fetch(imageUrl, { method: "DELETE", headers: { authorization: `Bearer ${AGENT_KEY}` } });
+  check("an upload cannot be deleted", deletedUpload.status === 405 && (await fetch(imageUrl)).status === 200);
 
   const deleted = await call("DELETE", `/api/quotes/${id}`);
   const deletedOrder = await call("DELETE", `/api/orders/${walkInId}`);
