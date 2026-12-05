@@ -73,5 +73,7 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     TWILIO_FROM_NUMBER: "+18005550100",
     TWILIO_BASE_URL: standInOrigin,
     OWNER_ALERT_PHONE: "+19095550199",
+    // The assistant's API key: made up, for the tests only.
+    JR_API_KEY: "functional-test-agent-key-not-real-0000",
   };
 }

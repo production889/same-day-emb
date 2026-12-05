@@ -402,6 +402,108 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
   await runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId });
+  await runAgentApiChecks({ origin, check, page, one, walkInId });
+}
+
+const AGENT_KEY = "functional-test-agent-key-not-real-0000";
+
+async function runAgentApiChecks({ origin, check, page, one, walkInId }) {
+  const call = async (method, path, body, key = AGENT_KEY) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: "manual",
+    });
+    const type = response.headers.get("content-type") ?? "";
+    return { status: response.status, isJson: type.includes("application/json"), data: type.includes("application/json") ? await response.json() : null };
+  };
+
+  const noKey = await call("GET", "/api/quotes", null, "");
+  const wrongKey = await call("GET", "/api/quotes", null, "functional-test-agent-key-not-real-0001");
+  check("the API refuses a call with no key or a wrong key, with a JSON error", noKey.status === 401 && wrongKey.status === 401 && noKey.isJson && wrongKey.data?.error?.code === "unauthorized");
+  check("the API key does not open the back office", (await fetch(`${origin}/admin`, { headers: { authorization: `Bearer ${AGENT_KEY}` }, redirect: "manual" })).status !== 200);
+
+  const list = await call("GET", "/api/quotes?limit=5");
+  const first = list.data?.quotes?.[0];
+  check(
+    "GET /api/quotes lists quotes newest first with customer, items, status, needed-by and price",
+    list.status === 200 && list.data.quotes.length >= 2 && list.data.quotes.length <= 5 && first.customer && Array.isArray(first.items) && first.status && "neededBy" in first && "approved" in first.price &&
+      list.data.quotes.every((quote, index, all) => index === 0 || all[index - 1].createdAt >= quote.createdAt),
+    JSON.stringify(first ?? list.data).slice(0, 300),
+  );
+  check("the list holds no secrets or payment tokens", !/public_token|stripe_session|password|sk_|whsec/i.test(JSON.stringify(list.data)));
+  check("a bad status filter is a JSON 400", (await call("GET", "/api/quotes?status=everything")).status === 400);
+
+  const id = "7a1f0c52-3b8e-4d6a-9c41-5e2b7f90a1d3";
+  // The test database is kept between local runs, so clear the quote this test creates.
+  await one("DELETE FROM quotes WHERE id = $1", [id]);
+  const newQuote = { id, customerName: "Jordan Lee", customerEmail: "Jordan@Example.test", items: [{ description: "polos", color: "navy", quantity: 36 }], neededBy: "2026-12-18", notes: "Asked by phone." };
+  const created = await call("POST", "/api/quotes", newQuote);
+  const row = await one("SELECT status, source, customer_email, product, quantity, requested_date, final_total, per_piece_low, public_token FROM quotes WHERE id = $1", [id]);
+  check(
+    "POST /api/quotes creates a request awaiting the owner's approval, with no price",
+    created.status === 201 && created.data.quote.id === id && row.status === "awaiting-approval" && row.source === "agent" && row.customer_email === "jordan@example.test" && row.quantity === 36 && row.final_total === null && row.per_piece_low === null && row.public_token === null,
+    JSON.stringify(row),
+  );
+  check("sending the same create again makes no second quote", (await call("POST", "/api/quotes", newQuote)).status === 409 && (await one("SELECT count(*)::int AS n FROM quotes WHERE customer_email = 'jordan@example.test'")).n === 1);
+  const bad = await call("POST", "/api/quotes", { customerName: "X", customerEmail: "not-an-email", items: [] });
+  const extra = await call("POST", "/api/quotes", { ...newQuote, id: undefined, status: "approved", finalTotal: 1 });
+  check("a create with bad or extra fields (such as a status or a total) is a JSON 400 and saves nothing", bad.status === 400 && bad.isJson && extra.status === 400 && (await one("SELECT count(*)::int AS n FROM quotes WHERE customer_email = 'jordan@example.test'")).n === 1);
+
+  const detail = await call("GET", `/api/quotes/${id}`);
+  check("GET /api/quotes/:id returns the full quote", detail.status === 200 && detail.data.quote.customer.name === "Jordan Lee" && detail.data.quote.notes === "Asked by phone." && Array.isArray(detail.data.quote.conversation));
+  check("an unknown or malformed id is a JSON 404", (await call("GET", "/api/quotes/00000000-0000-4000-8000-000000000000")).status === 404 && (await call("GET", "/api/quotes/not-an-id")).data?.error?.code === "not_found");
+
+  const patched = await call("PATCH", `/api/quotes/${id}`, { notes: "Repeat customer. Wants left chest logo.", price: { perPiece: 21.5, setupFee: 30, otherCharges: 12.25 } });
+  const afterPatch = await one("SELECT status, agent_notes, proposed_per_piece, proposed_setup_fee, final_per_piece, final_total, public_token FROM quotes WHERE id = $1", [id]);
+  check(
+    "the assistant can price a quote, and that alone does not approve it or make it payable",
+    patched.status === 200 && patched.data.quote.price.pricedByAssistant.total === 816.25 && patched.data.quote.price.approved === null && afterPatch.proposed_per_piece === 21.5 && afterPatch.proposed_setup_fee === 30 && afterPatch.status === "awaiting-approval" && afterPatch.final_total === null && afterPatch.final_per_piece === null && afterPatch.public_token === null,
+    JSON.stringify(patched.data?.quote?.price ?? patched.data),
+  );
+  const approveTry = await call("PATCH", `/api/quotes/${id}`, { status: "approved" });
+  const badPrice = await call("PATCH", `/api/quotes/${id}`, { price: { perPiece: -1 } });
+  const unchanged = await one("SELECT status, proposed_per_piece, final_total FROM quotes WHERE id = $1", [id]);
+  check(
+    "the assistant cannot approve, reject or send a quote, and such a call changes nothing",
+    approveTry.status === 403 && approveTry.data.error.code === "needs_a_person" && badPrice.status === 400 && unchanged.status === "awaiting-approval" && unchanged.final_total === null && unchanged.proposed_per_piece === 21.5,
+  );
+  check("there is no payment link while the quote is only priced", (await call("POST", `/api/quotes/${id}/payment-link`)).status === 409);
+  const ownerPage = (await page(`/admin/quotes/${id}`)).replace(/<!-- -->/g, "");
+  check(
+    "the owner sees the assistant's price, filled in on the approval form",
+    ownerPage.includes("Jr priced this at $21.50 each") && ownerPage.includes("total $816.25") && /name="perPiece"[^>]*value="21.50"/.test(ownerPage) && /name="setupFee"[^>]*value="30.00"/.test(ownerPage) && /name="otherCharges"[^>]*value="12.25"/.test(ownerPage),
+  );
+  const priced = "5c9e2d17-8a40-4f3b-b6d2-1e7a90c4f8b6";
+  await one("DELETE FROM quotes WHERE id = $1", [priced]);
+  const createdPriced = await call("POST", "/api/quotes", { ...newQuote, id: priced, customerEmail: "jordan2@example.test", price: { perPiece: 18 } });
+  check("a quote can be created already priced, still awaiting approval", createdPriced.status === 201 && createdPriced.data.quote.status === "awaiting-approval" && createdPriced.data.quote.price.pricedByAssistant.total === 648 && createdPriced.data.quote.price.approved === null);
+  const locked = await one("SELECT id, final_total FROM quotes WHERE status = 'approved' AND customer_name = 'Ana Ruiz' LIMIT 1");
+  const lateReprice = await call("PATCH", `/api/quotes/${locked.id}`, { price: { perPiece: 1 } });
+  check("once the owner has approved, the assistant cannot change the price", lateReprice.status === 409 && Number((await one("SELECT final_total FROM quotes WHERE id = $1", [locked.id])).final_total) === Number(locked.final_total) && (await one("SELECT proposed_per_piece FROM quotes WHERE id = $1", [locked.id])).proposed_per_piece === null);
+
+  const early = await call("POST", `/api/quotes/${id}/payment-link`);
+  check("there is no payment link for a quote nobody has approved", early.status === 409 && early.data.error.code === "not_approved");
+  const approved = await one("SELECT id, public_token, final_total FROM quotes WHERE status = 'approved' AND payment_link_sent_at IS NOT NULL AND customer_name = 'Ana Ruiz'");
+  const link = await call("POST", `/api/quotes/${approved.id}/payment-link`);
+  check(
+    "an approved quote's payment link is returned with its approved total",
+    link.status === 200 && link.data.url.endsWith(`/q/${approved.public_token}/pay`) && link.data.total === Number(approved.final_total) && link.data.active === true,
+    JSON.stringify(link.data),
+  );
+  check("asking for the link does not change the quote", (await one("SELECT status FROM quotes WHERE id = $1", [approved.id])).status === "approved");
+
+  const orders = await call("GET", "/api/orders");
+  const walkIn = orders.data?.orders?.find((order) => order.id === walkInId);
+  check("GET /api/orders lists orders with customer, items, total and payment status", orders.status === 200 && walkIn?.paymentStatus === "paid" && walkIn.total === 120 && walkIn.items[0].description === "black tees", JSON.stringify(walkIn ?? null).slice(0, 300));
+  const order = await call("GET", `/api/orders/${walkInId}`);
+  check("GET /api/orders/:id returns the full order", order.status === 200 && order.data.order.payment.paidOutsideStripe === "Cash: receipt 12" && order.data.order.payment.amountPaid === 120);
+  check("an unknown order is a JSON 404", (await call("GET", "/api/orders/00000000-0000-4000-8000-000000000000")).data?.error?.code === "not_found");
+
+  const deleted = await call("DELETE", `/api/quotes/${id}`);
+  const deletedOrder = await call("DELETE", `/api/orders/${walkInId}`);
+  check("nothing can be deleted through the API", deleted.status === 405 && deletedOrder.status === 405 && (await one("SELECT count(*)::int AS n FROM quotes WHERE id = $1", [id])).n === 1);
 }
 
 const OWNER = "+19095550199";
