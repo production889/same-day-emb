@@ -2,6 +2,8 @@ import "server-only";
 
 import { createHash, timingSafeEqual } from "node:crypto";
 
+import { z } from "zod";
+
 import { totals } from "@/domain/invoice";
 
 import { isOverRateLimit, pool, type QuoteRow, type QuoteStatus } from "./db";
@@ -14,9 +16,9 @@ import { clientKey } from "./rate-limit";
  * The assistant holds one key (JR_API_KEY, sent as "Authorization: Bearer <key>"). The key reaches only
  * these routes: it is not a back office sign-in and nothing here deletes anything.
  *
- * The site's rules still hold for the assistant. It cannot set the price a customer pays, approve or
- * reject a quote, or make a quote payable: a person does those in the back office. It can read, create a
- * request for the owner to review, leave notes and suggest a price.
+ * The site's rules still hold for the assistant. It can read, create a request, leave notes and price a
+ * quote. It cannot approve or reject a quote, send it, or make it payable: a person does those in the
+ * back office, and the price only reaches a customer once that person approves it.
  */
 
 const MIN_KEY_LENGTH = 32;
@@ -59,6 +61,15 @@ export const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]
 // Quotes
 // ---------------------------------------------------------------------------
 
+/** The assistant's price with its total, or null when it has not priced the quote. */
+export function agentPrice(quote: QuoteRow): { perPiece: number; setupFee: number; otherCharges: number; total: number | null } | null {
+  if (quote.proposed_per_piece === null) return null;
+  const setupFee = quote.proposed_setup_fee ?? 0;
+  const otherCharges = quote.proposed_other_charges ?? 0;
+  const total = quote.quantity === null ? null : Math.round((quote.proposed_per_piece * quote.quantity + setupFee + otherCharges) * 100) / 100;
+  return { perPiece: quote.proposed_per_piece, setupFee, otherCharges, total };
+}
+
 export function quoteSummary(quote: QuoteRow) {
   return {
     id: quote.id,
@@ -72,8 +83,8 @@ export function quoteSummary(quote: QuoteRow) {
     price: {
       /** The starting estimate the website showed the customer, per piece. Not a quote. */
       estimatePerPiece: quote.per_piece_low === null ? null : { low: quote.per_piece_low, high: quote.per_piece_high },
-      /** The assistant's own suggestion. The owner may ignore it. */
-      proposedPerPiece: quote.proposed_per_piece,
+      /** The price the assistant set. It waits for the owner, who approves it or changes it. */
+      pricedByAssistant: agentPrice(quote),
       /** Set by the owner at approval. The only price a customer pays. */
       approved:
         quote.final_total === null
@@ -117,14 +128,28 @@ export interface NewAgentQuote {
   decorationMethod: string | null;
   placement: string | null;
   notes: string | null;
+  price: AgentPrice | null;
 }
+
+export const priceSchema = z
+  .object({
+    /** Dollars each. */
+    perPiece: z.number().min(0.01).max(10_000),
+    setupFee: z.number().min(0).max(10_000).default(0),
+    /** Shipping, tax or anything else, in dollars. */
+    otherCharges: z.number().min(0).max(100_000).default(0),
+  })
+  .strict();
+
+export type AgentPrice = z.infer<typeof priceSchema>;
 
 /** Creates a request for the owner to review. No price is set. Returns false when that id already exists. */
 export async function createAgentQuote(quote: NewAgentQuote): Promise<boolean> {
   const result = await (await pool()).query(
     `INSERT INTO quotes (id, status, source, customer_name, customer_email, customer_phone, product, garment_color, quantity,
-                         requested_date, decoration_method, placement, agent_notes, transcript)
-     VALUES ($1, 'awaiting-approval', 'agent', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, '[]'::jsonb)
+                         requested_date, decoration_method, placement, agent_notes, transcript,
+                         proposed_per_piece, proposed_setup_fee, proposed_other_charges)
+     VALUES ($1, 'awaiting-approval', 'agent', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, '[]'::jsonb, $12, $13, $14)
      ON CONFLICT (id) DO NOTHING`,
     [
       quote.id,
@@ -138,19 +163,28 @@ export async function createAgentQuote(quote: NewAgentQuote): Promise<boolean> {
       quote.decorationMethod,
       quote.placement,
       quote.notes,
+      quote.price?.perPiece ?? null,
+      quote.price?.setupFee ?? null,
+      quote.price?.otherCharges ?? null,
     ],
   );
   return result.rowCount === 1;
 }
 
-/** Saves the assistant's notes and suggested price. Undefined leaves a field as it is; null clears it. */
-export async function updateAgentFields(id: string, fields: { notes?: string | null; proposedPerPiece?: number | null }): Promise<boolean> {
+/** Saves the assistant's notes. Null clears them. */
+export async function setAgentNotes(id: string, notes: string | null): Promise<void> {
+  await (await pool()).query("UPDATE quotes SET agent_notes = $2, updated_at = now() WHERE id = $1", [id, notes]);
+}
+
+/**
+ * Saves the assistant's price on a quote nobody has decided yet. Null clears it. Returns false when the
+ * quote is already approved, paid or rejected: that price is the owner's and is not touched.
+ */
+export async function setAgentPrice(id: string, price: AgentPrice | null): Promise<boolean> {
   const result = await (await pool()).query(
-    `UPDATE quotes SET updated_at = now(),
-            agent_notes = CASE WHEN $2 THEN $3 ELSE agent_notes END,
-            proposed_per_piece = CASE WHEN $4 THEN $5 ELSE proposed_per_piece END
-      WHERE id = $1`,
-    [id, fields.notes !== undefined, fields.notes ?? null, fields.proposedPerPiece !== undefined, fields.proposedPerPiece ?? null],
+    `UPDATE quotes SET proposed_per_piece = $2, proposed_setup_fee = $3, proposed_other_charges = $4, updated_at = now()
+      WHERE id = $1 AND status IN ('in-progress', 'awaiting-approval')`,
+    [id, price?.perPiece ?? null, price?.setupFee ?? null, price?.otherCharges ?? null],
   );
   return result.rowCount === 1;
 }

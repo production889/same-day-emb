@@ -87,6 +87,8 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_accepted_at TIMESTAMPTZ;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS source TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS agent_notes TEXT;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_per_piece DOUBLE PRECISION;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_setup_fee DOUBLE PRECISION;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS proposed_other_charges DOUBLE PRECISION;
 CREATE TABLE IF NOT EXISTS quote_files (
   quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,
@@ -525,8 +527,13 @@ export interface QuoteRow {
   source: string | null;
   /** Notes the assistant left for the owner. */
   agent_notes: string | null;
-  /** A price each the assistant suggests. Only a suggestion: the owner sets the real price at approval. */
+  /**
+   * The price the assistant set, waiting for the owner. It fills in the approval form. A customer is
+   * only ever charged the final_ price the owner approves.
+   */
   proposed_per_piece: number | null;
+  proposed_setup_fee: number | null;
+  proposed_other_charges: number | null;
 }
 
 export interface BillingDetails {
@@ -571,7 +578,7 @@ const QUOTE_COLUMNS = `
   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
   to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS decided_at,
   to_char(notified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS notified_at,
-  source, agent_notes, proposed_per_piece
+  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges
 `;
 
 export async function listQuotes(status: QuoteStatus): Promise<QuoteRow[]> {

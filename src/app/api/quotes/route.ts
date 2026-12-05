@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
-import { apiError, createAgentQuote, handle, json, listQuoteIds, quoteDetail, quoteSummary } from "@/server/agent-api";
+import { apiError, createAgentQuote, handle, json, listQuoteIds, priceSchema, quoteDetail, quoteSummary } from "@/server/agent-api";
 import { QUOTE_STATUSES, claimOwnerNotification, getQuote, releaseOwnerNotification } from "@/server/db";
 import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
 
@@ -26,6 +26,8 @@ const createSchema = z
     decorationMethod: text(60).optional(),
     placement: text(120).optional(),
     notes: text(1000).optional(),
+    /** The assistant's price. It waits for the owner's approval. */
+    price: priceSchema.optional(),
   })
   .strict();
 
@@ -43,7 +45,7 @@ export async function GET(request: Request) {
   });
 }
 
-/** POST /api/quotes: creates a request that waits for the owner's approval. It carries no price. */
+/** POST /api/quotes: creates a request that waits for the owner's approval, with the assistant's price if it sent one. */
 export async function POST(request: Request) {
   return handle(request, async () => {
     const body = createSchema.safeParse(await request.json().catch(() => null));
@@ -61,6 +63,7 @@ export async function POST(request: Request) {
       decorationMethod: body.data.decorationMethod ?? null,
       placement: body.data.placement ?? null,
       notes: body.data.notes ?? null,
+      price: body.data.price ?? null,
     });
     if (!created) return apiError(409, "already_exists", "A quote with that id already exists.");
     const quote = await getQuote(id);

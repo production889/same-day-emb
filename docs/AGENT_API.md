@@ -17,8 +17,8 @@ office sign-in.
 | --- | --- |
 | `GET /api/quotes` | Quotes, newest first. `?status=` (awaiting-approval, in-progress, approved, paid, rejected), `?limit=` (default 50, most 200). |
 | `GET /api/quotes/:id` | One quote in full, with the customer's chat. |
-| `POST /api/quotes` | Creates a request **awaiting the owner's approval**, with no price. Body: `customerName`, `customerEmail`, `items` (one `{description, quantity, color?}`), optional `customerPhone`, `neededBy`, `decorationMethod`, `placement`, `notes`, and `id` (a UUID, so a retry cannot create it twice). The owner gets the usual new-quote email. |
-| `PATCH /api/quotes/:id` | Saves `notes` and/or `proposedPerPiece` (a suggested price each). |
+| `POST /api/quotes` | Creates a request **awaiting the owner's approval**. Body: `customerName`, `customerEmail`, `items` (one `{description, quantity, color?}`), optional `customerPhone`, `neededBy`, `decorationMethod`, `placement`, `notes`, `price`, and `id` (a UUID, so a retry cannot create it twice). The owner gets the usual new-quote email. |
+| `PATCH /api/quotes/:id` | Saves `notes` and/or `price`: `{perPiece, setupFee?, otherCharges?}` in dollars. Only while the quote is waiting for the owner. |
 | `POST /api/quotes/:id/payment-link` | Returns `{url, total, active}` for a quote a person approved. `active` is true once the owner has released the link. |
 | `GET /api/orders` | Orders (the back office's invoices) with customer, items, total and `paymentStatus`. |
 | `GET /api/orders/:id` | One order in full. |
@@ -28,11 +28,13 @@ Limit: 120 calls a minute.
 
 ## What the assistant cannot do, by design
 
-`AGENTS.md` says a person approves every quote before a customer can pay, and the AI never states a
-price. So through this API:
+The owner decided (2026-12-04) that the assistant may price a quote but not approve or send it.
+`AGENTS.md` says a person approves every quote before a customer can pay. So through this API:
 
-- `PATCH` with `status` or `price` is refused (403 `needs_a_person`). A suggested price is stored apart
-  from the real one and shown to the owner on the quote page as a suggestion.
+- The assistant's `price` is stored apart from the approved price. It fills in the owner's approval form
+  and shows on the quote page. The customer sees and pays only what the owner approves.
+- `PATCH` with `status` is refused (403 `needs_a_person`). A `price` on a quote that is already approved,
+  paid or rejected is refused (409 `already_decided`).
 - A payment link exists only after a person approved the quote, charges the approved total, and opens
   Stripe only after the owner released it. The API neither approves nor releases.
 - Nothing can be deleted. There is no access to the back office, passwords, Stripe keys or settings.

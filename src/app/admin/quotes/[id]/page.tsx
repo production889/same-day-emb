@@ -15,6 +15,7 @@ import { getInvoiceForQuote } from "@/server/invoice-db";
 import { isCustomerEmailConfigured } from "@/server/notify";
 import { syncPayment } from "@/server/payments";
 import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
+import { agentPrice } from "@/server/agent-api";
 import { isStripeConfigured } from "@/server/stripe";
 import { isTwilioConfigured, shopTextNumber } from "@/server/twilio";
 
@@ -93,6 +94,7 @@ export default async function AdminQuotePage({
 
   const { error, notice, text } = await searchParams;
   const textNotice = text ? TEXT_NOTICES[text] : undefined;
+  const jrPrice = agentPrice(quote);
   const textingOn = isTwilioConfigured();
   const customerPhone = dialable(quote.customer_phone);
   const message = error ? ERRORS[error] : undefined;
@@ -213,9 +215,15 @@ export default async function AdminQuotePage({
             {quote.source === "agent" || quote.agent_notes || quote.proposed_per_piece !== null ? (
               <div className="mt-4 rounded-xl border border-line p-4 text-sm">
                 <p className="font-semibold">From your assistant (Jr)</p>
-                {quote.source === "agent" ? <p className="mt-1 text-slate">Jr created this request. It has no price until you set one.</p> : null}
-                {quote.proposed_per_piece !== null ? (
-                  <p className="mt-1">Suggested price each: {money(quote.proposed_per_piece)}. Only a suggestion: the price you approve is the one that counts.</p>
+                {quote.source === "agent" ? <p className="mt-1 text-slate">Jr created this request.</p> : null}
+                {jrPrice !== null ? (
+                  <p className="mt-1">
+                    Jr priced this at {money(jrPrice.perPiece)} each, setup {money(jrPrice.setupFee)}, shipping and tax {money(jrPrice.otherCharges)}
+                    {jrPrice.total !== null ? `, total ${money(jrPrice.total)}` : ""}.{" "}
+                    {quote.status === "awaiting-approval" ? "It is filled in below. Change it if you like: nothing reaches the customer until you approve." : ""}
+                  </p>
+                ) : quote.status === "awaiting-approval" && quote.source === "agent" ? (
+                  <p className="mt-1 text-slate">Jr has not priced it yet.</p>
                 ) : null}
                 {quote.agent_notes ? <p className="mt-1 whitespace-pre-wrap">{quote.agent_notes}</p> : null}
               </div>
@@ -401,15 +409,15 @@ export default async function AdminQuotePage({
                   <input type="hidden" name="id" value={quote.id} />
                   <label className="flex flex-col gap-1.5 text-sm text-slate">
                     Price each (USD)
-                    <Input name="perPiece" type="number" inputMode="decimal" min="0.01" max="10000" step="0.01" required defaultValue={quote.per_piece_low?.toFixed(2) ?? ""} className={fieldClass} />
+                    <Input name="perPiece" type="number" inputMode="decimal" min="0.01" max="10000" step="0.01" required defaultValue={(jrPrice?.perPiece ?? quote.per_piece_low)?.toFixed(2) ?? ""} className={fieldClass} />
                   </label>
                   <label className="flex flex-col gap-1.5 text-sm text-slate">
                     Setup fee (USD)
-                    <Input name="setupFee" type="number" inputMode="decimal" min="0" max="10000" step="0.01" required defaultValue={(quote.setup_fee ?? 0).toFixed(2)} className={fieldClass} />
+                    <Input name="setupFee" type="number" inputMode="decimal" min="0" max="10000" step="0.01" required defaultValue={(jrPrice?.setupFee ?? quote.setup_fee ?? 0).toFixed(2)} className={fieldClass} />
                   </label>
                   <label className="flex flex-col gap-1.5 text-sm text-slate">
                     Shipping and tax (USD)
-                    <Input name="otherCharges" type="number" inputMode="decimal" min="0" max="100000" step="0.01" defaultValue="0.00" className={fieldClass} />
+                    <Input name="otherCharges" type="number" inputMode="decimal" min="0" max="100000" step="0.01" defaultValue={(jrPrice?.otherCharges ?? 0).toFixed(2)} className={fieldClass} />
                   </label>
                 </form>
                 <div className="mt-5 flex flex-wrap gap-3">

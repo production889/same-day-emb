@@ -455,21 +455,33 @@ async function runAgentApiChecks({ origin, check, page, one, walkInId }) {
   check("GET /api/quotes/:id returns the full quote", detail.status === 200 && detail.data.quote.customer.name === "Jordan Lee" && detail.data.quote.notes === "Asked by phone." && Array.isArray(detail.data.quote.conversation));
   check("an unknown or malformed id is a JSON 404", (await call("GET", "/api/quotes/00000000-0000-4000-8000-000000000000")).status === 404 && (await call("GET", "/api/quotes/not-an-id")).data?.error?.code === "not_found");
 
-  const patched = await call("PATCH", `/api/quotes/${id}`, { notes: "Repeat customer. Wants left chest logo.", proposedPerPiece: 21.5 });
-  const afterPatch = await one("SELECT status, agent_notes, proposed_per_piece, final_per_piece, final_total FROM quotes WHERE id = $1", [id]);
+  const patched = await call("PATCH", `/api/quotes/${id}`, { notes: "Repeat customer. Wants left chest logo.", price: { perPiece: 21.5, setupFee: 30, otherCharges: 12.25 } });
+  const afterPatch = await one("SELECT status, agent_notes, proposed_per_piece, proposed_setup_fee, final_per_piece, final_total, public_token FROM quotes WHERE id = $1", [id]);
   check(
-    "PATCH saves the assistant's notes and suggested price without pricing or approving the quote",
-    patched.status === 200 && patched.data.quote.price.proposedPerPiece === 21.5 && afterPatch.agent_notes.startsWith("Repeat customer") && afterPatch.proposed_per_piece === 21.5 && afterPatch.status === "awaiting-approval" && afterPatch.final_total === null && afterPatch.final_per_piece === null,
-    JSON.stringify(afterPatch),
+    "the assistant can price a quote, and that alone does not approve it or make it payable",
+    patched.status === 200 && patched.data.quote.price.pricedByAssistant.total === 816.25 && patched.data.quote.price.approved === null && afterPatch.proposed_per_piece === 21.5 && afterPatch.proposed_setup_fee === 30 && afterPatch.status === "awaiting-approval" && afterPatch.final_total === null && afterPatch.final_per_piece === null && afterPatch.public_token === null,
+    JSON.stringify(patched.data?.quote?.price ?? patched.data),
   );
   const approveTry = await call("PATCH", `/api/quotes/${id}`, { status: "approved" });
-  const priceTry = await call("PATCH", `/api/quotes/${id}`, { price: 5, notes: "x" });
-  const unchanged = await one("SELECT status, agent_notes, final_total FROM quotes WHERE id = $1", [id]);
+  const badPrice = await call("PATCH", `/api/quotes/${id}`, { price: { perPiece: -1 } });
+  const unchanged = await one("SELECT status, proposed_per_piece, final_total FROM quotes WHERE id = $1", [id]);
   check(
-    "the assistant cannot approve a quote or set the customer's price, and such a call changes nothing",
-    approveTry.status === 403 && approveTry.data.error.code === "needs_a_person" && priceTry.status === 403 && unchanged.status === "awaiting-approval" && unchanged.final_total === null && unchanged.agent_notes.startsWith("Repeat customer"),
+    "the assistant cannot approve, reject or send a quote, and such a call changes nothing",
+    approveTry.status === 403 && approveTry.data.error.code === "needs_a_person" && badPrice.status === 400 && unchanged.status === "awaiting-approval" && unchanged.final_total === null && unchanged.proposed_per_piece === 21.5,
   );
-  check("the owner sees the assistant's note and suggestion on the quote page", (await page(`/admin/quotes/${id}`)).replace(/<!-- -->/g, "").includes("Suggested price each: $21.50"));
+  check("there is no payment link while the quote is only priced", (await call("POST", `/api/quotes/${id}/payment-link`)).status === 409);
+  const ownerPage = (await page(`/admin/quotes/${id}`)).replace(/<!-- -->/g, "");
+  check(
+    "the owner sees the assistant's price, filled in on the approval form",
+    ownerPage.includes("Jr priced this at $21.50 each") && ownerPage.includes("total $816.25") && /name="perPiece"[^>]*value="21.50"/.test(ownerPage) && /name="setupFee"[^>]*value="30.00"/.test(ownerPage) && /name="otherCharges"[^>]*value="12.25"/.test(ownerPage),
+  );
+  const priced = "5c9e2d17-8a40-4f3b-b6d2-1e7a90c4f8b6";
+  await one("DELETE FROM quotes WHERE id = $1", [priced]);
+  const createdPriced = await call("POST", "/api/quotes", { ...newQuote, id: priced, customerEmail: "jordan2@example.test", price: { perPiece: 18 } });
+  check("a quote can be created already priced, still awaiting approval", createdPriced.status === 201 && createdPriced.data.quote.status === "awaiting-approval" && createdPriced.data.quote.price.pricedByAssistant.total === 648 && createdPriced.data.quote.price.approved === null);
+  const locked = await one("SELECT id, final_total FROM quotes WHERE status = 'approved' AND customer_name = 'Ana Ruiz' LIMIT 1");
+  const lateReprice = await call("PATCH", `/api/quotes/${locked.id}`, { price: { perPiece: 1 } });
+  check("once the owner has approved, the assistant cannot change the price", lateReprice.status === 409 && Number((await one("SELECT final_total FROM quotes WHERE id = $1", [locked.id])).final_total) === Number(locked.final_total) && (await one("SELECT proposed_per_piece FROM quotes WHERE id = $1", [locked.id])).proposed_per_piece === null);
 
   const early = await call("POST", `/api/quotes/${id}/payment-link`);
   check("there is no payment link for a quote nobody has approved", early.status === 409 && early.data.error.code === "not_approved");

@@ -27,10 +27,11 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
   a Postgres on this machine whose name contains "test", starts its own stand-ins for OpenAI, Resend,
   Stripe and Gmail, and gives the site an environment built from scratch. If the configuration is missing it stops.
   Do not add a fallback, and do not point a test at `DATABASE_URL`.
-- The AI never states a price. Prices come from `src/config/pricing.ts` and the owner's approval.
+- The AI never states a price to a customer. Prices come from `src/config/pricing.ts` and the owner's approval.
 - A person approves every quote before a customer can pay.
-- The owner's assistant has an API (`docs/AGENT_API.md`). It must never be able to approve or reject a
-  quote, set the price a customer pays, release a payment link, or delete anything.
+- The owner's assistant has an API (`docs/AGENT_API.md`). It may price a quote that is waiting for the
+  owner; that price only fills in the approval form. It must never be able to approve, reject or send a
+  quote, change a price the owner approved, release a payment link, or delete anything.
 - A person finalizes every invoice. The email intake only drafts. No code path may set an invoice price
   that staff or an approved quote did not supply, and only Stripe marks an invoice paid or void
   (see `docs/INVOICING.md`).

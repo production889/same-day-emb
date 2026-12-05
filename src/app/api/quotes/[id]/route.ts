@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { apiError, handle, isUuid, json, quoteDetail, updateAgentFields } from "@/server/agent-api";
+import { apiError, handle, isUuid, json, priceSchema, quoteDetail, setAgentNotes, setAgentPrice } from "@/server/agent-api";
 import { getQuote } from "@/server/db";
 
 export const runtime = "nodejs";
@@ -9,10 +9,9 @@ export const dynamic = "force-dynamic";
 const patchSchema = z
   .object({
     notes: z.string().trim().max(1000).nullable().optional(),
-    /** A suggested price each, in dollars. The owner sets the real price when approving. */
-    proposedPerPiece: z.number().min(0.01).max(10_000).nullable().optional(),
+    /** The assistant's price. It fills in the owner's approval form; null clears it. */
+    price: priceSchema.nullable().optional(),
     status: z.unknown().optional(),
-    price: z.unknown().optional(),
   })
   .strict();
 
@@ -26,25 +25,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 }
 
 /**
- * PATCH /api/quotes/:id: the assistant's notes and suggested price.
- * Status and the price a customer pays are not changed here: a person approves every quote.
+ * PATCH /api/quotes/:id: the assistant's notes and price.
+ * The price waits for the owner. Status is not changed here: a person approves and sends every quote.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(request, async () => {
     const { id } = await params;
     const body = patchSchema.safeParse(await request.json().catch(() => null));
     if (!body.success) return apiError(400, "bad_request", body.error.issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`).join("; "));
-    if (body.data.status !== undefined || body.data.price !== undefined) {
-      return apiError(
-        403,
-        "needs_a_person",
-        "Status and the customer's price are set by a person in the back office. Send proposedPerPiece to suggest a price, and notes to explain it.",
-      );
+    if (body.data.status !== undefined) {
+      return apiError(403, "needs_a_person", "A person approves, rejects and sends quotes in the back office. Send price to price the quote, and notes to explain it.");
     }
-    if (body.data.notes === undefined && body.data.proposedPerPiece === undefined) return apiError(400, "bad_request", "Send notes, proposedPerPiece, or both.");
-    if (!isUuid(id) || (await getQuote(id)) === null) return apiError(404, "not_found", "No quote with that id.");
-    const notes = body.data.notes === "" ? null : body.data.notes;
-    await updateAgentFields(id, { ...(notes !== undefined ? { notes } : {}), ...(body.data.proposedPerPiece !== undefined ? { proposedPerPiece: body.data.proposedPerPiece } : {}) });
+    if (body.data.notes === undefined && body.data.price === undefined) return apiError(400, "bad_request", "Send notes, price, or both.");
+    const existing = isUuid(id) ? await getQuote(id) : null;
+    if (existing === null) return apiError(404, "not_found", "No quote with that id.");
+    if (body.data.price !== undefined && existing.status !== "in-progress" && existing.status !== "awaiting-approval") {
+      return apiError(409, "already_decided", `This quote is ${existing.status}, so its price can no longer be changed here.`);
+    }
+    if (body.data.price !== undefined && !(await setAgentPrice(id, body.data.price))) {
+      return apiError(409, "already_decided", "This quote was just decided, so its price can no longer be changed here.");
+    }
+    if (body.data.notes !== undefined) await setAgentNotes(id, body.data.notes === "" ? null : body.data.notes);
     const quote = await getQuote(id);
     return quote === null ? apiError(404, "not_found", "No quote with that id.") : json({ quote: quoteDetail(quote) });
   });
