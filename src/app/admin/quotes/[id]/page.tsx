@@ -210,6 +210,16 @@ export default async function AdminQuotePage({
               </div>
             </form>
             <p className="mt-4 text-sm text-slate">Ship to ZIP: {quote.destination_zip ?? "not given"}</p>
+            {quote.source === "agent" || quote.agent_notes || quote.proposed_per_piece !== null ? (
+              <div className="mt-4 rounded-xl border border-line p-4 text-sm">
+                <p className="font-semibold">From your assistant (Jr)</p>
+                {quote.source === "agent" ? <p className="mt-1 text-slate">Jr created this request. It has no price until you set one.</p> : null}
+                {quote.proposed_per_piece !== null ? (
+                  <p className="mt-1">Suggested price each: {money(quote.proposed_per_piece)}. Only a suggestion: the price you approve is the one that counts.</p>
+                ) : null}
+                {quote.agent_notes ? <p className="mt-1 whitespace-pre-wrap">{quote.agent_notes}</p> : null}
+              </div>
+            ) : null}
             {stage ? (
               <div id="follow-up" className="mt-5 scroll-mt-24 border-t border-line pt-5">
                 <p className="font-semibold">Follow up</p>

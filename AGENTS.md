@@ -29,6 +29,8 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
   Do not add a fallback, and do not point a test at `DATABASE_URL`.
 - The AI never states a price. Prices come from `src/config/pricing.ts` and the owner's approval.
 - A person approves every quote before a customer can pay.
+- The owner's assistant has an API (`docs/AGENT_API.md`). It must never be able to approve or reject a
+  quote, set the price a customer pays, release a payment link, or delete anything.
 - A person finalizes every invoice. The email intake only drafts. No code path may set an invoice price
   that staff or an approved quote did not supply, and only Stripe marks an invoice paid or void
   (see `docs/INVOICING.md`).
