@@ -73,6 +73,14 @@ export default async function CustomerQuotePage({
           {ERRORS[error] ?? ERRORS.pay}
         </p>
       ) : null}
+      {quote.artwork_path ? (
+        <figure className="mt-8">
+          {/* Served by this site; next/image adds nothing here. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={quote.artwork_path} alt="Artwork for your order" className="w-full max-w-md rounded-2xl" />
+          <figcaption className="mt-3 text-sm text-slate">Artwork for your order. We send a final proof before production.</figcaption>
+        </figure>
+      ) : null}
       {hasPreview ? (
         <figure className="mt-8">
           {/* Served by this site for this quote only; next/image adds nothing here. */}

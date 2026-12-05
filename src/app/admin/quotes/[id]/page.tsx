@@ -173,6 +173,13 @@ export default async function AdminQuotePage({
                 </p>
               </div>
             )}
+            {quote.artwork_path ? (
+              <figure className="mt-5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={quote.artwork_path} alt="Artwork attached by your assistant" className="w-full rounded-xl" />
+                <figcaption className="mt-2 text-sm text-slate">Artwork attached by Jr. The customer sees it on their quote page once you approve.</figcaption>
+              </figure>
+            ) : null}
             {itemPhoto ? (
               <figure className="mt-5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -9,6 +9,7 @@ import { totals } from "@/domain/invoice";
 import { isOverRateLimit, pool, type QuoteRow, type QuoteStatus } from "./db";
 import { toDraft, type InvoiceRow } from "./invoice-db";
 import { clientKey } from "./rate-limit";
+import { siteUrl } from "./site-url";
 
 /**
  * The API the owner's AI assistant ("Jr") uses, under /api/quotes and /api/orders.
@@ -99,7 +100,14 @@ export function quoteSummary(quote: QuoteRow) {
 export function quoteDetail(quote: QuoteRow) {
   return {
     ...quoteSummary(quote),
-    decoration: { method: quote.decoration_method, placement: quote.placement, artwork: quote.artwork },
+    decoration: {
+      method: quote.decoration_method,
+      placement: quote.placement,
+      /** The artwork image's permanent address, or null when none is attached. */
+      artwork: quote.artwork_path === null ? null : `${siteUrl()}${quote.artwork_path}`,
+      /** What the website chat learned about artwork ("attached", "will send later"...). Not an image. */
+      artworkStatus: quote.artwork,
+    },
     sizeBreakdown: quote.size_breakdown,
     garmentSource: quote.garment_source,
     shipToZip: quote.destination_zip,
@@ -238,4 +246,67 @@ export function orderDetail(invoice: InvoiceRow) {
     finalizedAt: invoice.finalized_at,
     sentAt: invoice.sent_at,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Image uploads
+// ---------------------------------------------------------------------------
+
+/**
+ * Vercel refuses any request body over 4.5 MB before it reaches the site, so that is the real ceiling.
+ * Bigger files would need a separate file store.
+ */
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+/** PNG, JPEG or WebP, judged by the file's first bytes and not by its name or declared type. */
+export function imageType(bytes: Buffer): "image/png" | "image/jpeg" | "image/webp" | null {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return null;
+}
+
+/** Keeps a readable file name, without anything that could break a URL or a header. */
+export function safeFileName(name: string, type: string): string {
+  const cleaned = name
+    .normalize("NFKD")
+    .replace(/[^A-Za-z0-9._ -]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/^[.-]+/, "")
+    .slice(-100);
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|webp)$/i.test(cleaned) ? cleaned : `image.${type === "image/jpeg" ? "jpg" : type.split("/")[1]}`;
+}
+
+export const uploadPath = (id: string, fileName: string) => `/api/uploads/${id}/${fileName}`;
+
+export async function saveUpload(id: string, fileName: string, contentType: string, bytes: Buffer): Promise<void> {
+  await (await pool()).query("INSERT INTO uploads (id, file_name, content_type, bytes) VALUES ($1, $2, $3, $4)", [id, fileName, contentType, bytes]);
+}
+
+export async function getUpload(id: string): Promise<{ fileName: string; contentType: string; bytes: Buffer } | null> {
+  const result = await (await pool()).query<{ file_name: string; content_type: string; bytes: Buffer }>("SELECT file_name, content_type, bytes FROM uploads WHERE id = $1", [id]);
+  const row = result.rows[0];
+  return row ? { fileName: row.file_name, contentType: row.content_type, bytes: row.bytes } : null;
+}
+
+/**
+ * Turns an address returned by POST /api/uploads into the stored path, or null when it is not one of
+ * this site's uploads. Only our own uploads can be attached: never an image on another site.
+ */
+export async function ownUploadPath(url: string): Promise<string | null> {
+  const match = url.match(/\/api\/uploads\/([0-9a-f-]{36})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})$/i);
+  if (!match || !match[1] || !isUuid(match[1])) return null;
+  const path = uploadPath(match[1].toLowerCase(), match[2] ?? "");
+  if (url !== path && url !== `${siteUrl()}${path}`) return null;
+  const upload = await getUpload(match[1]);
+  return upload !== null && upload.fileName === match[2] ? path : null;
+}
+
+/** Attaches (or, with null, removes) the artwork image on a quote the owner has not decided yet. */
+export async function setArtwork(id: string, path: string | null): Promise<boolean> {
+  const result = await (await pool()).query(
+    "UPDATE quotes SET artwork_path = $2, updated_at = now() WHERE id = $1 AND status IN ('in-progress', 'awaiting-approval')",
+    [id, path],
+  );
+  return result.rowCount === 1;
 }
