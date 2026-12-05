@@ -602,7 +602,10 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
   const backToOne = await call("PATCH", `/api/quotes/${multi}`, { items: [twoItems[1]] });
   check("PATCH can remove lines down to one", backToOne.status === 200 && backToOne.data.quote.items.length === 1 && backToOne.data.quote.price.pricedByAssistant.total === 294 && (await one("SELECT line_items FROM quotes WHERE id = $1", [multi])).line_items === null);
   await call("PATCH", `/api/quotes/${multi}`, { items: twoItems });
-  const chatQuote = await one("SELECT id, product, quantity FROM quotes WHERE source IS NULL AND status = 'awaiting-approval' LIMIT 1");
+  const chatId = "1b7d3e96-4a05-4c2f-9e68-a3f5c0d2b741";
+  await one("DELETE FROM quotes WHERE id = $1", [chatId]);
+  await one("INSERT INTO quotes (id, status, customer_name, customer_email, product, quantity) VALUES ($1, 'awaiting-approval', 'Chat Customer', 'chat@example.test', 'hoodies', 15)", [chatId]);
+  const chatQuote = await one("SELECT id, product, quantity FROM quotes WHERE id = $1", [chatId]);
   const foreign = await call("PATCH", `/api/quotes/${chatQuote.id}`, { items: twoItems });
   const chatAfter = await one("SELECT product, quantity, line_items FROM quotes WHERE id = $1", [chatQuote.id]);
   check("quotes that came from the website chat keep their items", foreign.status === 409 && chatAfter.product === chatQuote.product && chatAfter.quantity === chatQuote.quantity && chatAfter.line_items === null);
