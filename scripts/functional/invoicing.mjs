@@ -415,7 +415,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
-  await runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId });
+  await runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId });
   await runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns });
 }
 
@@ -678,7 +678,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
 
 const OWNER = "+19095550199";
 
-async function runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId }) {
+async function runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId }) {
   const textsTo = (phone) => standIns.texts.filter((text) => text.to === phone);
   check("the owner was texted when a chat finished with a new quote", textsTo(OWNER).some((text) => text.body.startsWith("New quote waiting: 50 Navy polos for Test Person")), JSON.stringify(textsTo(OWNER)).slice(0, 300));
   check("every text comes from the shop's number", standIns.texts.length > 0 && standIns.texts.every((text) => text.from === "+18005550100"));
@@ -741,6 +741,35 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     "a paid invoice's link is texted to the number typed, which is saved to the customer",
     invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && textsTo("+19095550123").at(-1)?.body.includes("https://invoice.stand-in.test/") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
   );
+
+  // Payment reminder: only for invoices that are finalized and not paid.
+  const unpaid = await one("SELECT id, number::text AS number, stripe_url, items FROM invoices WHERE status = 'open' ORDER BY created_at LIMIT 1");
+  const invoiceList = await page("/admin/invoices");
+  check(
+    "the invoices list offers a text reminder on unpaid invoices only",
+    unpaid !== undefined && invoiceList.includes(`/admin/invoices/${unpaid.id}/remind`) && !invoiceList.includes(`/admin/invoices/${walkInId}/remind`),
+  );
+  const remindPath = `/admin/invoices/${unpaid.id}/remind`;
+  const remindPage = (await page(remindPath)).replace(/<!-- -->/g, "").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'");
+  const firstGood = unpaid.items.find((item) => item.kind === "item");
+  check(
+    "the reminder wording is made from the order: its items, quantities and pay link",
+    remindPage.includes("Friendly reminder that invoice") && remindPage.includes(`${firstGood.quantity} ${firstGood.description}`) && remindPage.includes(unpaid.stripe_url) && remindPage.includes("Open in Messages"),
+  );
+  const reminded = await submit(remindPath, "Send text", { phone: "909 555 0177", body: "Hi, please pay invoice 5 here: https://invoice.stand-in.test/x" });
+  const reminderRow = await one("SELECT kind, invoice_id FROM sms_messages WHERE direction = 'out' AND phone = '+19095550177' ORDER BY id DESC LIMIT 1");
+  check(
+    "staff can edit the reminder and text it; it is saved as a payment reminder",
+    reminded.location?.includes("notice=reminder-sent") && textsTo("+19095550177").at(-1)?.body === "Hi, please pay invoice 5 here: https://invoice.stand-in.test/x" && reminderRow?.kind === "payment-reminder" && reminderRow?.invoice_id === unpaid.id,
+  );
+  const paidRemind = await page(`/admin/invoices/${walkInId}/remind`);
+  check("a paid invoice has nothing to remind about", paidRemind.includes("isn") && paidRemind.includes("waiting for payment") && !paidRemind.includes("Send text"));
+  const forcedFields = new FormData();
+  for (const [name, value] of reminded.fields) forcedFields.set(name, value);
+  forcedFields.set("id", walkInId);
+  const textsBeforeForced = standIns.texts.length;
+  const forcedPaid = await post(remindPath, forcedFields);
+  check("a reminder can't be texted for a paid invoice", forcedPaid.headers.get("location")?.includes("error=not-open") && standIns.texts.length === textsBeforeForced, forcedPaid.headers.get("location"));
 
   // STOP and START.
   const sentBefore = standIns.texts.length;

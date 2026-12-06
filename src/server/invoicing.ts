@@ -284,6 +284,36 @@ export async function syncInvoice(invoice: InvoiceRow): Promise<InvoiceRow> {
 }
 
 /** Texts the customer the link to their invoice: to pay it, or, once paid, to download it and the receipt. */
+/**
+ * An invoice that is finalized and not paid, with its pay link, for the payment reminder page. Asks
+ * Stripe first, so a customer who just paid is not reminded. Null when there is nothing to remind about.
+ */
+export async function invoiceToRemind(id: string): Promise<InvoiceRow | null> {
+  const found = await getInvoice(id);
+  if (found === null) return null;
+  let invoice = await syncInvoice(found);
+  if (invoice.status !== "open" || invoice.stripe_invoice_id === null) return null;
+  if (invoice.stripe_url === null) {
+    await refreshLinks(invoice.stripe_invoice_id).catch((error) => logFailure("could not fetch the invoice link", error));
+    invoice = (await getInvoice(id)) ?? invoice;
+  }
+  return invoice.stripe_url === null ? null : invoice;
+}
+
+/**
+ * Texts the customer a reminder to pay an open invoice. The wording is what staff saw and could edit on
+ * the reminder page. A new number typed there is saved to the customer, as with the invoice link.
+ */
+export async function sendPaymentReminder(id: string, phone: string | null, body: string): Promise<TextResult | "not-open"> {
+  let invoice = await invoiceToRemind(id);
+  if (invoice === null) return "not-open";
+  if (phone !== null && invoice.customer_id !== null && phone !== invoice.customer_phone) {
+    await updateCustomer(invoice.customer_id, { name: invoice.customer_name, company: invoice.customer_company, email: invoice.customer_email, phone });
+    invoice = (await getInvoice(id)) ?? invoice;
+  }
+  return textCustomer({ phone: invoice.customer_phone, body, kind: "payment-reminder", invoiceId: invoice.id });
+}
+
 export async function textInvoiceLink(id: string, phone: string | null): Promise<TextResult | "not-open"> {
   let invoice = await getInvoice(id);
   if (invoice === null || (invoice.status !== "open" && invoice.status !== "paid") || invoice.stripe_invoice_id === null) return "not-open";

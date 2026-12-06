@@ -17,7 +17,8 @@ import {
   saveDraft,
   updateCustomer,
 } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, textInvoiceLink, voidInvoice } from "@/server/invoicing";
+import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, sendPaymentReminder, textInvoiceLink, voidInvoice } from "@/server/invoicing";
+import { MAX_REMINDER_LENGTH } from "@/domain/payment-reminder";
 import { dialable } from "@/domain/follow-up";
 import { checkoutLineItems } from "@/server/stripe";
 import { deleteStripeDraft } from "@/server/stripe-invoices";
@@ -196,6 +197,23 @@ export async function textInvoiceAction(formData: FormData): Promise<void> {
   if (typed !== "" && phone === null) redirect(`/admin/invoices/${id.data}?text=no-phone`);
   const result = await textInvoiceLink(id.data, phone);
   redirect(`/admin/invoices/${id.data}?${result === "not-open" ? "error=not-open" : `text=${result}`}`);
+}
+
+/** Texts the customer a reminder to pay an open invoice, in the words shown (and maybe edited) on the page. */
+export async function textReminderAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const back = `/admin/invoices/${id.data}/remind`;
+  const typed = text(formData, "phone", 30);
+  const phone = typed === "" ? null : dialable(typed);
+  if (typed !== "" && phone === null) redirect(`${back}?text=no-phone`);
+  const body = text(formData, "body", MAX_REMINDER_LENGTH + 1);
+  if (body === "" || body.length > MAX_REMINDER_LENGTH) redirect(`${back}?text=bad-body`);
+  const result = await sendPaymentReminder(id.data, phone, body);
+  if (result === "not-open") redirect(`/admin/invoices/${id.data}?error=not-open`);
+  if (result === "sent") redirect("/admin/invoices?notice=reminder-sent");
+  redirect(`${back}?text=${result}`);
 }
 
 /** Records a payment taken outside Stripe (cash, check, Zelle, a card run on another machine). */
