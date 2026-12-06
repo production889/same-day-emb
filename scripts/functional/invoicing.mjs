@@ -193,6 +193,20 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("each invoice links to its order slip", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/slip`));
 
+  // --- Production slip: the dashboard number, items and quantities, nothing about money --------
+  const productionPath = `${walkInPath}/production`;
+  check("the production slip requires sign-in", (await fetch(`${origin}${productionPath}`, { redirect: "manual" })).status !== 200);
+  const production = await page(productionPath);
+  const productionArticle = production.split('aria-label="Production slip"')[1]?.split("</article>")[0] ?? "";
+  const productionText = productionArticle.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const dashboardNumber = (await one("SELECT number::text AS number FROM invoices WHERE id = $1", [walkInId])).number;
+  check(
+    "the production slip shows the dashboard's order number, the items and quantities, and no prices or payment",
+    productionText.includes(`#${dashboardNumber}`) && productionText.includes(`Invoices, No. ${dashboardNumber}`) && productionText.includes("black tees") && productionText.includes("Gildan 5000") && !/\$\s?\d/.test(productionText) && !/paid|payment|total/i.test(productionText.replace("pieces in total", "")),
+    productionText.slice(0, 400),
+  );
+  check("each invoice links to its production slip", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/production`));
+
   // --- The customer's copy: print and email ---------------------------------------------------
   check("a paid invoice links to Stripe's PDF for printing", pageAfter.includes("Print or download PDF") && pageAfter.includes(`https://pay.stand-in.test/${walkInStripeId}/pdf`));
   const noAddress = await submit(walkInPath, "Email a copy to customer");
