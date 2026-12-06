@@ -97,6 +97,8 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS artwork_path TEXT;
 -- priced by the assistant, and the lines as the owner approved them. Null on a one-item quote.
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS line_items JSONB;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS final_items JSONB;
+-- The sales tax inside other_charges, so pages can show it apart from shipping. Null on older quotes.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS sales_tax DOUBLE PRECISION;
 -- Images uploaded through the agent API. Kept for good: nothing deletes them, so their links never expire.
 CREATE TABLE IF NOT EXISTS uploads (
   id UUID PRIMARY KEY,
@@ -556,6 +558,8 @@ export interface QuoteRow {
   line_items: QuoteLine[] | null;
   /** Set only on a quote with two or more items: the lines as the owner approved them. */
   final_items: ApprovedLine[] | null;
+  /** The sales tax included in other_charges. Null on quotes approved before tax was worked out here. */
+  sales_tax: number | null;
 }
 
 export interface BillingDetails {
@@ -600,7 +604,7 @@ const QUOTE_COLUMNS = `
   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
   to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS decided_at,
   to_char(notified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS notified_at,
-  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges, artwork_path, line_items, final_items
+  source, agent_notes, proposed_per_piece, proposed_setup_fee, proposed_other_charges, artwork_path, line_items, final_items, sales_tax
 `;
 
 export async function listQuotes(status: QuoteStatus): Promise<QuoteRow[]> {
@@ -656,7 +660,10 @@ export async function getQuoteFile(quoteId: string, fileName: string): Promise<{
 export interface ApprovalPrice {
   perPiece: number;
   setupFee: number;
+  /** Shipping plus sales tax. */
   otherCharges: number;
+  /** The sales tax part of otherCharges. */
+  salesTax: number;
 }
 
 /**
@@ -668,10 +675,10 @@ export async function approveQuote(id: string, price: ApprovalPrice, publicToken
     `UPDATE quotes SET status = 'approved', decided_at = now(), updated_at = now(),
             final_per_piece = $2::numeric, final_setup_fee = $3::numeric, other_charges = $4::numeric,
             final_total = round(($2::numeric * coalesce(quantity, 0) + $3::numeric + $4::numeric), 2),
-            public_token = $5
+            public_token = $5, sales_tax = $6
       WHERE id = $1 AND status = 'awaiting-approval' AND line_items IS NULL
       RETURNING ${QUOTE_COLUMNS}`,
-    [id, price.perPiece, price.setupFee, price.otherCharges, publicToken],
+    [id, price.perPiece, price.setupFee, price.otherCharges, publicToken, price.salesTax],
   );
   return result.rows[0] ?? null;
 }
@@ -680,17 +687,17 @@ export async function approveQuote(id: string, price: ApprovalPrice, publicToken
 export async function approveQuoteItems(
   id: string,
   lines: ApprovedLine[],
-  charges: { setupFee: number; otherCharges: number },
+  charges: { setupFee: number; otherCharges: number; salesTax: number },
   total: number,
   publicToken: string,
 ): Promise<QuoteRow | null> {
   const result = await (await pool()).query<QuoteRow>(
     `UPDATE quotes SET status = 'approved', decided_at = now(), updated_at = now(),
             final_per_piece = NULL, final_items = $2::jsonb, final_setup_fee = $3::numeric, other_charges = $4::numeric,
-            final_total = $5::numeric, public_token = $6
+            final_total = $5::numeric, public_token = $6, sales_tax = $7
       WHERE id = $1 AND status = 'awaiting-approval' AND line_items IS NOT NULL
       RETURNING ${QUOTE_COLUMNS}`,
-    [id, JSON.stringify(lines), charges.setupFee, charges.otherCharges, total, publicToken],
+    [id, JSON.stringify(lines), charges.setupFee, charges.otherCharges, total, publicToken, charges.salesTax],
   );
   return result.rows[0] ?? null;
 }

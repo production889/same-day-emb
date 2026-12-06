@@ -62,3 +62,37 @@ export function approvedLines(quote: Approved): ApprovedLine[] {
   }
   return [];
 }
+
+export interface PriceBreakdown {
+  itemsCents: number;
+  setupCents: number;
+  shippingCents: number;
+  taxCents: number;
+  totalCents: number;
+}
+
+/**
+ * The whole price of a quote in cents. Sales tax is the rate times the items and setup fee, rounded to
+ * the cent; shipping is not taxed. The approval form and the server both use this, so what the owner
+ * sees while typing is exactly what is saved.
+ */
+export function priceBreakdown(lines: Array<{ quantity: number; perPiece: number }>, setupFee: number, shipping: number, taxRate: number): PriceBreakdown {
+  const itemsCents = lines.reduce((sum, line) => sum + toCents(line.perPiece) * line.quantity, 0);
+  const setupCents = toCents(setupFee);
+  const shippingCents = toCents(shipping);
+  // Whole-number arithmetic, so a half cent always rounds up (41000 x 8.75% is 3587.5, charged as 3588).
+  const taxCents = Math.round(((itemsCents + setupCents) * Math.round(taxRate * 100_000)) / 100_000);
+  return { itemsCents, setupCents, shippingCents, taxCents, totalCents: itemsCents + setupCents + shippingCents + taxCents };
+}
+
+/**
+ * The lines to show for a quote's other charges. When the sales tax is known it is shown apart from
+ * shipping; older quotes only have the two added together.
+ */
+export function otherChargeLines(quote: { other_charges: number | null; sales_tax: number | null }): Array<{ label: string; amount: number }> {
+  const other = quote.other_charges ?? 0;
+  if (other <= 0) return [];
+  if (quote.sales_tax === null) return [{ label: "Shipping, tax and other charges", amount: other }];
+  const shipping = (toCents(other) - toCents(quote.sales_tax)) / 100;
+  return [...(shipping > 0 ? [{ label: "Shipping", amount: shipping }] : []), ...(quote.sales_tax > 0 ? [{ label: "Sales tax", amount: quote.sales_tax }] : [])];
+}

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { toCents } from "@/domain/quote-lines";
+import { otherChargeLines, toCents } from "@/domain/quote-lines";
 import { getLatestMockup, getQuoteByToken } from "@/server/db";
 import { syncPayment } from "@/server/payments";
 import { isStripeConfigured } from "@/server/stripe";
@@ -58,7 +58,7 @@ export default async function CustomerQuotePage({
     lines.push([`${quote.quantity} × ${dollars.format(quote.final_per_piece)} each`, quote.final_per_piece * quote.quantity]);
   }
   if (quote.final_setup_fee) lines.push(["Setup fee", quote.final_setup_fee]);
-  if (quote.other_charges) lines.push(["Shipping and tax", quote.other_charges]);
+  for (const charge of otherChargeLines(quote)) lines.push([charge.label, charge.amount]);
 
   return (
     <div className="mx-auto max-w-3xl px-5 py-14 md:px-8 md:py-20">

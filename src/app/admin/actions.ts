@@ -6,7 +6,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { lineName, totalCents, type ApprovedLine, type QuoteLine } from "@/domain/quote-lines";
+import { SALES_TAX_RATE } from "@/config/pricing";
+import { lineName, priceBreakdown, type ApprovedLine, type QuoteLine } from "@/domain/quote-lines";
 import { writeFollowUp } from "@/server/ai/follow-up";
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
 import { approveQuote, approveQuoteItems, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, type QuoteRow } from "@/server/db";
@@ -66,14 +67,21 @@ export async function approveQuoteAction(formData: FormData): Promise<void> {
     const id = quoteId.safeParse(formData.get("id"));
     redirect(id.success ? `/admin/quotes/${id.data}?error=price` : "/admin");
   }
-  // Whole cents only, so the total the customer sees matches what Stripe charges.
-  const cents = (value: number) => Math.round(value * 100) / 100;
+  // Whole cents only, so the total the customer sees matches what Stripe charges. The same sum the
+  // form shows while the owner types: tax on the item and setup fee, shipping untaxed.
+  const price = priceBreakdown(
+    [{ quantity: existing?.quantity ?? 0, perPiece: parsed.data.perPiece }],
+    parsed.data.setupFee,
+    parsed.data.otherCharges,
+    formData.get("chargeTax") === "yes" ? SALES_TAX_RATE : 0,
+  );
   const quote = await approveQuote(
     parsed.data.id,
     {
-      perPiece: cents(parsed.data.perPiece),
-      setupFee: cents(parsed.data.setupFee),
-      otherCharges: cents(parsed.data.otherCharges),
+      perPiece: Math.round(parsed.data.perPiece * 100) / 100,
+      setupFee: price.setupCents / 100,
+      otherCharges: (price.shippingCents + price.taxCents) / 100,
+      salesTax: price.taxCents / 100,
     },
     randomBytes(32).toString("hex"),
   );
@@ -153,9 +161,10 @@ async function approveManyItems(quote: QuoteRow, requested: QuoteLine[], formDat
     lines.push({ description: lineName(line), quantity: line.quantity, perPiece: Math.round(price.data * 100) / 100 });
   }
   if (!setupFee.success || !otherCharges.success) redirect(`/admin/quotes/${quote.id}?error=price`);
-  const charges = { setupFee: Math.round(setupFee.data * 100) / 100, otherCharges: Math.round(otherCharges.data * 100) / 100 };
-  const total = totalCents(lines, charges.setupFee, charges.otherCharges);
-  if (total === null || total <= 0) redirect(`/admin/quotes/${quote.id}?error=price`);
+  const price = priceBreakdown(lines, setupFee.data, otherCharges.data, formData.get("chargeTax") === "yes" ? SALES_TAX_RATE : 0);
+  const charges = { setupFee: price.setupCents / 100, otherCharges: (price.shippingCents + price.taxCents) / 100, salesTax: price.taxCents / 100 };
+  const total = price.totalCents;
+  if (total <= 0) redirect(`/admin/quotes/${quote.id}?error=price`);
   const approved = await approveQuoteItems(quote.id, lines, charges, total / 100, randomBytes(32).toString("hex"));
   if (approved === null) redirect(`/admin/quotes/${quote.id}?error=state`);
   const emailed = await emailQuote(approved);

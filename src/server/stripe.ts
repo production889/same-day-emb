@@ -1,6 +1,6 @@
 import "server-only";
 
-import { approvedLines } from "@/domain/quote-lines";
+import { approvedLines, otherChargeLines } from "@/domain/quote-lines";
 
 import type { QuoteRow } from "./db";
 import { customerQuoteUrl } from "./site-url";
@@ -102,7 +102,7 @@ export function checkoutLineItems(quote: QuoteRow): Array<{ kind: "item" | "setu
     items.push({ kind: "item", name: `Custom ${method} ${garment}`.slice(0, 120), unitCents: toCents(quote.final_per_piece), quantity: quote.quantity });
   }
   if (quote.final_setup_fee) items.push({ kind: "setup", name: "Setup fee", unitCents: toCents(quote.final_setup_fee), quantity: 1 });
-  if (quote.other_charges) items.push({ kind: "shipping", name: "Shipping, tax and other charges", unitCents: toCents(quote.other_charges), quantity: 1 });
+  for (const charge of otherChargeLines(quote)) items.push({ kind: "shipping", name: charge.label, unitCents: toCents(charge.amount), quantity: 1 });
   return items;
 }
 

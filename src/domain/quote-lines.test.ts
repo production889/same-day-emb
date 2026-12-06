@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { approvedLines, summarize, totalCents } from "./quote-lines";
+import { approvedLines, priceBreakdown, summarize, totalCents } from "./quote-lines";
 
 const line = (description: string, quantity: number, perPiece: number | null, color: string | null = null) => ({ description, color, quantity, perPiece });
 
@@ -29,5 +29,14 @@ describe("quote lines", () => {
     const many = { ...single, final_per_piece: null, final_items: [{ description: "caps", quantity: 12, perPiece: 14 }, { description: "snapbacks", quantity: 12, perPiece: 19 }] };
     expect(approvedLines(many)).toHaveLength(2);
     expect(approvedLines({ ...single, final_per_piece: null })).toEqual([]);
+  });
+
+  it("adds 8.75% sales tax on items and setup, not on shipping, rounded to the cent", () => {
+    expect(priceBreakdown([{ quantity: 24, perPiece: 15 }], 50, 12, 0.0875)).toEqual({ itemsCents: 36000, setupCents: 5000, shippingCents: 1200, taxCents: 3588, totalCents: 45788 });
+    expect(priceBreakdown([{ quantity: 3, perPiece: 9.99 }], 0, 0, 0.0875).taxCents).toBe(262);
+  });
+
+  it("adds no tax at a zero rate", () => {
+    expect(priceBreakdown([{ quantity: 10, perPiece: 12 }], 0, 5, 0)).toMatchObject({ taxCents: 0, totalCents: 12500 });
   });
 });

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { otherChargeLines } from "@/domain/quote-lines";
+
 import type { QuoteRow } from "./db";
 import type { InvoiceRow } from "./invoice-db";
 import { customerPayUrl, customerQuoteUrl, siteUrl } from "./site-url";
@@ -157,7 +159,7 @@ export async function sendCustomerQuoteEmail(quote: QuoteRow): Promise<boolean> 
       : [`Price each: ${money(quote.final_per_piece)}`]),
   ];
   if (quote.final_setup_fee) lines.push(`Setup fee: ${money(quote.final_setup_fee)}`);
-  if (quote.other_charges) lines.push(`Shipping, tax and other charges: ${money(quote.other_charges)}`);
+  for (const charge of otherChargeLines(quote)) lines.push(`${charge.label}: ${money(charge.amount)}`);
   lines.push(
     `Total: ${money(quote.final_total)}`,
     "",

@@ -473,7 +473,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
   const ownerPage = (await page(`/admin/quotes/${id}`)).replace(/<!-- -->/g, "");
   check(
     "the owner sees the assistant's price, filled in on the approval form",
-    ownerPage.includes("Jr priced this at $21.50 each") && ownerPage.includes("total $816.25") && /name="perPiece"[^>]*value="21.50"/.test(ownerPage) && /name="setupFee"[^>]*value="30.00"/.test(ownerPage) && /name="otherCharges"[^>]*value="12.25"/.test(ownerPage),
+    ownerPage.includes("Jr priced this at $21.50 each") && ownerPage.includes("$816.25 before sales tax") && /name="perPiece"[^>]*value="21.50"/.test(ownerPage) && /name="setupFee"[^>]*value="30.00"/.test(ownerPage) && /name="otherCharges"[^>]*value="12.25"/.test(ownerPage),
   );
   const priced = "5c9e2d17-8a40-4f3b-b6d2-1e7a90c4f8b6";
   await one("DELETE FROM quotes WHERE id = $1", [priced]);
@@ -539,7 +539,12 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
   // The owner approves (the form holds Jr's price); the customer's page then shows the artwork.
   await submit(`/admin/quotes/${id}`, 'id="approve-form"');
   const afterApproval = await one("SELECT status, final_total, public_token FROM quotes WHERE id = $1", [id]);
-  check("the owner approving with the form as filled in uses the assistant's price", afterApproval.status === "approved" && Number(afterApproval.final_total) === 816.25, JSON.stringify(afterApproval));
+  const taxed = await one("SELECT sales_tax, other_charges FROM quotes WHERE id = $1", [id]);
+  check(
+    "the owner approving with the form as filled in uses the assistant's price and adds 8.75% sales tax on items and setup",
+    afterApproval.status === "approved" && Number(afterApproval.final_total) === 886.6 && taxed.sales_tax === 70.35 && taxed.other_charges === 82.6,
+    JSON.stringify({ afterApproval, taxed }),
+  );
   const customerPage = await fetch(`${origin}/q/${afterApproval.public_token}`).then((response) => response.text());
   check("the customer's quote page shows the artwork", customerPage.includes(`src="${imagePath}"`) && customerPage.includes("Artwork for your order"));
   const plain = await one("SELECT public_token FROM quotes WHERE status = 'approved' AND artwork_path IS NULL AND public_token IS NOT NULL LIMIT 1");
@@ -618,37 +623,37 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
   await submit(`/admin/quotes/${multi}`, 'id="approve-form"', { linePrice_1: "21" });
   const approvedMulti = await one("SELECT status, final_total, final_per_piece, final_items, final_setup_fee, public_token FROM quotes WHERE id = $1", [multi]);
   check(
-    "the owner approves each line's price, and the total is the sum of the lines plus setup",
-    approvedMulti.status === "approved" && Number(approvedMulti.final_total) === 174 + 252 + 30 && approvedMulti.final_per_piece === null && approvedMulti.final_items.length === 2 && approvedMulti.final_items[1].perPiece === 21,
+    "the owner approves each line's price, and the total is the lines plus setup plus sales tax",
+    approvedMulti.status === "approved" && Number(approvedMulti.final_total) === 495.9 && approvedMulti.final_per_piece === null && approvedMulti.final_items.length === 2 && approvedMulti.final_items[1].perPiece === 21,
     JSON.stringify(approvedMulti),
   );
   const multiCustomer = (await fetch(`${origin}/q/${approvedMulti.public_token}`).then((response) => response.text())).replace(/<!-- -->/g, "");
   check(
     "the customer's quote page lists every line and the total",
-    multiCustomer.includes("12 × black Yupoong Flexfit caps at $14.50 each") && multiCustomer.includes("12 × New Era snapbacks at $21.00 each") && multiCustomer.includes("$456.00"),
+    multiCustomer.includes("12 × black Yupoong Flexfit caps at $14.50 each") && multiCustomer.includes("12 × New Era snapbacks at $21.00 each") && multiCustomer.includes("Sales tax") && multiCustomer.includes("$39.90") && multiCustomer.includes("$495.90"),
   );
   const multiEmail = standIns.emails.findLast((email) => email.to?.[0] === "casey@example.test");
-  check("the quote email lists every line", multiEmail?.text?.includes("12 x black Yupoong Flexfit caps: $14.50 each") && multiEmail.text.includes("12 x New Era snapbacks: $21.00 each") && multiEmail.text.includes("Total: $456.00"), String(multiEmail?.text).slice(0, 300));
+  check("the quote email lists every line", multiEmail?.text?.includes("12 x black Yupoong Flexfit caps: $14.50 each") && multiEmail.text.includes("12 x New Era snapbacks: $21.00 each") && multiEmail.text.includes("Sales tax: $39.90") && multiEmail.text.includes("Total: $495.90"), String(multiEmail?.text).slice(0, 300));
   const lateItems = await call("PATCH", `/api/quotes/${multi}`, { items: [twoItems[0]] });
   check("once approved, the assistant cannot change the items", lateItems.status === 409 && (await one("SELECT final_items FROM quotes WHERE id = $1", [multi])).final_items.length === 2);
   const multiLink = await call("POST", `/api/quotes/${multi}/payment-link`);
-  check("the payment link is for the full total of all lines", multiLink.status === 200 && multiLink.data.total === 456);
+  check("the payment link is for the full total of all lines", multiLink.status === 200 && multiLink.data.total === 495.9);
 
   await submit(`/admin/quotes/${multi}`, "Send payment link to customer");
   const checkoutsBefore = standIns.checkouts.size;
   await fetch(`${origin}/q/${approvedMulti.public_token}/pay`, { redirect: "manual" });
   const checkout = [...standIns.checkouts.values()].at(-1);
-  const names = [0, 1, 2].map((index) => checkout?.params.get(`line_items[${index}][price_data][product_data][name]`));
+  const names = [0, 1, 2, 3].map((index) => checkout?.params.get(`line_items[${index}][price_data][product_data][name]`));
   check(
     "Stripe Checkout charges one line per item, adding up to the approved total",
-    standIns.checkouts.size === checkoutsBefore + 1 && checkout.amount === 45600 && names[0] === "black Yupoong Flexfit caps" && names[1] === "New Era snapbacks" && names[2] === "Setup fee",
+    standIns.checkouts.size === checkoutsBefore + 1 && checkout.amount === 49590 && names[0] === "black Yupoong Flexfit caps" && names[1] === "New Era snapbacks" && names[2] === "Setup fee" && names[3] === "Sales tax",
     JSON.stringify({ names, amount: checkout?.amount }),
   );
   const invoiceMade = await submit(`/admin/quotes/${multi}`, "Create invoice");
   const invoiceRow = await one("SELECT items FROM invoices WHERE quote_id = $1", [multi]);
   check(
     "an invoice made from the quote lists every line with its quantity and price, and adds up to the same total",
-    invoiceMade.location?.includes("/admin/invoices/") && invoiceRow.items.length === 3 && invoiceRow.items[0].kind === "item" && invoiceRow.items[0].quantity === 12 && invoiceRow.items[0].unitCents === 1450 && invoiceRow.items[1].kind === "item" && invoiceRow.items[1].unitCents === 2100 && invoiceRow.items[2].kind === "setup" && invoiceRow.items.reduce((sum, item) => sum + item.unitCents * item.quantity, 0) === 45600,
+    invoiceMade.location?.includes("/admin/invoices/") && invoiceRow.items.length === 4 && invoiceRow.items[0].kind === "item" && invoiceRow.items[0].quantity === 12 && invoiceRow.items[0].unitCents === 1450 && invoiceRow.items[1].kind === "item" && invoiceRow.items[1].unitCents === 2100 && invoiceRow.items[2].kind === "setup" && invoiceRow.items[3].description === "Sales tax" && invoiceRow.items[3].unitCents === 3990 && invoiceRow.items.reduce((sum, item) => sum + item.unitCents * item.quantity, 0) === 49590,
     JSON.stringify(invoiceRow?.items),
   );
 
@@ -675,7 +680,11 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     [quoteId],
   );
   const quotePath = `/admin/quotes/${quoteId}`;
-  const approved = await submit(quotePath, 'id="approve-form"', { perPiece: "15", setupFee: "0", otherCharges: "0" });
+  const approvePage = (await page(quotePath)).replace(/<!-- -->/g, "");
+  check("the approval form starts with 8.75% sales tax ticked and shows a total", /name="chargeTax"[^>]*checked/.test(approvePage) && approvePage.includes("Charge 8.75% sales tax") && approvePage.includes("Total the customer pays"));
+  const approved = await submit(quotePath, 'id="approve-form"', { perPiece: "15", setupFee: "0", otherCharges: "0", chargeTax: "no" });
+  const untaxed = await one("SELECT final_total, sales_tax FROM quotes WHERE id = $1", [quoteId]);
+  check("unticking sales tax charges none", Number(untaxed.final_total) === 360 && untaxed.sales_tax === 0, JSON.stringify(untaxed));
   check("approving a quote texts the customer the quote link", approved.location?.includes("text=sent") && textsTo(customer).some((text) => text.body.startsWith("Hi Ana, your quote from Same Day Embroidery is ready:") && text.body.includes("/q/")), String(approved.location));
   const linkSent = await submit(quotePath, "Send payment link to customer");
   check("sending the payment link also texts it", linkSent.location?.includes("text=sent") && textsTo(customer).some((text) => text.body.includes("ready for payment") && /\/q\/\w+\/pay$/.test(text.body)), String(linkSent.location));
