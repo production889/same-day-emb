@@ -649,7 +649,7 @@ export default async function AdminQuotePage({
             <p className="mt-4 text-sm text-slate">
               {ownItems
                 ? "The customer is bringing their own items, so there are no blanks to order."
-                : "SanMar and S&S aren't connected yet, so blanks are ordered by hand for now."}
+                : "Blanks are ordered by hand. Check S&S stock and your cost in the Blanks tab."}
             </p>
           </section>
 

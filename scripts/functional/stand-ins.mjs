@@ -110,6 +110,8 @@ export async function startStandIns() {
   // Twilio: every text the site sent, and the numbers that have replied STOP.
   const texts = [];
   const twilioOptedOut = new Set();
+  // S&S Activewear: every lookup the site made.
+  const ssRequests = [];
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
@@ -254,6 +256,39 @@ export async function startStandIns() {
         const message = mailbox.find((candidate) => candidate.id === url.split("/").at(-1).split("?")[0]);
         response.statusCode = message ? 200 : 404;
         response.end(JSON.stringify(message ? gmailJson(message) : {}));
+      } else if (request.method === "GET" && url.startsWith("/v2/")) {
+        // S&S Activewear: one style, Gildan 5000, in two colors.
+        const expected = `Basic ${Buffer.from("000000:functional-test-ss-key-not-real").toString("base64")}`;
+        if (request.headers.authorization !== expected) {
+          response.statusCode = 401;
+          response.end("{}");
+          return;
+        }
+        ssRequests.push(url);
+        const style = { styleID: 39, partNumber: "00060", brandName: "Gildan", styleName: "5000", title: "Heavy Cotton T-Shirt" };
+        if (url.startsWith("/v2/styles/?search=")) {
+          const term = decodeURIComponent(url.split("=")[1] ?? "").toLowerCase();
+          if (!"gildan 5000 heavy cotton t-shirt".includes(term)) {
+            response.statusCode = 404;
+            response.end("[]");
+            return;
+          }
+          response.end(JSON.stringify([style]));
+        } else if (url === "/v2/styles/?styleid=39") {
+          response.end(JSON.stringify([style]));
+        } else if (url.startsWith("/v2/products/?styleid=39")) {
+          response.end(
+            JSON.stringify([
+              { sku: "B1", colorName: "Black", sizeName: "S", sizeOrder: "B", qty: 1520, customerPrice: 3.12 },
+              { sku: "B2", colorName: "Black", sizeName: "M", sizeOrder: "C", qty: 0, customerPrice: 3.12 },
+              { sku: "B3", colorName: "Black", sizeName: "2XL", sizeOrder: "F", qty: 88, customerPrice: 4.87 },
+              { sku: "W1", colorName: "White", sizeName: "S", sizeOrder: "B", qty: 640, customerPrice: 2.68 },
+            ]),
+          );
+        } else {
+          response.statusCode = 404;
+          response.end("[]");
+        }
       } else if (url.endsWith("/emails")) {
         emails.push(JSON.parse(body));
         response.end(JSON.stringify({ id: "stand-in" }));
@@ -270,6 +305,7 @@ export async function startStandIns() {
     emails,
     checkouts,
     settings,
+    ssRequests,
     /** Stands in for a customer completing Stripe's payment page. */
     pay: (id) => {
       checkouts.get(id).paid = true;

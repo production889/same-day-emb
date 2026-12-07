@@ -429,6 +429,20 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
+  // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
+  check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
+  const ssStart = standIns.ssRequests.length;
+  const blankSearch = (await page("/admin/blanks?q=gildan%205000")).replace(/<!-- -->/g, "");
+  check("searching S&S lists matching styles", blankSearch.includes("Gildan 5000") && blankSearch.includes("Heavy Cotton T-Shirt") && blankSearch.includes("style=39"));
+  const blankStyle = (await page("/admin/blanks?q=gildan%205000&style=39")).replace(/<!-- -->/g, "");
+  check(
+    "a style shows stock by color and size, with your cost",
+    blankStyle.includes("Black") && blankStyle.includes("White") && blankStyle.includes("1,520") && blankStyle.includes("$3.12") && blankStyle.includes("$2.68 to $4.87 a piece"),
+  );
+  check("S&S is only read, never written to", standIns.ssRequests.length > ssStart && standIns.ssRequests.slice(ssStart).every((url) => url.startsWith("/v2/styles/") || url.startsWith("/v2/products/")));
+  const blankNone = (await page("/admin/blanks?q=zzznothing")).replace(/<!-- -->/g, "");
+  check("a search with no match says so", blankNone.includes("Nothing at S&amp;S matches"));
+
   await runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId });
   await runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns });
 }
