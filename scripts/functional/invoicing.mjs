@@ -429,6 +429,40 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
+  // --- The Paid tab lists paid invoices too, each once ------------------------------------------
+  const paidTab = (await page("/admin?status=paid")).replace(/<!-- -->/g, "");
+  check("a walk-in invoice marked paid shows on the Paid tab", paidTab.includes(`/admin/invoices/${walkInId}`) && paidTab.includes("Cash: receipt 12"));
+  const quotePaidInvoice = await one("SELECT i.id FROM invoices i JOIN quotes q ON q.id = i.quote_id WHERE i.status = 'paid' AND q.status = 'paid' LIMIT 1");
+  if (quotePaidInvoice) check("an invoice whose quote is already listed as paid is not listed twice", !paidTab.includes(`/admin/invoices/${quotePaidInvoice.id}`));
+  const expectedPaid = (await one(
+    "SELECT (SELECT count(*) FROM quotes WHERE status = 'paid') + (SELECT count(*) FROM invoices i WHERE i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid'))::int AS n",
+  )).n;
+  check("the Paid tab count includes paid invoices", paidTab.includes(`Paid · ${expectedPaid}`), String(expectedPaid));
+
+  // --- Customer details and billing address ------------------------------------------------------
+  const walkInPage = await page(walkInPath);
+  const walkInCustomer = await one("SELECT c.id, c.stripe_customer_id FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId]);
+  const customerPath = `/admin/customers/${walkInCustomer.id}?invoice=${walkInId}`;
+  check("a finalized invoice shows a billing address box and an Edit customer button", walkInPage.includes("Billing address") && walkInPage.includes("Not on file yet") && walkInPage.includes(`/admin/customers/${walkInCustomer.id}`));
+  check("the customer page requires sign-in", (await fetch(`${origin}${customerPath}`, { redirect: "manual" })).status !== 200);
+  const badZip = await submit(customerPath, "Save customer", { addressZip: "924" });
+  check("a ZIP code that doesn't look right is refused", badZip.location?.includes("error=bad-zip"));
+  const savedCustomer = await submit(customerPath, "Save customer", { phone: "909 555 0123", addressLine1: "123 Main St", addressCity: "San Bernardino", addressState: "CA", addressZip: "92408" });
+  const customerRow = await one("SELECT phone, address_line1, city, state, postal_code FROM customers WHERE id = $1", [walkInCustomer.id]);
+  check(
+    "Edit customer saves the details and billing address, and goes back to the invoice",
+    savedCustomer.location?.includes(`/admin/invoices/${walkInId}?notice=customer-saved`) && customerRow.address_line1 === "123 Main St" && customerRow.city === "San Bernardino" && customerRow.state === "CA" && customerRow.postal_code === "92408",
+    JSON.stringify(customerRow),
+  );
+  const stripeCustomer = standIns.customers.get(walkInCustomer.stripe_customer_id);
+  check(
+    "the customer's billing address is sent to Stripe for future invoices",
+    stripeCustomer?.get("address[line1]") === "123 Main St" && stripeCustomer?.get("address[state]") === "CA" && stripeCustomer?.get("address[postal_code]") === "92408" && stripeCustomer?.get("address[country]") === "US",
+  );
+  check("the invoice shows the address in its box", (await page(walkInPath)).includes("San Bernardino, CA 92408"));
+  const customersTab = (await page("/admin/customers")).replace(/<!-- -->/g, "");
+  check("the Customers tab shows where customers are, by state and city", customersTab.includes("California") && customersTab.includes("San Bernardino, CA") && customersTab.includes("123 Main St"));
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;
@@ -439,7 +473,25 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     "a style shows stock by color and size, with your cost",
     blankStyle.includes("Black") && blankStyle.includes("White") && blankStyle.includes("1,520") && blankStyle.includes("$3.12") && blankStyle.includes("$2.68 to $4.87 a piece"),
   );
-  check("S&S is only read, never written to", standIns.ssRequests.length > ssStart && standIns.ssRequests.slice(ssStart).every((url) => url.startsWith("/v2/styles/") || url.startsWith("/v2/products/")));
+  check("S&S is only read, never written to", standIns.ssRequests.length > ssStart && standIns.ssRequests.slice(ssStart).every((url) => url.startsWith("/v2/styles/") || url.startsWith("/v2/products/") || url.startsWith("/Images/")));
+  check("the Blanks page shows S&S photos through this site", blankStyle.includes("/admin/blanks/image?p=Images%2FColor%2F17130_f_fm.jpg"));
+  const photo = await get("/admin/blanks/image?p=Images%2FColor%2F17130_f_fm.jpg");
+  check("an S&S photo is served from this site to signed-in staff", photo.status === 200 && photo.headers.get("content-type") === "image/jpeg");
+  check("S&S photos and lookups need sign-in", (await fetch(`${origin}/admin/blanks/image?p=Images%2FColor%2F17130_f_fm.jpg`)).status === 401 && (await fetch(`${origin}/admin/blanks/lookup?q=5000`)).status === 401);
+  check("only S&S image paths are fetched", (await get("/admin/blanks/image?p=..%2F..%2Fetc%2Fpasswd")).status === 404 && (await get(`/admin/blanks/image?p=${encodeURIComponent("https://evil.test/a.jpg")}`)).status === 404);
+  const lookup = await (await get("/admin/blanks/lookup?q=5000")).json();
+  check("typing 5000 in the invoice picker finds the style with its photo", lookup.styles?.[0]?.styleName === "5000" && lookup.styles[0].image === "/admin/blanks/image?p=Images%2FStyle%2F39_fm.jpg");
+  const lookupStyle = await (await get("/admin/blanks/lookup?style=39")).json();
+  check(
+    "picking the style gives colors, sizes, stock, cost and the color photo",
+    JSON.stringify(lookupStyle.sizes) === JSON.stringify(["S", "M", "2XL"]) && lookupStyle.colors[0].name === "Black" && lookupStyle.colors[0].cells[0].qty === 1520 && lookupStyle.colors[0].cells[0].costCents === 312 && lookupStyle.colors[0].image?.includes("17130_f_fm.jpg"),
+  );
+  const draftForPicker = await one("SELECT id FROM invoices WHERE status = 'draft' AND source <> 'quote' LIMIT 1");
+  if (draftForPicker) {
+    const pickerPage = await page(`/admin/invoices/${draftForPicker.id}`);
+    check("a draft invoice offers Add a blank from S&S", pickerPage.includes("Add a blank from S&amp;S"));
+    check("Needed by is a calendar date field", pickerPage.includes('type="date"') && pickerPage.includes('name="deadline"'));
+  }
   const blankNone = (await page("/admin/blanks?q=zzznothing")).replace(/<!-- -->/g, "");
   check("a search with no match says so", blankNone.includes("Nothing at S&amp;S matches"));
 

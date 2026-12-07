@@ -1,6 +1,6 @@
 import "server-only";
 
-import { dollarsToCents, type BlankSku } from "@/domain/blanks";
+import { dollarsToCents, isSsImagePath, type BlankSku } from "@/domain/blanks";
 
 /**
  * Reads styles, stock and your prices from S&S Activewear's API v2 (docs: api.ssactivewear.com/V2,
@@ -8,7 +8,8 @@ import { dollarsToCents, type BlankSku } from "@/domain/blanks";
  *
  * Needs SS_ACCOUNT_NUMBER (your S&S account number) and SS_API_KEY (from My Account on ssactivewear.com).
  * They are sent as the username and password of HTTP Basic auth, from the server only. SS_BASE_URL exists
- * for tests only. S&S allows 60 requests a minute.
+ * for tests only. S&S allows 60 requests a minute. Photos come from www.ssactivewear.com (SS_IMAGE_BASE_URL in
+ * tests) and are passed through this site, because the site's security rules allow only its own images.
  */
 
 const TIMEOUT_MS = 15_000;
@@ -56,14 +57,21 @@ export interface SsStyle {
   brandName: string;
   styleName: string;
   title: string;
+  /** S&S's path for the style photo, or null. */
+  image: string | null;
 }
+
+const imagePath = (value: unknown): string | null => {
+  const path = str(value).replace(/^\/+/, "");
+  return path !== "" && isSsImagePath(path) ? path : null;
+};
 
 function toStyle(raw: unknown): SsStyle | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
   const styleID = Number(record.styleID);
   if (!Number.isInteger(styleID) || styleID <= 0) return null;
-  return { styleID, brandName: str(record.brandName), styleName: str(record.styleName), title: str(record.title) };
+  return { styleID, brandName: str(record.brandName), styleName: str(record.styleName), title: str(record.title), image: imagePath(record.styleImage) };
 }
 
 /** Styles matching what was typed, such as "5000", "Gildan 5000" or "hoodie". At most 40. */
@@ -81,7 +89,7 @@ export async function getStyle(styleID: number): Promise<SsStyle | null> {
 
 /** Every color and size of one style, with stock across all warehouses and your price per piece. */
 export async function styleSkus(styleID: number): Promise<BlankSku[]> {
-  const rows = await get(`/v2/products/?styleid=${styleID}&fields=sku,colorName,sizeName,sizeOrder,qty,customerPrice`);
+  const rows = await get(`/v2/products/?styleid=${styleID}&fields=sku,colorName,sizeName,sizeOrder,qty,customerPrice,colorFrontImage,colorSwatchImage`);
   return rows.flatMap((raw) => {
     if (typeof raw !== "object" || raw === null) return [];
     const record = raw as Record<string, unknown>;
@@ -89,6 +97,24 @@ export async function styleSkus(styleID: number): Promise<BlankSku[]> {
     const sizeName = str(record.sizeName);
     if (colorName === "" || sizeName === "") return [];
     const qty = Number(record.qty);
-    return [{ sku: str(record.sku), colorName, sizeName, sizeOrder: str(record.sizeOrder), qty: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 0, costCents: dollarsToCents(record.customerPrice) }];
+    return [{ sku: str(record.sku), colorName, sizeName, sizeOrder: str(record.sizeOrder), qty: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 0, costCents: dollarsToCents(record.customerPrice), frontImage: imagePath(record.colorFrontImage), swatchImage: imagePath(record.colorSwatchImage) }];
   });
+}
+
+/**
+ * Fetches one S&S product photo so this site can show it (the site only shows its own images). Only
+ * S&S image paths are accepted. Null when the photo can't be had.
+ */
+export async function fetchSsImage(path: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
+  if (!isSsImagePath(path)) return null;
+  const base = (process.env.SS_IMAGE_BASE_URL ?? "https://www.ssactivewear.com").replace(/\/+$/, "");
+  try {
+    const response = await fetch(`${base}/${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS), cache: "force-cache" });
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !/^image\/(jpeg|png)$/.test(contentType.split(";")[0]?.trim() ?? "")) return null;
+    const bytes = await response.arrayBuffer();
+    return bytes.byteLength > 0 && bytes.byteLength <= 5_000_000 ? { contentType: contentType.split(";")[0]?.trim() ?? "image/jpeg", bytes } : null;
+  } catch {
+    return null;
+  }
 }

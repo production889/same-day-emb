@@ -79,5 +79,6 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     SS_ACCOUNT_NUMBER: "000000",
     SS_API_KEY: "functional-test-ss-key-not-real",
     SS_BASE_URL: standInOrigin,
+    SS_IMAGE_BASE_URL: standInOrigin,
   };
 }

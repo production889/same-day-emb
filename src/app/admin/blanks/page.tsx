@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatCents } from "@/domain/invoice";
-import { toGrid, type BlankGrid } from "@/domain/blanks";
+import { blankImageUrl, toGrid, type BlankGrid } from "@/domain/blanks";
 import { requireAdmin } from "@/server/auth";
 import { countQuotesByStatus } from "@/server/db";
 import { SsError, getStyle, isSsConfigured, searchStyles, styleSkus, type SsFailure, type SsStyle } from "@/server/ssactivewear";
@@ -99,9 +99,13 @@ function StyleList({ styles, query }: { styles: SsStyle[]; query: string }) {
     <ul className="mt-5 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-charcoal">
       {styles.map((style) => (
         <li key={style.styleID}>
-          <Link href={`/admin/blanks?q=${encodeURIComponent(query)}&style=${style.styleID}`} className="flex flex-wrap items-baseline gap-x-3 px-6 py-4 hover:bg-raised/60">
-            <span className="font-semibold">{styleLabel(style)}</span>
-            <span className="text-sm text-slate">{style.title}</span>
+          <Link href={`/admin/blanks?q=${encodeURIComponent(query)}&style=${style.styleID}`} className="flex items-center gap-4 px-6 py-3 hover:bg-raised/60">
+            {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
+            {blankImageUrl(style.image) ? <img src={blankImageUrl(style.image) ?? ""} alt="" className="size-14 shrink-0 rounded-md bg-white object-contain" /> : <span className="size-14 shrink-0 rounded-md bg-raised" />}
+            <span className="min-w-0">
+              <span className="block font-semibold">{styleLabel(style)}</span>
+              <span className="block text-sm text-slate">{style.title}</span>
+            </span>
           </Link>
         </li>
       ))}
@@ -124,6 +128,8 @@ function StyleDetail({ style, styleID, grid, query }: { style: SsStyle | null; s
         {style ? styleLabel(style) : `Style ${styleID}`}
       </h2>
       {style?.title ? <p className="text-slate">{style.title}</p> : null}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {blankImageUrl(style?.image ?? null) ? <img src={blankImageUrl(style?.image ?? null) ?? ""} alt={style ? styleLabel(style) : ""} className="mt-3 size-40 rounded-lg bg-white object-contain" /> : null}
       <p className="mt-1 text-sm text-slate">
         Your cost: {low === null || high === null ? "not given by S&S" : low === high ? `${formatCents(low)} a piece` : `${formatCents(low)} to ${formatCents(high)} a piece, by size and color`}. Stock is the total across S&amp;S
         warehouses, as of now.
@@ -152,7 +158,11 @@ function StyleDetail({ style, styleID, grid, query }: { style: SsStyle | null; s
               {grid.colors.map((color) => (
                 <tr key={color.name} className="border-b border-line last:border-b-0">
                   <th scope="row" className="px-4 py-2.5 font-semibold">
-                    {color.name}
+                    <span className="flex items-center gap-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {blankImageUrl(color.frontImage) ? <img src={blankImageUrl(color.frontImage) ?? ""} alt="" className="size-12 shrink-0 rounded-md bg-white object-contain" /> : null}
+                      {color.name}
+                    </span>
                   </th>
                   {color.cells.map((cell, index) => (
                     <td key={grid.sizes[index]} className={`px-3 py-2.5 text-right ${cell === null ? "text-slate" : cell.qty === 0 ? "text-danger" : ""}`}>

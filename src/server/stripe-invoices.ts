@@ -122,18 +122,41 @@ export async function createStripeCustomer(invoice: InvoiceRow): Promise<string>
   if (name) body.set("name", name.slice(0, 200));
   if (invoice.customer_email) body.set("email", invoice.customer_email);
   if (invoice.customer_phone) body.set("phone", invoice.customer_phone.slice(0, 20));
+  setStripeAddress(body, invoice, false);
   const fingerprint = createHash("sha256").update(body.toString()).digest("hex").slice(0, 16);
   const created = await call<{ id?: string }>("POST", "/customers", body, `sde-customer-${invoice.customer_id}-${fingerprint}`);
   if (!created.id) throw new Error("Stripe response had no customer id");
   return created.id;
 }
 
-export async function updateStripeCustomer(stripeCustomerId: string, invoice: InvoiceRow): Promise<void> {
+/** The customer fields Stripe keeps. An invoice row has them, and so does the customer edit page. */
+export type StripeCustomerFields = Pick<
+  InvoiceRow,
+  "customer_name" | "customer_company" | "customer_email" | "customer_phone" | "customer_address_line1" | "customer_address_line2" | "customer_city" | "customer_state" | "customer_postal_code"
+>;
+
+/** Puts the billing address on a Stripe customer request. Stripe prints it on invoices made after this. */
+function setStripeAddress(body: URLSearchParams, customer: StripeCustomerFields, clearEmpty: boolean): void {
+  const parts: Array<[string, string | null]> = [
+    ["line1", customer.customer_address_line1],
+    ["line2", customer.customer_address_line2],
+    ["city", customer.customer_city],
+    ["state", customer.customer_state],
+    ["postal_code", customer.customer_postal_code],
+  ];
+  if (!parts.some(([, value]) => value)) return;
+  for (const [key, value] of parts) if (value || clearEmpty) body.set(`address[${key}]`, (value ?? "").slice(0, 200));
+  body.set("address[country]", "US");
+}
+
+export async function updateStripeCustomer(stripeCustomerId: string, invoice: StripeCustomerFields): Promise<void> {
   if (!/^cus_[A-Za-z0-9_]+$/.test(stripeCustomerId)) throw new Error("Invalid Stripe customer id");
   const body = new URLSearchParams();
   const name = [invoice.customer_name, invoice.customer_company].filter(Boolean).join(", ");
   if (name) body.set("name", name.slice(0, 200));
   body.set("email", invoice.customer_email ?? "");
+  if (invoice.customer_phone) body.set("phone", invoice.customer_phone.slice(0, 20));
+  setStripeAddress(body, invoice, true);
   await call("POST", `/customers/${stripeCustomerId}`, body);
 }
 

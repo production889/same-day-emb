@@ -10,7 +10,7 @@ const tabClass = (active: boolean) =>
   }`;
 
 /** The back office tab row: one tab per quote status, then Invoices and API spend. Shared by those pages. */
-export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices" | "texts" | "blanks"; counts: Record<QuoteStatus, number> }) {
+export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices" | "texts" | "blanks" | "customers"; counts: Record<QuoteStatus, number> }) {
   return (
     <nav aria-label="Back office sections" className="mt-8 flex flex-wrap gap-2">
       {QUOTE_STATUSES.map((option) => (
@@ -20,6 +20,9 @@ export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | 
       ))}
       <Link href="/admin/invoices" aria-current={active === "invoices" ? "page" : undefined} className={tabClass(active === "invoices")}>
         Invoices
+      </Link>
+      <Link href="/admin/customers" aria-current={active === "customers" ? "page" : undefined} className={tabClass(active === "customers")}>
+        Customers
       </Link>
       <Link href="/admin/texts" aria-current={active === "texts" ? "page" : undefined} className={tabClass(active === "texts")}>
         Texts
