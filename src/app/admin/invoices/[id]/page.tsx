@@ -21,11 +21,13 @@ import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInv
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
+import { listAttachments } from "@/server/attachments";
 import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
 import { calendarDay, money, timestamp } from "../../format";
 import { AddressFields } from "../../address-fields";
+import { FilesSection } from "../../attachments/files-section";
 import { addressLines } from "@/domain/address";
 import {
   deleteInvoiceAction,
@@ -108,7 +110,7 @@ export default async function InvoicePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string; text?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; text?: string; files?: string }>;
 }) {
   await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
@@ -116,7 +118,7 @@ export default async function InvoicePage({
   if (found === null) notFound();
   // Ask Stripe where a finalized invoice stands, so the status here is Stripe's and not a guess.
   const invoice = await ensureInvoiceLinks(await syncInvoice(found));
-  const { error, notice, text } = await searchParams;
+  const { error, notice, text, files: filesResult } = await searchParams;
   const textingOn = isTwilioConfigured();
 
   const draft = toDraft(invoice);
@@ -126,10 +128,13 @@ export default async function InvoicePage({
   const isDraft = invoice.status === "draft";
   const fromQuote = invoice.source === "quote";
   const stripeOn = isStripeConfigured() && isBillingOn();
-  const [emails, customers, earlierQuotes] = await Promise.all([
+  const [emails, customers, earlierQuotes, invoiceFiles, quoteFiles, customerFiles] = await Promise.all([
     listEmailsForInvoice(invoice.id),
     isDraft ? listCustomers() : Promise.resolve([]),
     invoice.source === "email" && invoice.customer_email ? listApprovedQuotesForEmail(invoice.customer_email) : Promise.resolve([]),
+    listAttachments("invoice", [invoice.id]),
+    invoice.quote_id ? listAttachments("quote", [invoice.quote_id]) : Promise.resolve([]),
+    invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
   const rows: Array<InvoiceItem | null> = isDraft && !fromQuote ? [...goods, ...Array.from({ length: BLANK_ROWS }, () => null)] : goods;
@@ -421,6 +426,17 @@ export default async function InvoicePage({
               </div>
             )}
           </section>
+
+          <FilesSection
+            ownerType="invoice"
+            ownerId={invoice.id}
+            files={invoiceFiles}
+            result={filesResult}
+            inherited={[
+              ...(invoice.quote_id ? [{ label: "quote", href: `/admin/quotes/${invoice.quote_id}#files`, files: quoteFiles }] : []),
+              ...(invoice.customer_id ? [{ label: "customer", href: `/admin/customers/${invoice.customer_id}#files`, files: customerFiles }] : []),
+            ]}
+          />
         </div>
 
         <div className="flex flex-col gap-6">

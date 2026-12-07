@@ -463,6 +463,59 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const customersTab = (await page("/admin/customers")).replace(/<!-- -->/g, "");
   check("the Customers tab shows where customers are, by state and city", customersTab.includes("California") && customersTab.includes("San Bernardino, CA") && customersTab.includes("123 Main St"));
 
+  // --- Files: staff upload to invoices, quotes and customers ---------------------------------------
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const uploadForm = (ownerType, ownerId, files, extra = {}) => {
+    const form = new FormData();
+    form.set("ownerType", ownerType);
+    form.set("ownerId", ownerId);
+    for (const [name, bytes] of files) form.append("files", new Blob([bytes]), name);
+    for (const [key, value] of Object.entries(extra)) form.set(key, value);
+    return form;
+  };
+  check("the invoice page has a Files section with an upload button", (await page(walkInPath)).includes('action="/admin/attachments"'));
+  const noCookie = await fetch(`${origin}/admin/attachments`, { method: "POST", headers: { origin }, body: uploadForm("invoice", walkInId, [["logo.png", pngBytes]]), redirect: "manual" });
+  check("uploading needs sign-in", noCookie.status === 401);
+  const crossSite = await fetch(`${origin}/admin/attachments`, { method: "POST", headers: { cookie }, body: uploadForm("invoice", walkInId, [["logo.png", pngBytes]]), redirect: "manual" });
+  check("uploading from another site is refused", crossSite.status === 403);
+  const uploaded = await post("/admin/attachments", uploadForm("invoice", walkInId, [["Hacienda logo.png", pngBytes], ["Don Juan left chest.dst", Buffer.from([0x4c, 0x41, 0x3a, 0x20])]]));
+  check("staff can upload an image and an embroidery file to an invoice", uploaded.status === 303 && uploaded.headers.get("location")?.includes(`/admin/invoices/${walkInId}?files=added-2`), uploaded.headers.get("location"));
+  const walkInFiles = await database.query("SELECT id, file_name, kind FROM attachments WHERE owner_type = 'invoice' AND owner_id = $1 ORDER BY created_at", [walkInId]);
+  const [pngFile, dstFile] = walkInFiles.rows;
+  check("both files are stored with their kind", pngFile?.kind === "image" && dstFile?.kind === "embroidery" && dstFile?.file_name === "Don Juan left chest.dst");
+  const listed = await page(walkInPath);
+  check("the invoice lists the uploaded files", listed.includes("Hacienda logo.png") && listed.includes("Don Juan left chest.dst"));
+  const dstDownload = await get(`/admin/attachments/${dstFile.id}/x`);
+  check("an embroidery file downloads, never opens in the page", dstDownload.status === 200 && dstDownload.headers.get("content-disposition")?.startsWith("attachment") && dstDownload.headers.get("content-type") === "application/octet-stream");
+  const pngView = await get(`/admin/attachments/${pngFile.id}/x`);
+  check("an image opens in the page for staff", pngView.status === 200 && pngView.headers.get("content-type") === "image/png" && pngView.headers.get("content-disposition")?.startsWith("inline"));
+  check("files are only for signed-in staff", (await fetch(`${origin}/admin/attachments/${pngFile.id}/x`)).status === 401);
+  const badType = await post("/admin/attachments", uploadForm("invoice", walkInId, [["run.exe", Buffer.from([1, 2, 3])]]));
+  const fakePng = await post("/admin/attachments", uploadForm("invoice", walkInId, [["fake.png", Buffer.from("not a png")]]));
+  check("other file types and renamed files are refused", badType.headers.get("location")?.includes("files=type") && fakePng.headers.get("location")?.includes("files=type"));
+  const svgUp = await post("/admin/attachments", uploadForm("customer", walkInCustomer.id, [["logo.svg", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")]]));
+  const svgFile = (await one("SELECT id FROM attachments WHERE owner_type = 'customer' AND owner_id = $1 AND file_name = 'logo.svg'", [walkInCustomer.id]));
+  const svgDownload = await get(`/admin/attachments/${svgFile.id}/logo.svg`);
+  check("a customer's vector file is kept and always downloaded, so it can't run in the page", svgUp.headers.get("location")?.includes(`/admin/customers/${walkInCustomer.id}?files=added-1`) && svgDownload.headers.get("content-disposition")?.startsWith("attachment") && svgDownload.headers.get("content-type") === "application/octet-stream");
+  check("the invoice shows the customer's files too", (await page(walkInPath)).includes("logo.svg"));
+  check("the production slip shows the invoice's images and lists its other files", (await page(`${walkInPath}/production`)).includes(`/admin/attachments/${pngFile.id}/`) && (await page(`${walkInPath}/production`)).includes("Don Juan left chest.dst"));
+  const removeNoConfirm = await submit(walkInPath, "Remove");
+  check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
+  const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");
+  check("a quote with a customer link exists to test sharing", sharedQuote !== undefined);
+  if (sharedQuote) {
+    await post("/admin/attachments", uploadForm("quote", sharedQuote.id, [["proof.png", pngBytes]], { customerCanSee: "yes" }));
+    await post("/admin/attachments", uploadForm("quote", sharedQuote.id, [["internal.png", pngBytes]]));
+    const shownFile = await one("SELECT id FROM attachments WHERE owner_id = $1 AND file_name = 'proof.png'", [sharedQuote.id]);
+    const hiddenFile = await one("SELECT id FROM attachments WHERE owner_id = $1 AND file_name = 'internal.png'", [sharedQuote.id]);
+    const customerResponse = await fetch(`${origin}/q/${sharedQuote.public_token}`);
+    const customerPage = await customerResponse.text();
+    check(
+      "a quote image marked for the customer shows on their quote page, and others don't",
+      customerPage.includes(`/q/${sharedQuote.public_token}/files/${shownFile.id}`) && !customerPage.includes(hiddenFile.id) && (await fetch(`${origin}/q/${sharedQuote.public_token}/files/${shownFile.id}`)).status === 200 && (await fetch(`${origin}/q/${sharedQuote.public_token}/files/${hiddenFile.id}`)).status === 404,
+    );
+  }
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;

@@ -5,9 +5,11 @@ import { z } from "zod";
 
 import { requireAdmin } from "@/server/auth";
 import { getQuote, listQuoteFiles } from "@/server/db";
+import { listAttachments } from "@/server/attachments";
 import { getInvoice } from "@/server/invoice-db";
 
 import { calendarDay, timestamp } from "../../../format";
+import { fileUrl } from "../../../attachments/files-section";
 import { PrintButton } from "../slip/print-button";
 
 export const metadata: Metadata = { title: "Production slip" };
@@ -27,6 +29,9 @@ export default async function ProductionSlipPage({ params }: { params: Promise<{
   if (invoice === null || invoice.status === "void") notFound();
 
   const [quote, files] = invoice.quote_id ? await Promise.all([getQuote(invoice.quote_id), listQuoteFiles(invoice.quote_id)]) : [null, []];
+  const attached = [...(await listAttachments("invoice", [invoice.id])), ...(invoice.quote_id ? await listAttachments("quote", [invoice.quote_id]) : [])];
+  const attachedImages = attached.filter((file) => file.kind === "image");
+  const otherFiles = attached.filter((file) => file.kind !== "image");
   const mockup = files.filter((file) => file.kind === "mockup").at(-1) ?? null;
   const goods = invoice.items.filter((item) => item.kind === "item");
   const pieces = goods.reduce((sum, item) => sum + item.quantity, 0);
@@ -143,6 +148,23 @@ export default async function ProductionSlipPage({ params }: { params: Promise<{
           ) : null}
         </dl>
 
+        {otherFiles.length ? (
+          <p className="mt-4 text-sm">
+            <span className="font-semibold">Files in Same Day OS: </span>
+            {otherFiles.map((file) => file.file_name).join(", ")}
+          </p>
+        ) : null}
+        {attachedImages.length ? (
+          <div className="mt-6 grid grid-cols-2 gap-4 break-inside-avoid">
+            {attachedImages.map((file) => (
+              <figure key={file.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={fileUrl(file)} alt={file.file_name} className="max-h-72 w-auto max-w-full" />
+                <figcaption className="mt-1 text-xs">{file.file_name}</figcaption>
+              </figure>
+            ))}
+          </div>
+        ) : null}
         {quote?.artwork_path || mockup ? (
           <figure className="mt-6 break-inside-avoid">
             {/* Served by this site; next/image sets an inline style the CSP blocks. */}
