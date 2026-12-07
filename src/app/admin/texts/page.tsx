@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { dialable } from "@/domain/follow-up";
 import { requireAdmin } from "@/server/auth";
+import { copyTextPictures } from "@/server/texting";
 import { countQuotesByStatus } from "@/server/db";
 import { contextForPhone, listMessages, listThreads, markThreadRead } from "@/server/sms-db";
 import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
@@ -41,6 +42,11 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   const { phone: requested, text } = await searchParams;
   const phone = requested ? dialable(requested) : null;
   if (phone !== null) await markThreadRead(phone);
+  // Pictures that weren't copied when the text came in (or came in before this existed) are copied now.
+  if (phone !== null) {
+    const missing = (await listMessages(phone)).filter((message) => message.direction === "in" && message.media_count > 0 && message.media_saved_at === null && message.twilio_sid);
+    for (const message of missing.slice(-5)) await copyTextPictures(message.twilio_sid ?? "");
+  }
   const [threads, counts, messages, context] = await Promise.all([
     listThreads(),
     countQuotesByStatus(),
@@ -130,8 +136,20 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                 {messages.map((message) => (
                   <li key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${message.direction === "out" ? "self-end bg-lime/15" : "self-start bg-raised"}`}>
                     <p className="whitespace-pre-wrap break-words">{message.body}</p>
-                    {message.media_count > 0 ? (
-                      <p className="mt-1 text-xs text-slate">{message.media_count} picture(s) attached. Open them in the Twilio console.</p>
+                    {message.media_ids.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {message.media_ids.map((mediaId) => (
+                          <a key={mediaId} href={`/admin/texts/pictures/${mediaId}`} target="_blank" rel="noreferrer">
+                            {/* Served by this site to signed-in staff; next/image sets an inline style the CSP blocks. */}
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={`/admin/texts/pictures/${mediaId}`} alt="Picture the customer texted" className="max-h-64 w-auto max-w-full rounded-xl bg-white" />
+                          </a>
+                        ))}
+                      </div>
+                    ) : message.media_count > 0 ? (
+                      <p className="mt-1 text-xs text-slate">
+                        {message.media_count} attachment(s) {message.media_saved_at ? "that aren't pictures. Open them in the Twilio console." : "couldn't be loaded from Twilio yet. Reload in a minute."}
+                      </p>
                     ) : null}
                     <p className="mt-1 text-xs text-slate">
                       {timestamp(message.created_at)}

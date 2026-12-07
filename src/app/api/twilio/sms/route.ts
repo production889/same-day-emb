@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { dialable } from "@/domain/follow-up";
 import { siteUrl } from "@/server/site-url";
 import { contextForPhone, recordIncoming, setOptedOut } from "@/server/sms-db";
-import { alertOwnerByText } from "@/server/texting";
+import { alertOwnerByText, copyTextPictures } from "@/server/texting";
 import { isTwilioConfigured, isValidTwilioSignature } from "@/server/twilio";
 
 export const runtime = "nodejs";
@@ -21,6 +21,7 @@ const twiml = () => new Response('<?xml version="1.0" encoding="UTF-8"?><Respons
  *
  * Twilio's signature is checked before anything is read. The text is customer data: it is saved and
  * shown to staff, and nothing in it is acted on except STOP and START, which Twilio itself also honours.
+ * Pictures are copied from Twilio with the account's login (never from an address in the post).
  * Each Twilio message id is saved once, so a replay is ignored.
  */
 export async function POST(request: NextRequest) {
@@ -48,6 +49,8 @@ export async function POST(request: NextRequest) {
 
   const context = await contextForPhone(phone);
   const fresh = await recordIncoming({ phone, body: body || (mediaCount > 0 ? "" : "(empty text)"), sid, mediaCount, quoteId: context.quoteId, invoiceId: context.invoiceId });
+  // Copy the pictures into Same Day OS so staff see them in the Texts tab.
+  if (fresh && mediaCount > 0) await copyTextPictures(sid);
   if (fresh && !stopped && !started) {
     const who = context.name ?? phone;
     const what = body ? `"${body.slice(0, 120)}${body.length > 120 ? "…" : ""}"` : `${mediaCount} picture(s)`;

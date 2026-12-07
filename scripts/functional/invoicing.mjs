@@ -52,7 +52,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const invoiceIdFrom = (location) => location?.match(/\/admin\/invoices\/([0-9a-f-]{36})/)?.[1] ?? null;
 
   // This is the throwaway test database, and the stand-ins start empty each run, so invoicing starts empty too.
-  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs");
+  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media");
 
   // --- Sign in -------------------------------------------------------------------------------
   check("the invoices page requires sign-in", (await get("/admin/invoices")).status !== 200);
@@ -548,7 +548,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const blankNone = (await page("/admin/blanks?q=zzznothing")).replace(/<!-- -->/g, "");
   check("a search with no match says so", blankNone.includes("Nothing at S&amp;S matches"));
 
-  await runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId });
+  await runTextingChecks({ origin, database, standIns, check, page, submit, post, get, one, walkInId });
   await runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns });
 }
 
@@ -811,7 +811,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
 
 const OWNER = "+19095550199";
 
-async function runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId }) {
+async function runTextingChecks({ origin, database, standIns, check, page, submit, post, get, one, walkInId }) {
   const textsTo = (phone) => standIns.texts.filter((text) => text.to === phone);
   check("the owner was texted when a chat finished with a new quote", textsTo(OWNER).some((text) => text.body.startsWith("New quote waiting: 50 Navy polos for Test Person")), JSON.stringify(textsTo(OWNER)).slice(0, 300));
   check("every text comes from the shop's number", standIns.texts.length > 0 && standIns.texts.every((text) => text.from === "+18005550100"));
@@ -867,6 +867,29 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const answered = await submit(`/admin/texts?phone=${encodeURIComponent(customer)}`, "Send", { body: "Yes, white thread works." });
   check("a reply from the Texts tab is texted to the customer", answered.location?.includes("text=sent") && textsTo(customer).at(-1)?.body === "Yes, white thread works.");
 
+  // A picture texted in is copied from Twilio and shown in the conversation.
+  const pictureText = { MessageSid: "MM00000000000000000000000000000005", From: customer, To: "+18005550100", Body: "", NumMedia: "2", MediaUrl0: "https://evil.test/x.jpg", MediaContentType0: "image/jpeg" };
+  const pictureReply = await incoming(pictureText);
+  const pictureRow = await one("SELECT media_count, media_saved_at FROM sms_messages WHERE twilio_sid = $1", [pictureText.MessageSid]);
+  const pictures = await database.query("SELECT id, content_type FROM sms_media WHERE message_sid = $1", [pictureText.MessageSid]);
+  check(
+    "a picture texted in is copied from Twilio with the account login, and a contact card is left out",
+    pictureReply.status === 200 && pictureRow?.media_count === 2 && pictureRow.media_saved_at !== null && pictures.rows.length === 1 && pictures.rows[0].content_type === "image/jpeg",
+    JSON.stringify(pictureRow),
+  );
+  check("the owner is told a picture came in", textsTo(OWNER).length === ownerTextsBefore + 2 && textsTo(OWNER).at(-1).body.includes("2 picture(s)"));
+  check("the address in the text's post is never fetched; only Twilio's own media list is", standIns.twilioMediaRequests.every((url) => url.startsWith("/2010-04-01/Accounts/")));
+  const pictureThread = await page(`/admin/texts?phone=${encodeURIComponent(customer)}`);
+  check("the picture shows in the Texts conversation", pictureThread.includes(`/admin/texts/pictures/${pictures.rows[0]?.id}`));
+  const pictureFile = await get(`/admin/texts/pictures/${pictures.rows[0]?.id}`);
+  check("the picture is served to signed-in staff only", pictureFile.status === 200 && pictureFile.headers.get("content-type") === "image/jpeg" && (await fetch(`${origin}/admin/texts/pictures/${pictures.rows[0]?.id}`)).status === 401);
+  await incoming(pictureText);
+  check("a replayed picture text is not copied twice", (await one("SELECT count(*)::int AS n FROM sms_media WHERE message_sid = $1", [pictureText.MessageSid])).n === 1);
+  await database.query("UPDATE sms_messages SET media_saved_at = NULL WHERE twilio_sid = $1", [pictureText.MessageSid]);
+  await database.query("DELETE FROM sms_media WHERE message_sid = $1", [pictureText.MessageSid]);
+  await page(`/admin/texts?phone=${encodeURIComponent(customer)}`);
+  check("a picture that came in before this existed is copied when the conversation is opened", (await one("SELECT count(*)::int AS n FROM sms_media WHERE message_sid = $1", [pictureText.MessageSid])).n === 1);
+
   // Text the invoice link, to a number typed on the page.
   const walkInPath = `/admin/invoices/${walkInId}`;
   const invoiceTexted = await submit(walkInPath, "Text the invoice link", { phone: "909 555 0123" });
@@ -909,7 +932,7 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   await incoming({ MessageSid: "SM00000000000000000000000000000002", From: customer, To: "+18005550100", Body: "STOP", OptOutType: "STOP" });
   const afterStop = await submit(quotePath, "Send text", { body: "One more thing" });
   check("after STOP, the customer is not texted again and staff are told why", afterStop.location?.includes("text=opted-out") && standIns.texts.length === sentBefore && (await one("SELECT count(*)::int AS n FROM sms_opt_outs WHERE phone = $1", [customer])).n === 1);
-  check("a STOP does not text the owner", textsTo(OWNER).length === ownerTextsBefore + 1);
+  check("a STOP does not text the owner", textsTo(OWNER).length === ownerTextsBefore + 2);
   await incoming({ MessageSid: "SM00000000000000000000000000000003", From: customer, To: "+18005550100", Body: "START", OptOutType: "START" });
   const afterStart = await submit(quotePath, "Send text", { body: "Welcome back" });
   check("after START, texting works again", afterStart.location?.includes("text=sent"));

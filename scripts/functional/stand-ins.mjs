@@ -110,6 +110,7 @@ export async function startStandIns() {
   // Twilio: every text the site sent, and the numbers that have replied STOP.
   const texts = [];
   const twilioOptedOut = new Set();
+  const twilioMediaRequests = [];
   // S&S Activewear: every lookup the site made.
   const ssRequests = [];
   const server = http.createServer((request, response) => {
@@ -255,6 +256,22 @@ export async function startStandIns() {
         texts.push({ sid, to: params.get("To"), from: params.get("From"), body: params.get("Body") });
         response.statusCode = 201;
         response.end(JSON.stringify({ sid, status: "queued" }));
+      } else if (request.method === "GET" && /^\/2010-04-01\/Accounts\/AC\w+\/Messages\/MM\w+\/Media(\.json|\/ME\w+)$/.test(url)) {
+        // Twilio media: every MM text has one JPEG and one contact card. Needs the account's login.
+        const expected = `Basic ${Buffer.from(`${url.split("/")[3]}:${TWILIO_TOKEN}`).toString("base64")}`;
+        if (request.headers.authorization !== expected) {
+          response.statusCode = 401;
+          response.end(JSON.stringify({ code: 20003 }));
+          return;
+        }
+        twilioMediaRequests.push(url);
+        const messageSid = url.split("/")[5];
+        if (url.endsWith("Media.json")) {
+          response.end(JSON.stringify({ media_list: [{ sid: `ME${messageSid.slice(2, 34)}`, content_type: "image/jpeg" }, { sid: `MEvcard${messageSid.slice(2, 28)}`, content_type: "text/vcard" }] }));
+        } else {
+          response.setHeader("content-type", "image/jpeg");
+          response.end(Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64"));
+        }
       } else if (request.method === "POST" && url === "/token") {
         response.end(JSON.stringify({ access_token: "stand-in-access-token" }));
       } else if (request.method === "GET" && url.startsWith("/gmail/v1/users/me/messages?")) {
@@ -335,6 +352,7 @@ export async function startStandIns() {
       invoices.get(id).status = "paid";
     },
     texts,
+    twilioMediaRequests,
     /** Stands in for Twilio blocking a number that replied STOP. */
     twilioOptOut: (phone) => twilioOptedOut.add(phone),
     /** A Twilio incoming-text post: the form body and its X-Twilio-Signature, signed the way Twilio signs. */

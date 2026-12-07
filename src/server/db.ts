@@ -255,6 +255,18 @@ CREATE TABLE IF NOT EXISTS sms_messages (
   read_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS sms_messages_phone ON sms_messages (phone, created_at DESC);
+-- Pictures customers text in, copied from Twilio so staff can see them in the Texts tab.
+CREATE TABLE IF NOT EXISTS sms_media (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  message_sid TEXT NOT NULL,
+  media_sid TEXT NOT NULL UNIQUE,
+  content_type TEXT NOT NULL,
+  bytes BYTEA NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sms_media_message ON sms_media (message_sid);
+-- Set once the pictures on an incoming text were copied, so they are fetched only once.
+ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_saved_at TIMESTAMPTZ;
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.
 CREATE TABLE IF NOT EXISTS sms_opt_outs (
   phone TEXT PRIMARY KEY,
