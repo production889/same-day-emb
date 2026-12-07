@@ -1,5 +1,7 @@
 import "server-only";
 
+import { approvedLines, otherChargeLines } from "@/domain/quote-lines";
+
 import type { QuoteRow } from "./db";
 import { customerQuoteUrl } from "./site-url";
 
@@ -89,15 +91,18 @@ async function stripeRequest(url: string, body?: URLSearchParams): Promise<Check
 }
 
 /** The line items that add up to the approved total. */
-export function checkoutLineItems(quote: QuoteRow): Array<{ name: string; unitCents: number; quantity: number }> {
-  const items: Array<{ name: string; unitCents: number; quantity: number }> = [];
-  if (quote.final_per_piece !== null && quote.quantity !== null && quote.quantity > 0) {
+export function checkoutLineItems(quote: QuoteRow): Array<{ kind: "item" | "setup" | "shipping"; name: string; unitCents: number; quantity: number }> {
+  const items: Array<{ kind: "item" | "setup" | "shipping"; name: string; unitCents: number; quantity: number }> = [];
+  if (quote.final_items !== null && quote.final_items.length > 0) {
+    // A quote with several items: one line each, as the owner approved them.
+    for (const line of approvedLines(quote)) items.push({ kind: "item", name: line.description.slice(0, 120), unitCents: toCents(line.perPiece), quantity: line.quantity });
+  } else if (quote.final_per_piece !== null && quote.quantity !== null && quote.quantity > 0) {
     const method = quote.decoration_method === "embroidery" ? "embroidered" : quote.decoration_method === "dtf" ? "printed" : "decorated";
     const garment = [quote.garment_color, quote.product].filter(Boolean).join(" ") || "custom apparel";
-    items.push({ name: `Custom ${method} ${garment}`.slice(0, 120), unitCents: toCents(quote.final_per_piece), quantity: quote.quantity });
+    items.push({ kind: "item", name: `Custom ${method} ${garment}`.slice(0, 120), unitCents: toCents(quote.final_per_piece), quantity: quote.quantity });
   }
-  if (quote.final_setup_fee) items.push({ name: "Setup fee", unitCents: toCents(quote.final_setup_fee), quantity: 1 });
-  if (quote.other_charges) items.push({ name: "Shipping, tax and other charges", unitCents: toCents(quote.other_charges), quantity: 1 });
+  if (quote.final_setup_fee) items.push({ kind: "setup", name: "Setup fee", unitCents: toCents(quote.final_setup_fee), quantity: 1 });
+  for (const charge of otherChargeLines(quote)) items.push({ kind: "shipping", name: charge.label, unitCents: toCents(charge.amount), quantity: 1 });
   return items;
 }
 

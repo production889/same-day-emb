@@ -77,3 +77,9 @@ export const ESTIMATE_RANGE_PERCENT = 15;
 
 /** Time zone used to decide what "today" is for rush pricing. */
 export const BUSINESS_TIME_ZONE = "America/Los_Angeles";
+
+/**
+ * Sales tax added to a quote at approval, as a fraction. Set by the owner (8.75%, 2026-12-06). It is
+ * charged on the items and the setup fee, not on shipping, and the owner can untick it on any quote.
+ */
+export const SALES_TAX_RATE = 0.0875;

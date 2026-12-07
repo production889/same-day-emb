@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
-import { apiError, createAgentQuote, handle, json, listQuoteIds, priceSchema, quoteDetail, quoteSummary } from "@/server/agent-api";
+import { apiError, createAgentQuote, handle, itemsSchema, json, listQuoteIds, priceSchema, quoteDetail, quoteSummary, readItems } from "@/server/agent-api";
 import { QUOTE_STATUSES, claimOwnerNotification, getQuote, releaseOwnerNotification } from "@/server/db";
 import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
 
@@ -18,10 +18,7 @@ const createSchema = z
     customerName: text(80),
     customerEmail: z.email().max(120),
     customerPhone: text(30).optional(),
-    items: z
-      .array(z.object({ description: text(120), quantity: z.number().int().min(1).max(100_000), color: text(40).optional() }).strict())
-      .min(1)
-      .max(1, "A quote holds one item. Create one quote per item."),
+    items: itemsSchema,
     neededBy: text(60).optional(),
     decorationMethod: text(60).optional(),
     placement: text(120).optional(),
@@ -50,20 +47,20 @@ export async function POST(request: Request) {
   return handle(request, async () => {
     const body = createSchema.safeParse(await request.json().catch(() => null));
     if (!body.success) return apiError(400, "bad_request", body.error.issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`).join("; "));
-    const item = body.data.items[0];
-    if (!item) return apiError(400, "bad_request", "items: at least one item is needed");
+    const read = readItems(body.data.items, body.data.price);
+    if (typeof read === "string") return apiError(400, "bad_request", read);
     const id = body.data.id ?? randomUUID();
     const created = await createAgentQuote({
       id,
       customerName: body.data.customerName,
       customerEmail: body.data.customerEmail.toLowerCase(),
       customerPhone: body.data.customerPhone ?? null,
-      item: { description: item.description, color: item.color ?? null, quantity: item.quantity },
+      items: read.lines,
       neededBy: body.data.neededBy ?? null,
       decorationMethod: body.data.decorationMethod ?? null,
       placement: body.data.placement ?? null,
       notes: body.data.notes ?? null,
-      price: body.data.price ?? null,
+      charges: read.charges,
     });
     if (!created) return apiError(409, "already_exists", "A quote with that id already exists.");
     const quote = await getQuote(id);

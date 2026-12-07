@@ -193,6 +193,20 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("each invoice links to its order slip", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/slip`));
 
+  // --- Production slip: the dashboard number, items and quantities, nothing about money --------
+  const productionPath = `${walkInPath}/production`;
+  check("the production slip requires sign-in", (await fetch(`${origin}${productionPath}`, { redirect: "manual" })).status !== 200);
+  const production = await page(productionPath);
+  const productionArticle = production.split('aria-label="Production slip"')[1]?.split("</article>")[0] ?? "";
+  const productionText = productionArticle.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const dashboardNumber = (await one("SELECT number::text AS number FROM invoices WHERE id = $1", [walkInId])).number;
+  check(
+    "the production slip shows the dashboard's order number, the items and quantities, and no prices or payment",
+    productionText.includes(`#${dashboardNumber}`) && productionText.includes(`Invoices, No. ${dashboardNumber}`) && productionText.includes("black tees") && productionText.includes("Gildan 5000") && !/\$\s?\d/.test(productionText) && !/paid|payment|total/i.test(productionText.replace("pieces in total", "")),
+    productionText.slice(0, 400),
+  );
+  check("each invoice links to its production slip", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/production`));
+
   // --- The customer's copy: print and email ---------------------------------------------------
   check("a paid invoice links to Stripe's PDF for printing", pageAfter.includes("Print or download PDF") && pageAfter.includes(`https://pay.stand-in.test/${walkInStripeId}/pdf`));
   const noAddress = await submit(walkInPath, "Email a copy to customer");
@@ -401,13 +415,13 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
-  await runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId });
-  await runAgentApiChecks({ origin, check, page, submit, one, walkInId });
+  await runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId });
+  await runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns });
 }
 
 const AGENT_KEY = "functional-test-agent-key-not-real-0000";
 
-async function runAgentApiChecks({ origin, check, page, submit, one, walkInId }) {
+async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns }) {
   const call = async (method, path, body, key = AGENT_KEY) => {
     const response = await fetch(`${origin}${path}`, {
       method,
@@ -473,7 +487,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId })
   const ownerPage = (await page(`/admin/quotes/${id}`)).replace(/<!-- -->/g, "");
   check(
     "the owner sees the assistant's price, filled in on the approval form",
-    ownerPage.includes("Jr priced this at $21.50 each") && ownerPage.includes("total $816.25") && /name="perPiece"[^>]*value="21.50"/.test(ownerPage) && /name="setupFee"[^>]*value="30.00"/.test(ownerPage) && /name="otherCharges"[^>]*value="12.25"/.test(ownerPage),
+    ownerPage.includes("Jr priced this at $21.50 each") && ownerPage.includes("$816.25 before sales tax") && /name="perPiece"[^>]*value="21.50"/.test(ownerPage) && /name="setupFee"[^>]*value="30.00"/.test(ownerPage) && /name="otherCharges"[^>]*value="12.25"/.test(ownerPage),
   );
   const priced = "5c9e2d17-8a40-4f3b-b6d2-1e7a90c4f8b6";
   await one("DELETE FROM quotes WHERE id = $1", [priced]);
@@ -539,7 +553,12 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId })
   // The owner approves (the form holds Jr's price); the customer's page then shows the artwork.
   await submit(`/admin/quotes/${id}`, 'id="approve-form"');
   const afterApproval = await one("SELECT status, final_total, public_token FROM quotes WHERE id = $1", [id]);
-  check("the owner approving with the form as filled in uses the assistant's price", afterApproval.status === "approved" && Number(afterApproval.final_total) === 816.25, JSON.stringify(afterApproval));
+  const taxed = await one("SELECT sales_tax, other_charges FROM quotes WHERE id = $1", [id]);
+  check(
+    "the owner approving with the form as filled in uses the assistant's price and adds 8.75% sales tax on items and setup",
+    afterApproval.status === "approved" && Number(afterApproval.final_total) === 886.6 && taxed.sales_tax === 70.35 && taxed.other_charges === 82.6,
+    JSON.stringify({ afterApproval, taxed }),
+  );
   const customerPage = await fetch(`${origin}/q/${afterApproval.public_token}`).then((response) => response.text());
   check("the customer's quote page shows the artwork", customerPage.includes(`src="${imagePath}"`) && customerPage.includes("Artwork for your order"));
   const plain = await one("SELECT public_token FROM quotes WHERE status = 'approved' AND artwork_path IS NULL AND public_token IS NOT NULL LIMIT 1");
@@ -550,6 +569,108 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId })
   const deletedUpload = await fetch(imageUrl, { method: "DELETE", headers: { authorization: `Bearer ${AGENT_KEY}` } });
   check("an upload cannot be deleted", deletedUpload.status === 405 && (await fetch(imageUrl)).status === 200);
 
+  // --- Several items on one quote -----------------------------------------------------------------
+  const multi = "3d6b9f04-2c1e-4a87-8f53-b0e4d7a6c912";
+  await one("DELETE FROM quotes WHERE id = $1", [multi]);
+  const twoItems = [
+    { description: "Yupoong Flexfit caps", color: "black", quantity: 12, perPiece: 14.5 },
+    { description: "New Era snapbacks", quantity: 12, perPiece: 22 },
+  ];
+  const job = { id: multi, customerName: "Casey Tran", customerEmail: "casey@example.test", items: twoItems, price: { setupFee: 30 }, neededBy: "2026-12-20" };
+  const madeMulti = await call("POST", "/api/quotes", job);
+  const multiRow = await one("SELECT status, product, quantity, garment_color, line_items, proposed_per_piece, proposed_setup_fee, final_total, final_items FROM quotes WHERE id = $1", [multi]);
+  check(
+    "POST /api/quotes with two items makes one quote with two lines, awaiting approval",
+    madeMulti.status === 201 && multiRow.status === "awaiting-approval" && multiRow.line_items.length === 2 && multiRow.quantity === 24 && multiRow.product === "black Yupoong Flexfit caps and New Era snapbacks" && multiRow.final_total === null && multiRow.final_items === null && (await one("SELECT count(*)::int AS n FROM quotes WHERE customer_email = 'casey@example.test'")).n === 1,
+    JSON.stringify(madeMulti.data).slice(0, 300),
+  );
+  const gotMulti = await call("GET", `/api/quotes/${multi}`);
+  const gotItems = gotMulti.data?.quote?.items ?? [];
+  check(
+    "GET shows both lines with their own prices and the correct total",
+    gotItems.length === 2 && gotItems[0].perPiece === 14.5 && gotItems[0].lineTotal === 174 && gotItems[1].perPiece === 22 && gotItems[1].lineTotal === 264 && gotMulti.data.quote.price.pricedByAssistant.total === 468 && gotMulti.data.quote.price.pricedByAssistant.setupFee === 30 && gotMulti.data.quote.price.approved === null,
+    JSON.stringify(gotMulti.data?.quote?.price),
+  );
+  const badItems = await Promise.all([
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { description: "snapbacks", quantity: 12 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], quantity: 1.5 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], quantity: 0 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], perPiece: -1 }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, items: [twoItems[0], { ...twoItems[1], description: "" }] }),
+    call("POST", "/api/quotes", { ...job, id: undefined, price: { perPiece: 5 } }),
+  ]);
+  check(
+    "no items, or an item without a description, a whole positive quantity or a price, is a JSON 400 and saves nothing",
+    badItems.every((result) => result.status === 400 && result.isJson) && (await one("SELECT count(*)::int AS n FROM quotes WHERE customer_email = 'casey@example.test'")).n === 1,
+    JSON.stringify(badItems.map((result) => result.status)),
+  );
+
+  const single = "9e4c1a70-6b2d-4f85-a3c9-7d0e5b8f1a26";
+  await one("DELETE FROM quotes WHERE id = $1", [single]);
+  const madeSingle = await call("POST", "/api/quotes", { id: single, customerName: "Sam Ortiz", customerEmail: "sam2@example.test", items: [{ description: "polos", color: "navy", quantity: 30 }], price: { perPiece: 19 } });
+  const singleRow = await one("SELECT line_items, product, quantity, proposed_per_piece FROM quotes WHERE id = $1", [single]);
+  check(
+    "a one-item quote is created and returned exactly as before",
+    madeSingle.status === 201 && JSON.stringify(madeSingle.data.quote.items) === JSON.stringify([{ description: "polos", color: "navy", quantity: 30 }]) && JSON.stringify(madeSingle.data.quote.price.pricedByAssistant) === JSON.stringify({ perPiece: 19, setupFee: 0, otherCharges: 0, total: 570 }) && singleRow.line_items === null && singleRow.product === "polos" && singleRow.proposed_per_piece === 19,
+    JSON.stringify(madeSingle.data?.quote?.price),
+  );
+
+  const three = await call("PATCH", `/api/quotes/${multi}`, { items: [{ ...twoItems[0], quantity: 24 }, twoItems[1], { description: "beanies", quantity: 6, perPiece: 9.99 }] });
+  check("PATCH can add a line and change another, and the total follows", three.status === 200 && three.data.quote.items.length === 3 && three.data.quote.price.pricedByAssistant.total === 24 * 14.5 + 264 + 59.94 + 30, JSON.stringify(three.data?.quote?.price?.pricedByAssistant));
+  const backToOne = await call("PATCH", `/api/quotes/${multi}`, { items: [twoItems[1]] });
+  check("PATCH can remove lines down to one", backToOne.status === 200 && backToOne.data.quote.items.length === 1 && backToOne.data.quote.price.pricedByAssistant.total === 294 && (await one("SELECT line_items FROM quotes WHERE id = $1", [multi])).line_items === null);
+  await call("PATCH", `/api/quotes/${multi}`, { items: twoItems });
+  const chatId = "1b7d3e96-4a05-4c2f-9e68-a3f5c0d2b741";
+  await one("DELETE FROM quotes WHERE id = $1", [chatId]);
+  await one("INSERT INTO quotes (id, status, customer_name, customer_email, product, quantity) VALUES ($1, 'awaiting-approval', 'Chat Customer', 'chat@example.test', 'hoodies', 15)", [chatId]);
+  const chatQuote = await one("SELECT id, product, quantity FROM quotes WHERE id = $1", [chatId]);
+  const foreign = await call("PATCH", `/api/quotes/${chatQuote.id}`, { items: twoItems });
+  const chatAfter = await one("SELECT product, quantity, line_items FROM quotes WHERE id = $1", [chatQuote.id]);
+  check("quotes that came from the website chat keep their items", foreign.status === 409 && chatAfter.product === chatQuote.product && chatAfter.quantity === chatQuote.quantity && chatAfter.line_items === null);
+
+  const multiPage = (await page(`/admin/quotes/${multi}`)).replace(/<!-- -->/g, "");
+  check(
+    "the owner's page lists every line, each with its own price box filled in",
+    multiPage.includes("12 × black Yupoong Flexfit caps") && multiPage.includes("12 × New Era snapbacks") && /name="linePrice_0"[^>]*value="14.50"/.test(multiPage) && /name="linePrice_1"[^>]*value="22.00"/.test(multiPage) && !multiPage.includes('name="perPiece"'),
+  );
+  await submit(`/admin/quotes/${multi}`, 'id="approve-form"', { linePrice_1: "21" });
+  const approvedMulti = await one("SELECT status, final_total, final_per_piece, final_items, final_setup_fee, public_token FROM quotes WHERE id = $1", [multi]);
+  check(
+    "the owner approves each line's price, and the total is the lines plus setup plus sales tax",
+    approvedMulti.status === "approved" && Number(approvedMulti.final_total) === 495.9 && approvedMulti.final_per_piece === null && approvedMulti.final_items.length === 2 && approvedMulti.final_items[1].perPiece === 21,
+    JSON.stringify(approvedMulti),
+  );
+  const multiCustomer = (await fetch(`${origin}/q/${approvedMulti.public_token}`).then((response) => response.text())).replace(/<!-- -->/g, "");
+  check(
+    "the customer's quote page lists every line and the total",
+    multiCustomer.includes("12 × black Yupoong Flexfit caps at $14.50 each") && multiCustomer.includes("12 × New Era snapbacks at $21.00 each") && multiCustomer.includes("Sales tax") && multiCustomer.includes("$39.90") && multiCustomer.includes("$495.90"),
+  );
+  const multiEmail = standIns.emails.findLast((email) => email.to?.[0] === "casey@example.test");
+  check("the quote email lists every line", multiEmail?.text?.includes("12 x black Yupoong Flexfit caps: $14.50 each") && multiEmail.text.includes("12 x New Era snapbacks: $21.00 each") && multiEmail.text.includes("Sales tax: $39.90") && multiEmail.text.includes("Total: $495.90"), String(multiEmail?.text).slice(0, 300));
+  const lateItems = await call("PATCH", `/api/quotes/${multi}`, { items: [twoItems[0]] });
+  check("once approved, the assistant cannot change the items", lateItems.status === 409 && (await one("SELECT final_items FROM quotes WHERE id = $1", [multi])).final_items.length === 2);
+  const multiLink = await call("POST", `/api/quotes/${multi}/payment-link`);
+  check("the payment link is for the full total of all lines", multiLink.status === 200 && multiLink.data.total === 495.9);
+
+  await submit(`/admin/quotes/${multi}`, "Send payment link to customer");
+  const checkoutsBefore = standIns.checkouts.size;
+  await fetch(`${origin}/q/${approvedMulti.public_token}/pay`, { redirect: "manual" });
+  const checkout = [...standIns.checkouts.values()].at(-1);
+  const names = [0, 1, 2, 3].map((index) => checkout?.params.get(`line_items[${index}][price_data][product_data][name]`));
+  check(
+    "Stripe Checkout charges one line per item, adding up to the approved total",
+    standIns.checkouts.size === checkoutsBefore + 1 && checkout.amount === 49590 && names[0] === "black Yupoong Flexfit caps" && names[1] === "New Era snapbacks" && names[2] === "Setup fee" && names[3] === "Sales tax",
+    JSON.stringify({ names, amount: checkout?.amount }),
+  );
+  const invoiceMade = await submit(`/admin/quotes/${multi}`, "Create invoice");
+  const invoiceRow = await one("SELECT items FROM invoices WHERE quote_id = $1", [multi]);
+  check(
+    "an invoice made from the quote lists every line with its quantity and price, and adds up to the same total",
+    invoiceMade.location?.includes("/admin/invoices/") && invoiceRow.items.length === 4 && invoiceRow.items[0].kind === "item" && invoiceRow.items[0].quantity === 12 && invoiceRow.items[0].unitCents === 1450 && invoiceRow.items[1].kind === "item" && invoiceRow.items[1].unitCents === 2100 && invoiceRow.items[2].kind === "setup" && invoiceRow.items[3].description === "Sales tax" && invoiceRow.items[3].unitCents === 3990 && invoiceRow.items.reduce((sum, item) => sum + item.unitCents * item.quantity, 0) === 49590,
+    JSON.stringify(invoiceRow?.items),
+  );
+
   const deleted = await call("DELETE", `/api/quotes/${id}`);
   const deletedOrder = await call("DELETE", `/api/orders/${walkInId}`);
   check("nothing can be deleted through the API", deleted.status === 405 && deletedOrder.status === 405 && (await one("SELECT count(*)::int AS n FROM quotes WHERE id = $1", [id])).n === 1);
@@ -557,7 +678,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId })
 
 const OWNER = "+19095550199";
 
-async function runTextingChecks({ origin, database, standIns, check, page, submit, one, walkInId }) {
+async function runTextingChecks({ origin, database, standIns, check, page, submit, post, one, walkInId }) {
   const textsTo = (phone) => standIns.texts.filter((text) => text.to === phone);
   check("the owner was texted when a chat finished with a new quote", textsTo(OWNER).some((text) => text.body.startsWith("New quote waiting: 50 Navy polos for Test Person")), JSON.stringify(textsTo(OWNER)).slice(0, 300));
   check("every text comes from the shop's number", standIns.texts.length > 0 && standIns.texts.every((text) => text.from === "+18005550100"));
@@ -573,7 +694,11 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     [quoteId],
   );
   const quotePath = `/admin/quotes/${quoteId}`;
-  const approved = await submit(quotePath, 'id="approve-form"', { perPiece: "15", setupFee: "0", otherCharges: "0" });
+  const approvePage = (await page(quotePath)).replace(/<!-- -->/g, "");
+  check("the approval form starts with 8.75% sales tax ticked and shows a total", /name="chargeTax"[^>]*checked/.test(approvePage) && approvePage.includes("Charge 8.75% sales tax") && approvePage.includes("Total the customer pays"));
+  const approved = await submit(quotePath, 'id="approve-form"', { perPiece: "15", setupFee: "0", otherCharges: "0", chargeTax: "no" });
+  const untaxed = await one("SELECT final_total, sales_tax FROM quotes WHERE id = $1", [quoteId]);
+  check("unticking sales tax charges none", Number(untaxed.final_total) === 360 && untaxed.sales_tax === 0, JSON.stringify(untaxed));
   check("approving a quote texts the customer the quote link", approved.location?.includes("text=sent") && textsTo(customer).some((text) => text.body.startsWith("Hi Ana, your quote from Same Day Embroidery is ready:") && text.body.includes("/q/")), String(approved.location));
   const linkSent = await submit(quotePath, "Send payment link to customer");
   check("sending the payment link also texts it", linkSent.location?.includes("text=sent") && textsTo(customer).some((text) => text.body.includes("ready for payment") && /\/q\/\w+\/pay$/.test(text.body)), String(linkSent.location));
@@ -616,6 +741,35 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     "a paid invoice's link is texted to the number typed, which is saved to the customer",
     invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && textsTo("+19095550123").at(-1)?.body.includes("https://invoice.stand-in.test/") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
   );
+
+  // Payment reminder: only for invoices that are finalized and not paid.
+  const unpaid = await one("SELECT id, number::text AS number, stripe_url, items FROM invoices WHERE status = 'open' ORDER BY created_at LIMIT 1");
+  const invoiceList = await page("/admin/invoices");
+  check(
+    "the invoices list offers a text reminder on unpaid invoices only",
+    unpaid !== undefined && invoiceList.includes(`/admin/invoices/${unpaid.id}/remind`) && !invoiceList.includes(`/admin/invoices/${walkInId}/remind`),
+  );
+  const remindPath = `/admin/invoices/${unpaid.id}/remind`;
+  const remindPage = (await page(remindPath)).replace(/<!-- -->/g, "").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'");
+  const firstGood = unpaid.items.find((item) => item.kind === "item");
+  check(
+    "the reminder wording is made from the order: its items, quantities and pay link",
+    remindPage.includes("Friendly reminder that invoice") && remindPage.includes(`${firstGood.quantity} ${firstGood.description}`) && remindPage.includes(unpaid.stripe_url) && remindPage.includes("Open in Messages"),
+  );
+  const reminded = await submit(remindPath, "Send text", { phone: "909 555 0177", body: "Hi, please pay invoice 5 here: https://invoice.stand-in.test/x" });
+  const reminderRow = await one("SELECT kind, invoice_id FROM sms_messages WHERE direction = 'out' AND phone = '+19095550177' ORDER BY id DESC LIMIT 1");
+  check(
+    "staff can edit the reminder and text it; it is saved as a payment reminder",
+    reminded.location?.includes("notice=reminder-sent") && textsTo("+19095550177").at(-1)?.body === "Hi, please pay invoice 5 here: https://invoice.stand-in.test/x" && reminderRow?.kind === "payment-reminder" && reminderRow?.invoice_id === unpaid.id,
+  );
+  const paidRemind = await page(`/admin/invoices/${walkInId}/remind`);
+  check("a paid invoice has nothing to remind about", paidRemind.includes("isn") && paidRemind.includes("waiting for payment") && !paidRemind.includes("Send text"));
+  const forcedFields = new FormData();
+  for (const [name, value] of reminded.fields) forcedFields.set(name, value);
+  forcedFields.set("id", walkInId);
+  const textsBeforeForced = standIns.texts.length;
+  const forcedPaid = await post(remindPath, forcedFields);
+  check("a reminder can't be texted for a paid invoice", forcedPaid.headers.get("location")?.includes("error=not-open") && standIns.texts.length === textsBeforeForced, forcedPaid.headers.get("location"));
 
   // STOP and START.
   const sentBefore = standIns.texts.length;

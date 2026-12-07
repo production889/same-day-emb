@@ -25,6 +25,7 @@ const NOTICES: Record<string, string> = {
   "intake-done": "Checked the mailbox.",
   "intake-off": "Email intake is not set up, so there was nothing to check.",
   "intake-failed": "The mailbox check failed. Nothing was changed. Try again in a minute.",
+  "reminder-sent": "Payment reminder texted to the customer.",
 };
 
 const ROW_GRID = "grid grid-cols-[0.5fr_1.5fr_1.6fr_0.9fr_1.3fr_0.6fr] items-center gap-4 px-6";
@@ -120,6 +121,14 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                     </span>
                     {invoice.status === "draft" && invoice.needs_review ? (
                       <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
+                    ) : null}
+                    {invoice.status === "open" ? (
+                      <Link
+                        href={`/admin/invoices/${invoice.id}/remind`}
+                        className="inline-flex h-7 items-center rounded-full border border-line-strong px-3 text-xs font-semibold text-foreground hover:border-lime hover:text-lime"
+                      >
+                        Text reminder
+                      </Link>
                     ) : null}
                   </div>
                   <div>

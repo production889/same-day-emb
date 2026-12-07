@@ -7,6 +7,8 @@ import { Mail, MessageSquareText } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SALES_TAX_RATE } from "@/config/pricing";
+import { lineName } from "@/domain/quote-lines";
 import { FOLLOW_UP_STAGE_LABELS, dialable, followUpStage, mailtoHref, smsHref, type FollowUpStage } from "@/domain/follow-up";
 import { stockFollowUp } from "@/server/ai/follow-up";
 import { requireAdmin } from "@/server/auth";
@@ -20,7 +22,6 @@ import { isStripeConfigured } from "@/server/stripe";
 import { isTwilioConfigured, shopTextNumber } from "@/server/twilio";
 
 import {
-  approveQuoteAction,
   deleteQuoteAction,
   markPaidAction,
   rejectQuoteAction,
@@ -32,6 +33,7 @@ import {
 } from "../../actions";
 import { createInvoiceFromQuoteAction } from "../../invoices/actions";
 import { INVOICE_STATUS_LABELS } from "../../invoices/labels";
+import { PriceForm } from "./price-form";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, apiCost, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -76,7 +78,6 @@ const TEXT_NOTICES: Record<string, string> = {
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 const termClass = "text-slate";
 const contactFieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
-const fieldClass = "h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-lg font-semibold";
 
 export default async function AdminQuotePage({
   params,
@@ -225,8 +226,9 @@ export default async function AdminQuotePage({
                 {quote.source === "agent" ? <p className="mt-1 text-slate">Jr created this request.</p> : null}
                 {jrPrice !== null ? (
                   <p className="mt-1">
-                    Jr priced this at {money(jrPrice.perPiece)} each, setup {money(jrPrice.setupFee)}, shipping and tax {money(jrPrice.otherCharges)}
-                    {jrPrice.total !== null ? `, total ${money(jrPrice.total)}` : ""}.{" "}
+                    {jrPrice.perPiece !== null ? `Jr priced this at ${money(jrPrice.perPiece)} each` : "Jr priced each line"}, setup {money(jrPrice.setupFee)}, shipping{" "}
+                    {money(jrPrice.otherCharges)}
+                    {jrPrice.total !== null ? `, ${money(jrPrice.total)} before sales tax` : ""}.{" "}
                     {quote.status === "awaiting-approval" ? "It is filled in below. Change it if you like: nothing reaches the customer until you approve." : ""}
                   </p>
                 ) : quote.status === "awaiting-approval" && quote.source === "agent" ? (
@@ -365,7 +367,19 @@ export default async function AdminQuotePage({
             </h2>
             <dl className="mt-4 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">
               <dt className={termClass}>Product</dt>
-              <dd className="font-semibold">{quote.product ?? "Not given"}</dd>
+              <dd className="font-semibold">
+                {quote.line_items !== null ? (
+                  <ul className="flex flex-col gap-1">
+                    {quote.line_items.map((line, index) => (
+                      <li key={index}>
+                        {line.quantity} × {lineName(line)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  (quote.product ?? "Not given")
+                )}
+              </dd>
               <dt className={termClass}>Garments</dt>
               <dd className="font-semibold">
                 {ownItems
@@ -412,21 +426,31 @@ export default async function AdminQuotePage({
 
             {quote.status === "awaiting-approval" ? (
               <>
-                <form id="approve-form" action={approveQuoteAction} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <input type="hidden" name="id" value={quote.id} />
-                  <label className="flex flex-col gap-1.5 text-sm text-slate">
-                    Price each (USD)
-                    <Input name="perPiece" type="number" inputMode="decimal" min="0.01" max="10000" step="0.01" required defaultValue={(jrPrice?.perPiece ?? quote.per_piece_low)?.toFixed(2) ?? ""} className={fieldClass} />
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-sm text-slate">
-                    Setup fee (USD)
-                    <Input name="setupFee" type="number" inputMode="decimal" min="0" max="10000" step="0.01" required defaultValue={(jrPrice?.setupFee ?? quote.setup_fee ?? 0).toFixed(2)} className={fieldClass} />
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-sm text-slate">
-                    Shipping and tax (USD)
-                    <Input name="otherCharges" type="number" inputMode="decimal" min="0" max="100000" step="0.01" defaultValue={(jrPrice?.otherCharges ?? 0).toFixed(2)} className={fieldClass} />
-                  </label>
-                </form>
+                <PriceForm
+                  quoteId={quote.id}
+                  taxRate={SALES_TAX_RATE}
+                  defaultSetupFee={(jrPrice?.setupFee ?? quote.setup_fee ?? 0).toFixed(2)}
+                  defaultShipping={(jrPrice?.otherCharges ?? 0).toFixed(2)}
+                  lines={
+                    quote.line_items !== null
+                      ? quote.line_items.map((line, index) => ({
+                          name: `linePrice_${index}`,
+                          label: `Price each for ${line.quantity} × ${lineName(line)} (USD)`,
+                          quantity: line.quantity,
+                          defaultPrice: line.perPiece?.toFixed(2) ?? "",
+                          min: "0",
+                        }))
+                      : [
+                          {
+                            name: "perPiece",
+                            label: `Price each (USD)${quote.quantity ? `, ${quote.quantity} pieces` : ""}`,
+                            quantity: quote.quantity ?? 0,
+                            defaultPrice: (jrPrice?.perPiece ?? quote.per_piece_low)?.toFixed(2) ?? "",
+                            min: "0.01",
+                          },
+                        ]
+                  }
+                />
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Button type="submit" form="approve-form" size="xl">
                     Approve and send quote
@@ -439,8 +463,8 @@ export default async function AdminQuotePage({
                   </form>
                 </div>
                 <p className="mt-4 text-sm text-slate">
-                  The total is price each times quantity, plus the setup fee, plus shipping and tax. Nothing adds tax
-                  for you.{" "}
+                  Sales tax is {Number((SALES_TAX_RATE * 100).toFixed(3))}% of the items and setup fee; shipping is not taxed. Untick it for a
+                  customer who should not be charged tax.{" "}
                   {isCustomerEmailConfigured() && quote.customer_email
                     ? `Approving emails the quote to ${quote.customer_email}`
                     : "Approving creates a customer link for you to send, because the quote can't be emailed"}
@@ -453,8 +477,13 @@ export default async function AdminQuotePage({
                 <p className="mt-4 text-xl font-semibold">
                   {money(quote.final_total)} final
                   <span className="block text-sm font-normal text-slate">
-                    {money(quote.final_per_piece)} each, {money(quote.final_setup_fee)} setup, {money(quote.other_charges ?? 0)}{" "}
-                    shipping and tax. Approved {quote.decided_at ? timestamp(quote.decided_at) : ""}.
+                    {quote.final_items !== null && quote.final_items.length > 0
+                      ? quote.final_items.map((line) => `${line.quantity} × ${line.description} at ${money(line.perPiece)}`).join("; ")
+                      : `${money(quote.final_per_piece)} each`}
+                    , {money(quote.final_setup_fee)} setup,{" "}
+                    {quote.sales_tax !== null
+                      ? `${money((quote.other_charges ?? 0) - quote.sales_tax)} shipping, ${money(quote.sales_tax)} sales tax.`
+                      : `${money(quote.other_charges ?? 0)} shipping and tax.`} Approved {quote.decided_at ? timestamp(quote.decided_at) : ""}.
                   </span>
                 </p>
                 <p className={`mt-4 font-semibold ${quote.status === "paid" ? "text-lime" : "text-notice"}`}>

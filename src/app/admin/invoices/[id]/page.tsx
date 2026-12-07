@@ -134,9 +134,14 @@ export default async function InvoicePage({
         ) : null}
       </div>
       {invoice.status !== "void" ? (
-        <Link href={`/admin/invoices/${invoice.id}/slip`} className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}>
-          Order slip
-        </Link>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Link href={`/admin/invoices/${invoice.id}/slip`} className={buttonVariants({ size: "md", variant: "outline" })}>
+            Order slip
+          </Link>
+          <Link href={`/admin/invoices/${invoice.id}/production`} className={buttonVariants({ size: "md", variant: "outline" })}>
+            Production slip
+          </Link>
+        </div>
       ) : null}
       <p className="mt-2 text-slate">
         {SOURCE_LABELS[invoice.source]}
