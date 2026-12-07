@@ -170,7 +170,14 @@ export async function startStandIns() {
         checkouts.set(id, { params, amount, paid: false });
         response.end(JSON.stringify(sessionJson(id)));
       } else if (request.method === "GET" && /\/v1\/checkout\/sessions\/cs_test_\d+$/.test(url)) {
-        response.end(JSON.stringify(sessionJson(url.split("/").at(-1))));
+        // A session from an earlier run on the same test database is unknown here, as it would be to Stripe.
+        const sessionId = url.split("/").at(-1);
+        if (!checkouts.has(sessionId)) {
+          response.statusCode = 404;
+          response.end(JSON.stringify({ error: { message: "No such checkout.session" } }));
+          return;
+        }
+        response.end(JSON.stringify(sessionJson(sessionId)));
       } else if (request.method === "POST" && request.headers["idempotency-key"] && idempotent.has(request.headers["idempotency-key"])) {
         counts.replays += 1;
         response.end(idempotent.get(request.headers["idempotency-key"]));

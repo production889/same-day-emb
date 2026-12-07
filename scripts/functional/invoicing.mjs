@@ -429,6 +429,16 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
+  // --- The Paid tab lists paid invoices too, each once ------------------------------------------
+  const paidTab = (await page("/admin?status=paid")).replace(/<!-- -->/g, "");
+  check("a walk-in invoice marked paid shows on the Paid tab", paidTab.includes(`/admin/invoices/${walkInId}`) && paidTab.includes("Cash: receipt 12"));
+  const quotePaidInvoice = await one("SELECT i.id FROM invoices i JOIN quotes q ON q.id = i.quote_id WHERE i.status = 'paid' AND q.status = 'paid' LIMIT 1");
+  if (quotePaidInvoice) check("an invoice whose quote is already listed as paid is not listed twice", !paidTab.includes(`/admin/invoices/${quotePaidInvoice.id}`));
+  const expectedPaid = (await one(
+    "SELECT (SELECT count(*) FROM quotes WHERE status = 'paid') + (SELECT count(*) FROM invoices i WHERE i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid'))::int AS n",
+  )).n;
+  check("the Paid tab count includes paid invoices", paidTab.includes(`Paid · ${expectedPaid}`), String(expectedPaid));
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;
@@ -453,7 +463,11 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     JSON.stringify(lookupStyle.sizes) === JSON.stringify(["S", "M", "2XL"]) && lookupStyle.colors[0].name === "Black" && lookupStyle.colors[0].cells[0].qty === 1520 && lookupStyle.colors[0].cells[0].costCents === 312 && lookupStyle.colors[0].image?.includes("17130_f_fm.jpg"),
   );
   const draftForPicker = await one("SELECT id FROM invoices WHERE status = 'draft' AND source <> 'quote' LIMIT 1");
-  if (draftForPicker) check("a draft invoice offers Add a blank from S&S", (await page(`/admin/invoices/${draftForPicker.id}`)).includes("Add a blank from S&amp;S"));
+  if (draftForPicker) {
+    const pickerPage = await page(`/admin/invoices/${draftForPicker.id}`);
+    check("a draft invoice offers Add a blank from S&S", pickerPage.includes("Add a blank from S&amp;S"));
+    check("Needed by is a calendar date field", pickerPage.includes('type="date"') && pickerPage.includes('name="deadline"'));
+  }
   const blankNone = (await page("/admin/blanks?q=zzznothing")).replace(/<!-- -->/g, "");
   check("a search with no match says so", blankNone.includes("Nothing at S&amp;S matches"));
 

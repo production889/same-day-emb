@@ -36,6 +36,7 @@ import {
   voidInvoiceAction,
 } from "../actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
+import { DeadlineField } from "./deadline-field";
 import { LineItems } from "./line-items";
 
 export const metadata: Metadata = { title: "Invoice" };
@@ -320,10 +321,7 @@ export default async function InvoicePage({
                     </label>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <label className={labelClass}>
-                      Needed by (the customer&apos;s words, or a date you confirmed)
-                      <Input name="deadline" maxLength={120} defaultValue={invoice.deadline ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
+                    <DeadlineField saved={invoice.deadline} />
                     <label className={labelClass}>
                       Decoration details
                       <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
