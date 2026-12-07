@@ -265,6 +265,18 @@ CREATE TABLE IF NOT EXISTS sms_media (
   bytes BYTEA NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sms_media_message ON sms_media (message_sid);
+-- The AI quote agent on the text line: one current request per phone number.
+CREATE TABLE IF NOT EXISTS sms_agent_sessions (
+  phone TEXT PRIMARY KEY,
+  quote_id UUID NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Texts before this one belong to earlier conversations and are not shown to the AI.
+  first_message_id BIGINT NOT NULL,
+  ai_on BOOLEAN NOT NULL DEFAULT true,
+  paused_reason TEXT,
+  -- Set while a reply is being written, so two texts in a row get one reply at a time.
+  busy_until TIMESTAMPTZ
+);
 -- Set once the pictures on an incoming text were copied, so they are fetched only once.
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_saved_at TIMESTAMPTZ;
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.

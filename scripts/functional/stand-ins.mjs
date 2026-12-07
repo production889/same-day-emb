@@ -14,7 +14,9 @@ function inTwoWeeks() {
 export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false };
+  /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
+  const smsPrompts = [];
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
   const checkouts = new Map();
   const sessionJson = (id) => {
@@ -137,8 +139,13 @@ export async function startStandIns() {
           response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(draft) } }], usage: { prompt_tokens: 1200, completion_tokens: 150 } }));
           return;
         }
-        const customerTurns = (JSON.parse(body).messages ?? []).filter((message) => message.role === "user").length;
+        const chatMessages = JSON.parse(body).messages ?? [];
+        const customerTurns = chatMessages.filter((message) => message.role === "user").length;
         const ready = customerTurns >= settings.turnsBeforeComplete;
+        // By text the customer types their name and email into the conversation; the model picks them out.
+        const bySms = String(chatMessages[0]?.content ?? "").includes("text line");
+        const typedEmail = bySms ? chatMessages.filter((message) => message.role === "user").map((message) => String(message.content).match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0]).find(Boolean) : undefined;
+        if (bySms) smsPrompts.push(String(chatMessages[0]?.content ?? ""));
         const turn = {
           reply: ready ? "Got it, thanks." : "Thanks! What color would you like, and where should the logo go?",
           complete: ready,
@@ -156,8 +163,9 @@ export async function startStandIns() {
             destinationZip: "92401",
             specialRequirements: null,
           },
-          contact: { name: null, email: null, phone: null },
+          contact: typedEmail ? { name: "Text Tester", email: typedEmail, phone: null } : { name: null, email: null, phone: null },
         };
+        if (bySms && settings.smsReplyWithPrice) turn.reply = "That will be about $300.";
         response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(turn) } }], usage: { prompt_tokens: 3000, completion_tokens: 400 } }));
       } else if (url.endsWith("/images/edits")) {
         response.end(JSON.stringify({ data: [{ b64_json: Buffer.from("not-a-real-image").toString("base64") }] }));
@@ -353,6 +361,7 @@ export async function startStandIns() {
     },
     texts,
     twilioMediaRequests,
+    smsPrompts,
     /** Stands in for Twilio blocking a number that replied STOP. */
     twilioOptOut: (phone) => twilioOptedOut.add(phone),
     /** A Twilio incoming-text post: the form body and its X-Twilio-Signature, signed the way Twilio signs. */

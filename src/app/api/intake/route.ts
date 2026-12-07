@@ -4,12 +4,9 @@ import { z } from "zod";
 import { estimateQuote } from "@/domain/pricing";
 import { runIntakeTurn, isContactComplete } from "@/server/ai/intake-agent";
 import type { MockupSpec } from "@/server/ai/mockup";
-import { claimOwnerNotification, getQuote, listActiveGuidance, releaseOwnerNotification, saveQuote } from "@/server/db";
-import { isOwnerEmailConfigured, sendOwnerQuoteEmail } from "@/server/notify";
+import { getQuote, listActiveGuidance, saveQuote } from "@/server/db";
 import { LIMITS, isLimited } from "@/server/rate-limit";
-import { siteUrl } from "@/server/site-url";
-import { alertOwnerByText } from "@/server/texting";
-import { isTwilioConfigured, ownerAlertPhone } from "@/server/twilio";
+import { alertOwnerQuoteReady } from "@/server/quote-alerts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,33 +52,6 @@ const bodySchema = z
 function plainWords(value: string | null): string | null {
   const cleaned = (value ?? "").replace(/[^A-Za-z0-9 ,/&'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim();
   return cleaned === "" ? null : cleaned;
-}
-
-/**
- * Tells the owner once per finished quote, by email and by text (whichever are set up). A failed alert
- * is logged and can be retried by the next turn.
- */
-async function alertOwner(conversationId: string): Promise<void> {
-  const byText = isTwilioConfigured() && ownerAlertPhone() !== null;
-  if (!isOwnerEmailConfigured() && !byText) return;
-  try {
-    if (!(await claimOwnerNotification(conversationId))) return;
-    const quote = await getQuote(conversationId);
-    if (quote === null) {
-      await releaseOwnerNotification(conversationId);
-      return;
-    }
-    const emailed = isOwnerEmailConfigured() && (await sendOwnerQuoteEmail(quote));
-    const texted =
-      byText &&
-      (await alertOwnerByText(
-        `New quote waiting: ${[quote.quantity, quote.garment_color, quote.product].filter(Boolean).join(" ") || "a request"} for ${quote.customer_name ?? "a customer"}. ${siteUrl()}/admin/quotes/${quote.id}`,
-      ));
-    if (!emailed && !texted) await releaseOwnerNotification(conversationId);
-  } catch (error) {
-    await releaseOwnerNotification(conversationId).catch(() => undefined);
-    console.error("owner alert failed:", error instanceof Error ? error.name : "unknown error");
-  }
 }
 
 export async function POST(request: NextRequest) {
@@ -183,7 +153,7 @@ export async function POST(request: NextRequest) {
       if (result.complete) throw new Error("Finished quote could not be saved");
     }
 
-    if (result.complete) await alertOwner(conversationId);
+    if (result.complete) await alertOwnerQuoteReady(conversationId);
 
     return NextResponse.json({
       reply: result.reply,

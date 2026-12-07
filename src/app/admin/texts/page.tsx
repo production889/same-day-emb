@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { dialable } from "@/domain/follow-up";
 import { requireAdmin } from "@/server/auth";
+import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { copyTextPictures } from "@/server/texting";
 import { countQuotesByStatus } from "@/server/db";
 import { contextForPhone, listMessages, listThreads, markThreadRead } from "@/server/sms-db";
@@ -11,7 +12,8 @@ import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/tw
 
 import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
-import { replyTextAction } from "./actions";
+import { pauseAgentAction, replyTextAction, resumeAgentAction, startAgentAction } from "./actions";
+import { LiveRefresh } from "./live-refresh";
 
 export const metadata: Metadata = { title: "Texts" };
 export const dynamic = "force-dynamic";
@@ -33,13 +35,14 @@ const KIND_LABELS: Record<string, string> = {
   "payment-link": "Payment link",
   "invoice-link": "Invoice link",
   "payment-reminder": "Payment reminder",
+  "ai-reply": "AI assistant",
   reply: "Reply",
 };
 
 /** Every text with customers on the shop's number, one conversation per number. */
-export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string }> }) {
+export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string }> }) {
   await requireAdmin();
-  const { phone: requested, text } = await searchParams;
+  const { phone: requested, text, ai } = await searchParams;
   const phone = requested ? dialable(requested) : null;
   if (phone !== null) await markThreadRead(phone);
   // Pictures that weren't copied when the text came in (or came in before this existed) are copied now.
@@ -54,6 +57,8 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     phone ? contextForPhone(phone) : Promise.resolve(null),
   ]);
   const optedOut = phone ? (threads.find((thread) => thread.phone === phone)?.opted_out ?? false) : false;
+  const aiState = phone ? await agentStatus(phone) : "none";
+  const aiSession = phone ? await getAgentSession(phone) : null;
   const names = new Map(await Promise.all(threads.slice(0, 50).map(async (thread) => [thread.phone, (await contextForPhone(thread.phone)).name] as const)));
 
   return (
@@ -132,6 +137,51 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   {RESULTS[text]}
                 </p>
               ) : null}
+              <LiveRefresh />
+              <div className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${aiState === "answering" ? "border-lime" : "border-line"}`}>
+                <p>
+                  {aiState === "answering" ? (
+                    <span className="font-semibold text-lime">AI is answering this customer.</span>
+                  ) : aiState === "paused" ? (
+                    <span className="font-semibold">AI is paused{aiSession?.paused_reason === "owner" ? " because you replied" : aiSession?.paused_reason === "limit" ? " (long conversation)" : aiSession?.paused_reason === "stop" ? " (customer replied STOP)" : ""}. You&apos;re answering.</span>
+                  ) : aiState === "finished" ? (
+                    <span>The AI finished this request. You&apos;re answering from here.</span>
+                  ) : (
+                    <span className="text-slate">The AI isn&apos;t handling this customer.</span>
+                  )}
+                  {aiSession ? (
+                    <>
+                      {" "}
+                      <Link href={`/admin/quotes/${aiSession.quote_id}`} className="font-semibold text-lime hover:underline">
+                        Open the request
+                      </Link>
+                    </>
+                  ) : null}
+                </p>
+                {aiState === "answering" ? (
+                  <form action={pauseAgentAction}>
+                    <input type="hidden" name="phone" value={phone} />
+                    <Button type="submit" size="md" variant="outline">
+                      Pause AI
+                    </Button>
+                  </form>
+                ) : aiState === "paused" ? (
+                  <form action={resumeAgentAction}>
+                    <input type="hidden" name="phone" value={phone} />
+                    <Button type="submit" size="md" variant="outline">
+                      Turn AI back on
+                    </Button>
+                  </form>
+                ) : !optedOut ? (
+                  <form action={startAgentAction}>
+                    <input type="hidden" name="phone" value={phone} />
+                    <Button type="submit" size="md" variant="outline">
+                      Let the AI take a new quote
+                    </Button>
+                  </form>
+                ) : null}
+              </div>
+              {ai === "paused" ? <p className="mt-2 text-sm text-slate">AI paused for this customer.</p> : ai === "started" ? <p className="mt-2 text-sm text-slate">The AI will answer this customer&apos;s next text as a new quote.</p> : null}
               <ol className="mt-4 flex flex-col gap-3">
                 {messages.map((message) => (
                   <li key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${message.direction === "out" ? "self-end bg-lime/15" : "self-start bg-raised"}`}>

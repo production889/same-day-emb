@@ -52,7 +52,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const invoiceIdFrom = (location) => location?.match(/\/admin\/invoices\/([0-9a-f-]{36})/)?.[1] ?? null;
 
   // This is the throwaway test database, and the stand-ins start empty each run, so invoicing starts empty too.
-  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media");
+  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media; DELETE FROM sms_agent_sessions");
 
   // --- Sign in -------------------------------------------------------------------------------
   check("the invoices page requires sign-in", (await get("/admin/invoices")).status !== 200);
@@ -939,4 +939,83 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   standIns.twilioOptOut("+19095550123");
   const blocked = await submit(walkInPath, "Text the invoice link");
   check("if Twilio says the number opted out, it is recorded and staff are told", blocked.location?.includes("text=opted-out") && (await one("SELECT count(*)::int AS n FROM sms_opt_outs WHERE phone = '+19095550123'")).n === 1);
+
+  // --- The AI quote agent on the text line -----------------------------------------------------------
+  const home = await (await fetch(`${origin}/`)).text();
+  check("the home page has a Text us for an instant quote button that opens messages to the shop's number", home.includes("sms:+18777748398?&amp;body=") && home.includes("Text us for an instant quote"));
+  const lead = "+13105550111";
+  const waitFor = async (test, tries = 40) => {
+    for (let index = 0; index < tries; index += 1) {
+      if (await test()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  };
+  const leadOwnerBefore = textsTo(OWNER).length;
+  const askedAt = Date.now();
+  const firstAsk = await incoming({ MessageSid: "SM00000000000000000000000000000201", From: lead, To: "+18005550100", Body: "Hi! I'd like an instant quote.", NumMedia: "0" });
+  check("Twilio gets its answer right away; the AI replies after", firstAsk.status === 200 && Date.now() - askedAt < 5000);
+  const firstReply = await waitFor(() => textsTo(lead).length >= 1);
+  check(
+    "a new number asking for a quote gets an AI reply that says it is the AI and how to opt out",
+    firstReply && textsTo(lead)[0].body.startsWith("Hi! This is the Same Day Embroidery AI assistant. A real person reviews every quote. Reply STOP to opt out."),
+    JSON.stringify(textsTo(lead)),
+  );
+  check("the owner is told a text quote started, with a link to watch it", textsTo(OWNER).slice(leadOwnerBefore).some((text) => text.body.startsWith(`New text quote from ${lead}`) && text.body.includes("/admin/texts?phone=")));
+  check("the AI is told it is texting, never to state a price, and to ask for name and email itself", standIns.smsPrompts.at(-1)?.includes("by text message") && standIns.smsPrompts.at(-1)?.includes("Never state or estimate a price") && standIns.smsPrompts.at(-1)?.includes("ask for their name and the best email"));
+  const leadQuote = await one("SELECT id, status, source, customer_phone FROM quotes WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 1", [lead]);
+  check("the text conversation becomes a request in Quotes, marked as from text", leadQuote?.source === "text" && leadQuote.status === "in-progress", JSON.stringify(leadQuote));
+  check("once the order details are in, the AI asks for name and email by text", textsTo(lead).at(-1)?.body.includes("what's your name and the best email for your quote?"));
+  check("the AI's texts are saved as AI replies", (await one("SELECT count(*)::int AS n FROM sms_messages WHERE phone = $1 AND kind = 'ai-reply'", [lead])).n === 1);
+
+  // A picture texted during the request goes on the request's files.
+  await incoming({ MessageSid: "MM00000000000000000000000000000202", From: lead, To: "+18005550100", Body: "here's our logo", NumMedia: "1" });
+  await waitFor(() => textsTo(lead).length >= 2);
+  check("a logo texted to the AI is put on the request's files", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'quote' AND owner_id = $1 AND file_name LIKE 'texted-%'", [leadQuote.id])).n === 1);
+
+  // The owner replies: the AI stops.
+  const watch = await page(`/admin/texts?phone=${encodeURIComponent(lead)}`);
+  check("the Texts tab shows the AI is answering, with a Pause button", watch.includes("AI is answering this customer.") && watch.includes("Pause AI"));
+  const ownerReply = await submit(`/admin/texts?phone=${encodeURIComponent(lead)}`, "Send", { body: "Hey, this is Erasmo. I'll take it from here." });
+  check("replying from the Texts tab pauses the AI for that customer", ownerReply.location?.includes("ai=paused") && (await page(`/admin/texts?phone=${encodeURIComponent(lead)}`)).replace(/<!-- -->/g, "").includes("AI is paused because you replied"));
+  const leadTextsBefore = textsTo(lead).length;
+  const ownerAlertsBefore = textsTo(OWNER).length;
+  await incoming({ MessageSid: "SM00000000000000000000000000000203", From: lead, To: "+18005550100", Body: "Sounds good. Can it be navy?", NumMedia: "0" });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  check("while paused, the AI doesn't answer and the owner is texted instead", textsTo(lead).length === leadTextsBefore && textsTo(OWNER).length === ownerAlertsBefore + 1);
+  const resumed = await submit(`/admin/texts?phone=${encodeURIComponent(lead)}`, "Turn AI back on");
+  check("turning the AI back on answers the customer's waiting text", resumed.location?.includes("ai=on") && textsTo(lead).length === leadTextsBefore + 1 && textsTo(lead).at(-1)?.body !== undefined);
+
+  // Price guard by text.
+  standIns.settings.smsReplyWithPrice = true;
+  await incoming({ MessageSid: "SM00000000000000000000000000000204", From: lead, To: "+18005550100", Body: "how much will it be?", NumMedia: "0" });
+  await waitFor(() => textsTo(lead).length >= leadTextsBefore + 2);
+  standIns.settings.smsReplyWithPrice = false;
+  check("a reply with a price in it is never texted", textsTo(lead).length === leadTextsBefore + 2 && !/\$\s?\d/.test(textsTo(lead).at(-1)?.body ?? "$1"), textsTo(lead).at(-1)?.body);
+
+  // Name and email by text finish the request.
+  await incoming({ MessageSid: "SM00000000000000000000000000000205", From: lead, To: "+18005550100", Body: "I'm Text Tester, tester@example.test", NumMedia: "0" });
+  await waitFor(async () => (await one("SELECT status FROM quotes WHERE id = $1", [leadQuote.id])).status === "awaiting-approval");
+  const finished = await one("SELECT status, customer_name, customer_email, customer_phone FROM quotes WHERE id = $1", [leadQuote.id]);
+  check(
+    "giving a name and email by text finishes the request for the owner's approval",
+    finished.status === "awaiting-approval" && finished.customer_email === "tester@example.test" && finished.customer_name === "Text Tester" && finished.customer_phone === lead,
+    JSON.stringify(finished),
+  );
+  await waitFor(() => textsTo(OWNER).some((text) => text.body.startsWith("New quote waiting") && text.body.includes(leadQuote.id)));
+  check("the owner is told the text quote is waiting for approval", textsTo(OWNER).some((text) => text.body.startsWith("New quote waiting") && text.body.includes(leadQuote.id)));
+  const afterDone = textsTo(lead).length;
+  await incoming({ MessageSid: "SM00000000000000000000000000000206", From: lead, To: "+18005550100", Body: "thanks!", NumMedia: "0" });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  check("after the request is finished, the AI stays quiet and the owner answers", textsTo(lead).length === afterDone && (await page(`/admin/texts?phone=${encodeURIComponent(lead)}`)).replace(/<!-- -->/g, "").includes("The AI finished this request."));
+
+  // A customer who already texts with the shop isn't answered by the AI unless they ask for a quote.
+  const regular = "+13105550122";
+  await one("INSERT INTO sms_messages (direction, phone, body, kind, status) VALUES ('out', $1, 'Your order is ready', 'reply', 'sent') RETURNING id", [regular]);
+  await incoming({ MessageSid: "SM00000000000000000000000000000207", From: regular, To: "+18005550100", Body: "Great, see you at 3", NumMedia: "0" });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  check("an ordinary text from a known customer goes to the owner, not the AI", textsTo(regular).length === 0);
+  await incoming({ MessageSid: "SM00000000000000000000000000000208", From: regular, To: "+18005550100", Body: "Also can I get a quote on 20 hoodies?", NumMedia: "0" });
+  check("a known customer asking for a quote gets the AI", await waitFor(() => textsTo(regular).length === 1));
+
 }
