@@ -89,3 +89,44 @@ export function isValidTwilioSignature(url: string, params: URLSearchParams, sig
   const given = Buffer.from(signature);
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
+
+/** Picture types kept from customers' texts. Anything else (video, contact cards) stays in Twilio. */
+export const TEXT_PICTURE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+const MAX_PICTURE_BYTES = 5 * 1024 * 1024;
+
+export interface TextPicture {
+  mediaSid: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Downloads the pictures on one incoming text from Twilio (twilio.com/docs/messaging/api/media-resource,
+ * read 2026-12-07): lists the message's media, then fetches each file with the account's login. Only
+ * pictures under 5 MB are returned. Throws when Twilio can't be reached, so the caller can try later.
+ */
+export async function downloadTextPictures(messageSid: string): Promise<TextPicture[]> {
+  const sid = process.env.TWILIO_ACCOUNT_SID ?? "";
+  const token = process.env.TWILIO_AUTH_TOKEN ?? "";
+  if (!sid || !token) throw new Error("Twilio is not set up");
+  if (!/^AC[0-9a-zA-Z]{8,64}$/.test(sid) || !/^(MM|SM)[0-9a-zA-Z]{8,64}$/.test(messageSid)) throw new Error("Invalid Twilio id");
+  const base = (process.env.TWILIO_BASE_URL ?? "https://api.twilio.com").replace(/\/+$/, "");
+  const auth = { Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString("base64")}` };
+  const listed = await fetch(`${base}/2010-04-01/Accounts/${sid}/Messages/${messageSid}/Media.json`, { headers: auth, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!listed.ok) throw new TwilioError(listed.status, null);
+  const list = ((await listed.json()) as { media_list?: Array<{ sid?: unknown; content_type?: unknown }> }).media_list ?? [];
+  const pictures: TextPicture[] = [];
+  for (const media of list.slice(0, 10)) {
+    const mediaSid = typeof media.sid === "string" && /^ME[0-9a-zA-Z]{8,64}$/.test(media.sid) ? media.sid : null;
+    const listedType = typeof media.content_type === "string" ? media.content_type.toLowerCase() : "";
+    if (mediaSid === null || !TEXT_PICTURE_TYPES.has(listedType)) continue;
+    // Twilio answers with a redirect to the file; fetch drops the login when it leaves Twilio's host.
+    const file = await fetch(`${base}/2010-04-01/Accounts/${sid}/Messages/${messageSid}/Media/${mediaSid}`, { headers: auth, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!file.ok) throw new TwilioError(file.status, null);
+    const contentType = (file.headers.get("content-type") ?? listedType).split(";")[0]?.trim().toLowerCase() ?? "";
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!TEXT_PICTURE_TYPES.has(contentType) || bytes.byteLength === 0 || bytes.byteLength > MAX_PICTURE_BYTES) continue;
+    pictures.push({ mediaSid, contentType, bytes });
+  }
+  return pictures;
+}

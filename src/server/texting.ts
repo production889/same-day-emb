@@ -2,8 +2,8 @@ import "server-only";
 
 import { dialable } from "@/domain/follow-up";
 
-import { isOptedOut, recordOutgoing, setOptedOut, type SmsKind } from "./sms-db";
-import { TWILIO_UNSUBSCRIBED, TwilioError, isTwilioConfigured, ownerAlertPhone, sendSms } from "./twilio";
+import { isOptedOut, recordOutgoing, saveTextPictures, setOptedOut, type SmsKind } from "./sms-db";
+import { TWILIO_UNSUBSCRIBED, TwilioError, downloadTextPictures, isTwilioConfigured, ownerAlertPhone, sendSms } from "./twilio";
 
 /**
  * Texting customers and the owner from the shop's Twilio number.
@@ -62,4 +62,21 @@ export function greetingName(name: string | null): string | null {
 export function hi(name: string | null): string {
   const first = greetingName(name);
   return first ? `Hi ${first},` : "Hi,";
+}
+
+/**
+ * Copies the pictures on an incoming text from Twilio into Same Day OS. Never throws: if Twilio can't be
+ * reached, the text stays marked as not copied and the Texts tab tries again when it is opened.
+ */
+export async function copyTextPictures(messageSid: string): Promise<boolean> {
+  if (!isTwilioConfigured()) return false;
+  try {
+    await saveTextPictures(messageSid, await downloadTextPictures(messageSid));
+    return true;
+  } catch (error) {
+    // Twilio no longer has the message: nothing to copy, so stop trying.
+    if (error instanceof TwilioError && error.status === 404) await saveTextPictures(messageSid, []);
+    console.error("could not copy a text's pictures:", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
 }

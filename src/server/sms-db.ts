@@ -1,5 +1,7 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+
 import { pool } from "./db";
 
 /** Storage for texts. Tables are created in db.ts. Phones are stored in +1 form. */
@@ -19,6 +21,10 @@ export interface SmsRow {
   error_code: string | null;
   media_count: number;
   read_at: string | null;
+  twilio_sid: string | null;
+  media_saved_at: string | null;
+  /** Ids of the pictures saved from this text. */
+  media_ids: string[];
 }
 
 /** The last ten digits, which is how a stored phone in any format is matched to a +1 number. */
@@ -110,7 +116,9 @@ export async function listThreads(): Promise<ThreadSummary[]> {
 
 export async function listMessages(phone: string): Promise<SmsRow[]> {
   const result = await (await pool()).query<SmsRow>(
-    `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at
+    `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at,
+            twilio_sid, media_saved_at,
+            coalesce((SELECT array_agg(m.id::text ORDER BY m.created_at, m.media_sid) FROM sms_media m WHERE m.message_sid = sms_messages.twilio_sid), '{}') AS media_ids
        FROM sms_messages WHERE phone = $1 ORDER BY created_at, id LIMIT 500`,
     [phone],
   );
@@ -124,4 +132,22 @@ export async function markThreadRead(phone: string): Promise<void> {
 export async function countUnreadTexts(): Promise<number> {
   const result = await (await pool()).query<{ total: number }>("SELECT count(*)::int AS total FROM sms_messages WHERE direction = 'in' AND read_at IS NULL");
   return result.rows[0]?.total ?? 0;
+}
+
+/** Saves the pictures copied from one incoming text and marks the text as done. A replay saves nothing twice. */
+export async function saveTextPictures(messageSid: string, pictures: Array<{ mediaSid: string; contentType: string; bytes: Uint8Array }>): Promise<void> {
+  const database = await pool();
+  for (const picture of pictures) {
+    await database.query(
+      "INSERT INTO sms_media (id, message_sid, media_sid, content_type, bytes) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (media_sid) DO NOTHING",
+      [randomUUID(), messageSid, picture.mediaSid, picture.contentType, Buffer.from(picture.bytes)],
+    );
+  }
+  await database.query("UPDATE sms_messages SET media_saved_at = now() WHERE twilio_sid = $1", [messageSid]);
+}
+
+export async function getTextPicture(id: string): Promise<{ contentType: string; bytes: Buffer } | null> {
+  const result = await (await pool()).query<{ content_type: string; bytes: Buffer }>("SELECT content_type, bytes FROM sms_media WHERE id = $1", [id]);
+  const row = result.rows[0];
+  return row ? { contentType: row.content_type, bytes: row.bytes } : null;
 }
