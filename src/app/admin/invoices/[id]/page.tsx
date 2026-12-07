@@ -496,6 +496,14 @@ export default async function InvoicePage({
               <h2 id="copy-heading" className="text-lg font-semibold">
                 Customer&apos;s copy
               </h2>
+              {invoice.status === "paid" ? (
+                <>
+                  <Link href={`/admin/invoices/${invoice.id}/receipt`} className={`${buttonVariants({ size: "md" })} mt-4`}>
+                    Print receipt
+                  </Link>
+                  <p className="mt-2 text-sm text-slate">A receipt marked PAID, with the items, total and how they paid. Print it or save it as a PDF.</p>
+                </>
+              ) : null}
               {invoice.stripe_pdf_url ? (
                 <a
                   href={invoice.stripe_pdf_url}
@@ -503,12 +511,15 @@ export default async function InvoicePage({
                   rel="noreferrer"
                   className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}
                 >
-                  Print or download PDF
+                  {invoice.status === "paid" ? "Stripe's invoice PDF" : "Print or download PDF"}
                 </a>
               ) : (
                 <p className="mt-3 text-sm text-slate">Stripe&apos;s PDF of this invoice isn&apos;t available right now. Reload the page in a minute.</p>
               )}
-              <p className="mt-2 text-sm text-slate">Opens Stripe&apos;s PDF of the invoice{invoice.stripe_number ? ` (${invoice.stripe_number})` : ""} in a new tab. Print it from there.</p>
+              <p className="mt-2 text-sm text-slate">
+                Opens Stripe&apos;s PDF of the invoice{invoice.stripe_number ? ` (${invoice.stripe_number})` : ""} in a new tab.
+                {invoice.status === "paid" && invoice.paid_note ? " Stripe made it before the payment you recorded, so it may still show an amount due. Use Print receipt for the customer." : " Print it from there."}
+              </p>
               <form action={sendInvoiceAction} className="mt-5 border-t border-line pt-4">
                 <input type="hidden" name="id" value={invoice.id} />
                 <label className={labelClass}>
