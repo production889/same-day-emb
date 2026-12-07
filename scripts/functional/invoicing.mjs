@@ -207,8 +207,22 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("each invoice links to its production slip", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/production`));
 
+  // --- Receipt for a paid invoice, from our own record ------------------------------------------
+  const receiptPath = `${walkInPath}/receipt`;
+  check("the receipt requires sign-in", (await fetch(`${origin}${receiptPath}`, { redirect: "manual" })).status !== 200);
+  const receipt = (await page(receiptPath)).replace(/<!-- -->/g, "");
+  const receiptText = (receipt.split('aria-label="Receipt"')[1]?.split("</article>")[0] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  check(
+    "a paid invoice prints a receipt marked PAID with the items, total, how it was paid and nothing due",
+    receiptText.includes("PAID") && receiptText.includes("black tees") && receiptText.includes("$120.00") && receiptText.includes("Cash: receipt 12") && receiptText.includes("Balance due $0.00"),
+    receiptText.slice(0, 500),
+  );
+  check("the paid invoice page offers Print receipt", (await page(walkInPath)).includes(`/admin/invoices/${walkInId}/receipt`));
+  const openId = (await one("SELECT id FROM invoices WHERE status = 'open' LIMIT 1"))?.id;
+  if (openId) check("an unpaid invoice has no receipt", !(await page(`/admin/invoices/${openId}/receipt`)).includes('aria-label="Receipt"'));
+
   // --- The customer's copy: print and email ---------------------------------------------------
-  check("a paid invoice links to Stripe's PDF for printing", pageAfter.includes("Print or download PDF") && pageAfter.includes(`https://pay.stand-in.test/${walkInStripeId}/pdf`));
+  check("a paid invoice still links to Stripe's PDF", pageAfter.includes("Stripe&#x27;s invoice PDF") && pageAfter.includes(`https://pay.stand-in.test/${walkInStripeId}/pdf`));
   const noAddress = await submit(walkInPath, "Email a copy to customer");
   check("emailing a copy with no address asks for one", noAddress.location?.includes("error=no-email"));
   const emailsBeforeCopy = standIns.emails.length;
