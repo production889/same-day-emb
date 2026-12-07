@@ -439,7 +439,21 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     "a style shows stock by color and size, with your cost",
     blankStyle.includes("Black") && blankStyle.includes("White") && blankStyle.includes("1,520") && blankStyle.includes("$3.12") && blankStyle.includes("$2.68 to $4.87 a piece"),
   );
-  check("S&S is only read, never written to", standIns.ssRequests.length > ssStart && standIns.ssRequests.slice(ssStart).every((url) => url.startsWith("/v2/styles/") || url.startsWith("/v2/products/")));
+  check("S&S is only read, never written to", standIns.ssRequests.length > ssStart && standIns.ssRequests.slice(ssStart).every((url) => url.startsWith("/v2/styles/") || url.startsWith("/v2/products/") || url.startsWith("/Images/")));
+  check("the Blanks page shows S&S photos through this site", blankStyle.includes("/admin/blanks/image?p=Images%2FColor%2F17130_f_fm.jpg"));
+  const photo = await get("/admin/blanks/image?p=Images%2FColor%2F17130_f_fm.jpg");
+  check("an S&S photo is served from this site to signed-in staff", photo.status === 200 && photo.headers.get("content-type") === "image/jpeg");
+  check("S&S photos and lookups need sign-in", (await fetch(`${origin}/admin/blanks/image?p=Images%2FColor%2F17130_f_fm.jpg`)).status === 401 && (await fetch(`${origin}/admin/blanks/lookup?q=5000`)).status === 401);
+  check("only S&S image paths are fetched", (await get("/admin/blanks/image?p=..%2F..%2Fetc%2Fpasswd")).status === 404 && (await get(`/admin/blanks/image?p=${encodeURIComponent("https://evil.test/a.jpg")}`)).status === 404);
+  const lookup = await (await get("/admin/blanks/lookup?q=5000")).json();
+  check("typing 5000 in the invoice picker finds the style with its photo", lookup.styles?.[0]?.styleName === "5000" && lookup.styles[0].image === "/admin/blanks/image?p=Images%2FStyle%2F39_fm.jpg");
+  const lookupStyle = await (await get("/admin/blanks/lookup?style=39")).json();
+  check(
+    "picking the style gives colors, sizes, stock, cost and the color photo",
+    JSON.stringify(lookupStyle.sizes) === JSON.stringify(["S", "M", "2XL"]) && lookupStyle.colors[0].name === "Black" && lookupStyle.colors[0].cells[0].qty === 1520 && lookupStyle.colors[0].cells[0].costCents === 312 && lookupStyle.colors[0].image?.includes("17130_f_fm.jpg"),
+  );
+  const draftForPicker = await one("SELECT id FROM invoices WHERE status = 'draft' AND source <> 'quote' LIMIT 1");
+  if (draftForPicker) check("a draft invoice offers Add a blank from S&S", (await page(`/admin/invoices/${draftForPicker.id}`)).includes("Add a blank from S&amp;S"));
   const blankNone = (await page("/admin/blanks?q=zzznothing")).replace(/<!-- -->/g, "");
   check("a search with no match says so", blankNone.includes("Nothing at S&amp;S matches"));
 

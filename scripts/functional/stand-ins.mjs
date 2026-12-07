@@ -256,6 +256,11 @@ export async function startStandIns() {
         const message = mailbox.find((candidate) => candidate.id === url.split("/").at(-1).split("?")[0]);
         response.statusCode = message ? 200 : 404;
         response.end(JSON.stringify(message ? gmailJson(message) : {}));
+      } else if (request.method === "GET" && url.startsWith("/Images/")) {
+        // S&S product photos: a tiny JPEG for any image path.
+        ssRequests.push(url);
+        response.setHeader("content-type", "image/jpeg");
+        response.end(Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64"));
       } else if (request.method === "GET" && url.startsWith("/v2/")) {
         // S&S Activewear: one style, Gildan 5000, in two colors.
         const expected = `Basic ${Buffer.from("000000:functional-test-ss-key-not-real").toString("base64")}`;
@@ -265,7 +270,7 @@ export async function startStandIns() {
           return;
         }
         ssRequests.push(url);
-        const style = { styleID: 39, partNumber: "00060", brandName: "Gildan", styleName: "5000", title: "Heavy Cotton T-Shirt" };
+        const style = { styleID: 39, partNumber: "00060", brandName: "Gildan", styleName: "5000", title: "Heavy Cotton T-Shirt", styleImage: "Images/Style/39_fm.jpg" };
         if (url.startsWith("/v2/styles/?search=")) {
           const term = decodeURIComponent(url.split("=")[1] ?? "").toLowerCase();
           if (!"gildan 5000 heavy cotton t-shirt".includes(term)) {
@@ -279,7 +284,7 @@ export async function startStandIns() {
         } else if (url.startsWith("/v2/products/?styleid=39")) {
           response.end(
             JSON.stringify([
-              { sku: "B1", colorName: "Black", sizeName: "S", sizeOrder: "B", qty: 1520, customerPrice: 3.12 },
+              { sku: "B1", colorName: "Black", sizeName: "S", sizeOrder: "B", qty: 1520, customerPrice: 3.12, colorFrontImage: "Images/Color/17130_f_fm.jpg" },
               { sku: "B2", colorName: "Black", sizeName: "M", sizeOrder: "C", qty: 0, customerPrice: 3.12 },
               { sku: "B3", colorName: "Black", sizeName: "2XL", sizeOrder: "F", qty: 88, customerPrice: 4.87 },
               { sku: "W1", colorName: "White", sizeName: "S", sizeOrder: "B", qty: 640, customerPrice: 2.68 },

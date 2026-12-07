@@ -21,6 +21,7 @@ import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInv
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
+import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
 import { money, timestamp } from "../../format";
@@ -35,6 +36,7 @@ import {
   voidInvoiceAction,
 } from "../actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
+import { LineItems } from "./line-items";
 
 export const metadata: Metadata = { title: "Invoice" };
 export const dynamic = "force-dynamic";
@@ -279,40 +281,16 @@ export default async function InvoicePage({
                   ) : (
                     <>
                       <p className="text-sm text-slate">Leave a price blank if it isn&apos;t confirmed yet. To remove a line, clear its description, quantity and price.</p>
-                      <div className="overflow-x-auto">
-                        <div className="grid min-w-[40rem] grid-cols-[2fr_1.4fr_0.6fr_0.8fr] gap-2 text-xs font-semibold tracking-wider text-slate uppercase">
-                          <span>Description</span>
-                          <span>Style</span>
-                          <span>Qty</span>
-                          <span>Price each</span>
-                        </div>
-                        {rows.map((item, index) => (
-                          <div key={index} className="mt-2 grid min-w-[40rem] grid-cols-[2fr_1.4fr_0.6fr_0.8fr] gap-2">
-                            <input type="hidden" name={`from_${index}`} value={item?.fromEmail ? "email" : "staff"} />
-                            <Input name={`desc_${index}`} aria-label={`Line ${index + 1} description`} maxLength={120} defaultValue={item?.description ?? ""} autoComplete="off" className={fieldClass} />
-                            <Input
-                              name={`style_${index}`}
-                              aria-label={`Line ${index + 1} style`}
-                              maxLength={80}
-                              defaultValue={item?.style ?? ""}
-                              placeholder={item?.fromEmail && !item.style ? "Not confirmed" : ""}
-                              autoComplete="off"
-                              className={fieldClass}
-                            />
-                            <Input name={`qty_${index}`} aria-label={`Line ${index + 1} quantity`} inputMode="numeric" maxLength={6} defaultValue={item ? String(item.quantity) : ""} autoComplete="off" className={fieldClass} />
-                            <Input
-                              name={`price_${index}`}
-                              aria-label={`Line ${index + 1} price each`}
-                              inputMode="decimal"
-                              maxLength={12}
-                              defaultValue={dollars(item?.unitCents)}
-                              placeholder={item && item.unitCents === null ? "Not set" : ""}
-                              autoComplete="off"
-                              className={fieldClass}
-                            />
-                          </div>
-                        ))}
-                      </div>
+                      <LineItems
+                        ssOn={isSsConfigured()}
+                        initial={rows.map((item) => ({
+                          description: item?.description ?? "",
+                          style: item?.style ?? "",
+                          quantity: item ? String(item.quantity) : "",
+                          price: dollars(item?.unitCents),
+                          fromEmail: item?.fromEmail ?? false,
+                        }))}
+                      />
                       <div className="grid gap-3 sm:grid-cols-3">
                         <label className={labelClass}>
                           Setup fee
