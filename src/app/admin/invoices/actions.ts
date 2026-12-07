@@ -3,8 +3,10 @@
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { hasAddress, readAddress } from "@/domain/address";
 import { DUE_DAY_OPTIONS, parseDollars, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
+import { addressFromForm } from "../address-fields";
 import { getQuote } from "@/server/db";
 import { runEmailIntake } from "@/server/email-intake";
 import {
@@ -16,6 +18,7 @@ import {
   markReviewed,
   saveDraft,
   updateCustomer,
+  updateCustomerAddress,
 } from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, sendPaymentReminder, textInvoiceLink, voidInvoice } from "@/server/invoicing";
 import { MAX_REMINDER_LENGTH } from "@/domain/payment-reminder";
@@ -120,14 +123,19 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
     email: orNull(email),
     phone: orNull(text(formData, "customerPhone", 30)),
   };
+  const address = readAddress(addressFromForm(formData));
+  if (address === "bad-state" || address === "bad-zip") redirect(`${back}?error=${address}`);
   const picked = uuid.safeParse(formData.get("customerId"));
   let customerId = invoice.customer_id;
   if (picked.success && picked.data !== invoice.customer_id) {
+    // A customer picked from the list keeps their own details and address.
     customerId = picked.data;
   } else if (invoice.customer_id !== null && formData.get("customerId") !== "new") {
     if (!(await updateCustomer(invoice.customer_id, details))) redirect(`${back}?error=email-taken`);
+    await updateCustomerAddress(invoice.customer_id, address);
   } else if (details.name !== null || details.email !== null) {
     customerId = await findOrCreateCustomer(details);
+    if (hasAddress(address)) await updateCustomerAddress(customerId, address);
   }
 
   // An invoice made from a quote keeps the quote's pricing: its lines and tax cannot be edited here.

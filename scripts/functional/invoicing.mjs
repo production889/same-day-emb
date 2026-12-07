@@ -439,6 +439,30 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   )).n;
   check("the Paid tab count includes paid invoices", paidTab.includes(`Paid · ${expectedPaid}`), String(expectedPaid));
 
+  // --- Customer details and billing address ------------------------------------------------------
+  const walkInPage = await page(walkInPath);
+  const walkInCustomer = await one("SELECT c.id, c.stripe_customer_id FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId]);
+  const customerPath = `/admin/customers/${walkInCustomer.id}?invoice=${walkInId}`;
+  check("a finalized invoice shows a billing address box and an Edit customer button", walkInPage.includes("Billing address") && walkInPage.includes("Not on file yet") && walkInPage.includes(`/admin/customers/${walkInCustomer.id}`));
+  check("the customer page requires sign-in", (await fetch(`${origin}${customerPath}`, { redirect: "manual" })).status !== 200);
+  const badZip = await submit(customerPath, "Save customer", { addressZip: "924" });
+  check("a ZIP code that doesn't look right is refused", badZip.location?.includes("error=bad-zip"));
+  const savedCustomer = await submit(customerPath, "Save customer", { phone: "909 555 0123", addressLine1: "123 Main St", addressCity: "San Bernardino", addressState: "CA", addressZip: "92408" });
+  const customerRow = await one("SELECT phone, address_line1, city, state, postal_code FROM customers WHERE id = $1", [walkInCustomer.id]);
+  check(
+    "Edit customer saves the details and billing address, and goes back to the invoice",
+    savedCustomer.location?.includes(`/admin/invoices/${walkInId}?notice=customer-saved`) && customerRow.address_line1 === "123 Main St" && customerRow.city === "San Bernardino" && customerRow.state === "CA" && customerRow.postal_code === "92408",
+    JSON.stringify(customerRow),
+  );
+  const stripeCustomer = standIns.customers.get(walkInCustomer.stripe_customer_id);
+  check(
+    "the customer's billing address is sent to Stripe for future invoices",
+    stripeCustomer?.get("address[line1]") === "123 Main St" && stripeCustomer?.get("address[state]") === "CA" && stripeCustomer?.get("address[postal_code]") === "92408" && stripeCustomer?.get("address[country]") === "US",
+  );
+  check("the invoice shows the address in its box", (await page(walkInPath)).includes("San Bernardino, CA 92408"));
+  const customersTab = (await page("/admin/customers")).replace(/<!-- -->/g, "");
+  check("the Customers tab shows where customers are, by state and city", customersTab.includes("California") && customersTab.includes("San Bernardino, CA") && customersTab.includes("123 Main St"));
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;

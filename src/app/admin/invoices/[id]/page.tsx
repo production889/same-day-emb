@@ -17,14 +17,16 @@ import {
   type InvoiceItem,
 } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
-import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft } from "@/server/invoice-db";
+import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
 import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
-import { money, timestamp } from "../../format";
+import { calendarDay, money, timestamp } from "../../format";
+import { AddressFields } from "../../address-fields";
+import { addressLines } from "@/domain/address";
 import {
   deleteInvoiceAction,
   finalizeInvoiceAction,
@@ -46,6 +48,8 @@ const ERRORS: Record<string, string> = {
   "not-draft": "This invoice is no longer a draft, so it can't be changed.",
   email: "That email address doesn't look right. Check it and save again.",
   "email-taken": "Another customer already has that email address. Pick them from the customer list instead.",
+  "bad-state": "That state isn't a US state. Pick it from the list.",
+  "bad-zip": "That ZIP code doesn't look right. Use 5 digits, like 92408.",
   item: "One of the amounts or line items isn't right. Each line needs a description, and prices are plain amounts like 12.50.",
   "review-confirm": "Tick the box to confirm you checked this against the email.",
   "not-ready": "This draft isn't ready to finalize. See what still needs confirming.",
@@ -66,6 +70,7 @@ const ERRORS: Record<string, string> = {
 
 const NOTICES: Record<string, string> = {
   saved: "Draft saved. Nothing has been sent.",
+  "customer-saved": "Customer details saved. Stripe gets them for invoices made from now on.",
   reviewed: "Marked as reviewed.",
   finalized: "Finalized. The payment link is ready below. Nothing has been emailed yet.",
   sent: "Invoice emailed to the customer.",
@@ -88,6 +93,13 @@ const areaClass = "min-h-20 w-full rounded-lg border border-line-strong bg-raise
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
 const BLANK_ROWS = 3;
 
+const invoiceAddress = (invoice: InvoiceRow) => ({
+  line1: invoice.customer_address_line1,
+  line2: invoice.customer_address_line2,
+  city: invoice.customer_city,
+  state: invoice.customer_state,
+  postalCode: invoice.customer_postal_code,
+});
 const dollars = (cents: number | null | undefined): string => (cents === null || cents === undefined ? "" : (cents / 100).toFixed(2));
 const extra = (items: InvoiceItem[], kind: InvoiceItem["kind"]) => items.find((item) => item.kind === kind)?.unitCents ?? null;
 
@@ -270,6 +282,7 @@ export default async function InvoicePage({
                       <Input name="customerPhone" maxLength={30} defaultValue={invoice.customer_phone ?? ""} autoComplete="off" className={fieldClass} />
                     </label>
                   </div>
+                  <AddressFields address={invoiceAddress(invoice)} />
                 </fieldset>
 
                 <fieldset className="flex flex-col gap-3">
@@ -373,14 +386,35 @@ export default async function InvoicePage({
               </form>
             ) : (
               <div className="mt-4 flex flex-col gap-4">
-                <p className="text-sm">
-                  <span className="text-slate">Customer: </span>
-                  {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ")}
-                </p>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="text-sm">
+                    <p>
+                      <span className="text-slate">Customer: </span>
+                      {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ") || "No details"}
+                    </p>
+                    <div className="mt-3 rounded-xl border border-line px-4 py-3">
+                      <p className="text-xs font-semibold tracking-wider text-slate uppercase">Billing address</p>
+                      {addressLines(invoiceAddress(invoice)).length ? (
+                        addressLines(invoiceAddress(invoice)).map((line) => (
+                          <p key={line} className="mt-1">
+                            {line}
+                          </p>
+                        ))
+                      ) : (
+                        <p className="mt-1 text-slate">Not on file yet</p>
+                      )}
+                    </div>
+                  </div>
+                  {invoice.customer_id ? (
+                    <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={buttonVariants({ size: "md", variant: "outline" })}>
+                      Edit customer
+                    </Link>
+                  ) : null}
+                </div>
                 <ItemTable items={invoice.items} />
                 <p className="text-sm text-slate">
                   {invoice.fulfillment === "pickup" ? "Pickup" : "Shipping"}
-                  {invoice.deadline ? ` · needed by: ${invoice.deadline}` : ""}
+                  {invoice.deadline ? ` · needed by: ${/^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline) ? calendarDay(invoice.deadline) : invoice.deadline}` : ""}
                   {invoice.decoration ? ` · ${invoice.decoration}` : ""}
                 </p>
                 {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}

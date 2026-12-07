@@ -179,6 +179,12 @@ CREATE TABLE IF NOT EXISTS customers (
   stripe_customer_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS customers_email ON customers (lower(email)) WHERE email IS NOT NULL;
+-- The customer's billing address (US). Each part is optional.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS address_line1 TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS address_line2 TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS city TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS state TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS postal_code TEXT;
 CREATE TABLE IF NOT EXISTS invoices (
   id UUID PRIMARY KEY,
   number BIGSERIAL,

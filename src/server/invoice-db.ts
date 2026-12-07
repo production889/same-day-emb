@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, TaxTreatment } from "@/domain/invoice";
+import type { Address } from "@/domain/address";
 
 import { PAID_INVOICE_NOT_ON_A_PAID_QUOTE, pool, type QuoteRow } from "./db";
 
@@ -21,7 +22,22 @@ export interface CustomerRow {
   email: string | null;
   phone: string | null;
   stripe_customer_id: string | null;
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
 }
+
+const CUSTOMER_COLUMNS = "id, name, company, email, phone, stripe_customer_id, address_line1, address_line2, city, state, postal_code";
+
+export const customerAddress = (customer: Pick<CustomerRow, "address_line1" | "address_line2" | "city" | "state" | "postal_code">): Address => ({
+  line1: customer.address_line1,
+  line2: customer.address_line2,
+  city: customer.city,
+  state: customer.state,
+  postalCode: customer.postal_code,
+});
 
 export interface InvoiceRow {
   id: string;
@@ -64,6 +80,11 @@ export interface InvoiceRow {
   customer_company: string | null;
   customer_email: string | null;
   customer_phone: string | null;
+  customer_address_line1: string | null;
+  customer_address_line2: string | null;
+  customer_city: string | null;
+  customer_state: string | null;
+  customer_postal_code: string | null;
   stripe_customer_id: string | null;
 }
 
@@ -86,7 +107,8 @@ const INVOICE_SELECT = `
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
-         c.stripe_customer_id
+         c.stripe_customer_id, c.address_line1 AS customer_address_line1, c.address_line2 AS customer_address_line2,
+         c.city AS customer_city, c.state AS customer_state, c.postal_code AS customer_postal_code
     FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id`;
 
 export function toDraft(invoice: InvoiceRow): InvoiceDraft {
@@ -119,9 +141,35 @@ export interface CustomerDetails {
 
 export async function listCustomers(): Promise<CustomerRow[]> {
   const result = await (await pool()).query<CustomerRow>(
-    "SELECT id, name, company, email, phone, stripe_customer_id FROM customers ORDER BY lower(coalesce(name, email, '')) LIMIT 500",
+    `SELECT ${CUSTOMER_COLUMNS} FROM customers ORDER BY lower(coalesce(name, email, '')) LIMIT 2000`,
   );
   return result.rows;
+}
+
+export async function getCustomer(id: string): Promise<CustomerRow | null> {
+  const result = await (await pool()).query<CustomerRow>(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [id]);
+  return result.rows[0] ?? null;
+}
+
+/** Saves the customer's billing address. Empty parts are cleared. */
+export async function updateCustomerAddress(id: string, address: Address): Promise<void> {
+  await (await pool()).query(
+    "UPDATE customers SET address_line1 = $2, address_line2 = $3, city = $4, state = $5, postal_code = $6, updated_at = now() WHERE id = $1",
+    [id, address.line1, address.line2, address.city, address.state, address.postalCode],
+  );
+}
+
+/** How many customers have an address in each state and city, most first. */
+export async function customerPlaces(): Promise<{ states: Array<{ state: string; total: number }>; cities: Array<{ city: string; state: string | null; total: number }>; withoutAddress: number }> {
+  const database = await pool();
+  const [states, cities, without] = await Promise.all([
+    database.query<{ state: string; total: number }>("SELECT state, count(*)::int AS total FROM customers WHERE state IS NOT NULL GROUP BY state ORDER BY total DESC, state"),
+    database.query<{ city: string; state: string | null; total: number }>(
+      "SELECT initcap(lower(city)) AS city, state, count(*)::int AS total FROM customers WHERE city IS NOT NULL GROUP BY initcap(lower(city)), state ORDER BY total DESC, city LIMIT 50",
+    ),
+    database.query<{ total: number }>("SELECT count(*)::int AS total FROM customers WHERE state IS NULL AND city IS NULL AND postal_code IS NULL"),
+  ]);
+  return { states: states.rows, cities: cities.rows, withoutAddress: without.rows[0]?.total ?? 0 };
 }
 
 /** Finds the customer with this email address, or creates one. Without an email a new customer is always created. */
