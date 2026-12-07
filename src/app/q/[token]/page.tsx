@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { otherChargeLines, toCents } from "@/domain/quote-lines";
 import { getLatestMockup, getQuoteByToken } from "@/server/db";
+import { listAttachments } from "@/server/attachments";
 import { syncPayment } from "@/server/payments";
 import { isStripeConfigured } from "@/server/stripe";
 
@@ -42,6 +43,7 @@ export default async function CustomerQuotePage({
   const linkSent = quote.payment_link_sent_at !== null;
   const hasBilling = quote.billing_line1 !== null;
   const hasPreview = (await getLatestMockup(quote.id)) !== null;
+  const shared = (await listAttachments("quote", [quote.id])).filter((file) => file.customer_can_see && file.kind === "image");
   const isPaid = quote.status === "paid";
   const neededBy = calendarDay(quote.requested_date);
   const method = quote.decoration_method === "embroidery" ? "Embroidery" : quote.decoration_method === "dtf" ? "DTF print" : null;
@@ -80,6 +82,14 @@ export default async function CustomerQuotePage({
           {ERRORS[error] ?? ERRORS.pay}
         </p>
       ) : null}
+      {shared.map((file) => (
+        <figure key={file.id} className="mt-8">
+          {/* Served by this site for this quote only; next/image adds nothing here. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/q/${token}/files/${file.id}`} alt="Artwork for your order" className="w-full max-w-md rounded-2xl" />
+          <figcaption className="mt-3 text-sm text-slate">Artwork for your order. We send a final proof before production.</figcaption>
+        </figure>
+      ))}
       {quote.artwork_path ? (
         <figure className="mt-8">
           {/* Served by this site; next/image adds nothing here. */}

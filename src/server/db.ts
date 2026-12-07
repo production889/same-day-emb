@@ -107,6 +107,21 @@ CREATE TABLE IF NOT EXISTS uploads (
   content_type TEXT NOT NULL,
   bytes BYTEA NOT NULL
 );
+-- Files staff attach to an invoice, a quote or a customer: artwork, proofs, embroidery and vector files.
+CREATE TABLE IF NOT EXISTS attachments (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('invoice', 'quote', 'customer')),
+  owner_id UUID NOT NULL,
+  file_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  bytes BYTEA NOT NULL,
+  -- Only for a quote's images: shown on the customer's quote page.
+  customer_can_see BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS attachments_owner ON attachments (owner_type, owner_id, created_at);
 CREATE TABLE IF NOT EXISTS quote_files (
   quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,

@@ -6,9 +6,11 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { requireAdmin } from "@/server/auth";
+import { listAttachments } from "@/server/attachments";
 import { customerAddress, getCustomer } from "@/server/invoice-db";
 
 import { AddressFields } from "../../address-fields";
+import { FilesSection } from "../../attachments/files-section";
 import { saveCustomerAction } from "../actions";
 
 export const metadata: Metadata = { title: "Customer" };
@@ -25,12 +27,13 @@ const ERRORS: Record<string, string> = {
 };
 
 /** Edit a customer's details and billing address. */
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ invoice?: string; error?: string; notice?: string; stripe?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ invoice?: string; error?: string; notice?: string; stripe?: string; files?: string }> }) {
   await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
   const customer = id.success ? await getCustomer(id.data) : null;
   if (customer === null) notFound();
-  const { invoice, error, notice, stripe } = await searchParams;
+  const { invoice, error, notice, stripe, files: filesResult } = await searchParams;
+  const files = await listAttachments("customer", [customer.id]);
   const invoiceId = z.uuid().safeParse(invoice);
 
   return (
@@ -84,6 +87,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           Changes apply to this customer everywhere in Same Day OS{customer.stripe_customer_id ? " and in Stripe, for invoices made from now on. An invoice already finalized in Stripe keeps the details it was made with" : ""}.
         </p>
       </form>
+
+      <div className="mt-6">
+        <FilesSection ownerType="customer" ownerId={customer.id} files={files} result={filesResult} />
+      </div>
     </div>
   );
 }
