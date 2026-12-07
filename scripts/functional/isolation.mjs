@@ -75,5 +75,9 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     OWNER_ALERT_PHONE: "+19095550199",
     // The assistant's API key: made up, for the tests only.
     JR_API_KEY: "functional-test-agent-key-not-real-0000",
+    // S&S Activewear: a made-up account, pointed at the stand-in.
+    SS_ACCOUNT_NUMBER: "000000",
+    SS_API_KEY: "functional-test-ss-key-not-real",
+    SS_BASE_URL: standInOrigin,
   };
 }
