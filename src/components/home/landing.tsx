@@ -7,6 +7,8 @@ import teamsEvents from "@/assets/landing/teams-events.jpg";
 import { landing, signInHref } from "@/config/site";
 import { IntakeChat } from "@/features/intake/components/intake-chat";
 
+import { ChatOrText } from "./chat-or-text";
+
 const GALLERY: ReadonlyArray<{ image: StaticImageData; label: string; alt: string }> = [
   { image: embroidery, label: "Embroidery", alt: "A cap being stitched on an embroidery machine" },
   { image: customApparel, label: "Custom apparel", alt: "A white and a black T-shirt, each with a small chest logo" },
@@ -45,9 +47,20 @@ export function Landing() {
           <p className="mt-7 text-[0.9375rem] text-slate">{landing.supporting}</p>
         </div>
 
-        <div className="mx-auto mt-7 max-w-[41.5rem]">
-          <IntakeChat />
-        </div>
+        {/* Phones text the AI quote line; computers keep the chat. */}
+        <ChatOrText
+          text={
+            <>
+              <a href={landing.quoteTextHref} className="flex h-14 items-center justify-center rounded-xl bg-lime text-base font-semibold text-ink hover:bg-lime-deep">
+                {landing.quoteTextButton}
+              </a>
+              <p className="mt-3 text-[0.75rem] text-slate">
+                {landing.quoteTextNumber}. {landing.quoteTextNote}
+              </p>
+            </>
+          }
+          chat={<IntakeChat />}
+        />
 
         <ul className="mt-6 flex flex-wrap justify-center gap-x-7 gap-y-2 text-[0.75rem] font-medium">
           {landing.promises.map((promise) => (

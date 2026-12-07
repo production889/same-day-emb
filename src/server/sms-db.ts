@@ -6,7 +6,7 @@ import { pool } from "./db";
 
 /** Storage for texts. Tables are created in db.ts. Phones are stored in +1 form. */
 
-export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "inbound";
+export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "ai-reply" | "inbound";
 
 export interface SmsRow {
   id: string;

@@ -52,3 +52,27 @@ must match `SITE_URL` exactly, or the signature check refuses Twilio's posts.
 
 Every Twilio call was run against the stand-in in `scripts/functional/stand-ins.mjs`, which signs and
 checks with the same algorithm as the site. No real text has been sent or received.
+
+## AI quote agent on the text line
+
+`src/server/sms-agent.ts`. The same intake agent as the website chat (`src/server/ai/intake-agent.ts`,
+`channel: "sms"`) collects order details by text.
+
+- **Who it answers:** a number with no earlier texts, or any text that mentions a quote (the home page's
+  "Text us for an instant quote" button, shown on phones, pre-fills "Hi! I'd like an instant quote.").
+  It keeps answering that number until the request is finished (awaiting approval), the owner pauses it,
+  or a limit is hit. After that, texts go to the owner as before.
+- **First reply** says it is the shop's AI assistant, that a person reviews every quote, and how to opt out.
+- **No prices.** The model is told never to state one, and any reply with a dollar amount is replaced in
+  code. The rate-card estimate is saved on the request for the owner only.
+- **Name and email** are asked for in the conversation; the phone is the sender's number.
+- **Pictures** the customer texts are copied from Twilio and put on the request's Files.
+- **The owner takes over** by replying in the Texts tab: the AI pauses for that customer. "Turn AI back on"
+  resumes and answers a waiting text. "Let the AI take a new quote" starts a fresh request for a number.
+  The open conversation refreshes every few seconds.
+- **Owner texts:** one when a text quote starts (with a link to watch it), one when it is ready for
+  approval, and one if the AI fails or stops. Single texts during an AI conversation are not forwarded.
+- **Limits:** 40 messages per request, 60 AI replies per number per day, 1,000 per day in all. Past a
+  limit the AI pauses and the owner is texted.
+- The reply is written after Twilio gets its answer (`after()` in `src/app/api/twilio/sms/route.ts`), so
+  Twilio never times out waiting for the model.

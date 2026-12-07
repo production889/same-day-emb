@@ -58,6 +58,14 @@ export const landing = {
   textNumber: "909-264-4894",
   textHref: "sms:+19092644894",
   /**
+   * The AI quote line: the shop's Twilio number. On phones the hero shows a button that opens the
+   * messaging app with a message filled in; a text that mentions a quote starts the AI quote agent.
+   */
+  quoteTextNumber: "(877) 774-8398",
+  quoteTextHref: `sms:+18777748398?&body=${encodeURIComponent("Hi! I'd like an instant quote.")}`,
+  quoteTextButton: "Text us for an instant quote",
+  quoteTextNote: "Opens your messages. Our AI assistant replies and a person reviews every quote. Msg & data rates may apply. Reply STOP to opt out.",
+  /**
    * Shown under every phone box in the chat. Texting customers needs their agreement, and this should
    * match the opt-in described to Twilio in the toll-free verification. Owner to confirm the wording.
    */

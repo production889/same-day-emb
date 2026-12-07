@@ -1,13 +1,16 @@
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 
 import { dialable } from "@/domain/follow-up";
 import { siteUrl } from "@/server/site-url";
+import { agentTakesText, attachTextPicturesToQuote, getAgentSession, runAgentForPhone, setAgentOn } from "@/server/sms-agent";
 import { contextForPhone, recordIncoming, setOptedOut } from "@/server/sms-db";
 import { alertOwnerByText, copyTextPictures } from "@/server/texting";
 import { isTwilioConfigured, isValidTwilioSignature } from "@/server/twilio";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+/** Room for the AI's reply, written after Twilio has its answer. */
+export const maxDuration = 60;
 
 const MAX_BODY_BYTES = 64_000;
 const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "OPTOUT", "REVOKE"]);
@@ -22,6 +25,8 @@ const twiml = () => new Response('<?xml version="1.0" encoding="UTF-8"?><Respons
  * Twilio's signature is checked before anything is read. The text is customer data: it is saved and
  * shown to staff, and nothing in it is acted on except STOP and START, which Twilio itself also honours.
  * Pictures are copied from Twilio with the account's login (never from an address in the post).
+ * A text the AI quote agent takes (src/server/sms-agent.ts) is answered by it, right after this
+ * response, instead of being sent on to the owner.
  * Each Twilio message id is saved once, so a replay is ignored.
  */
 export async function POST(request: NextRequest) {
@@ -44,11 +49,25 @@ export async function POST(request: NextRequest) {
   const optOut = params.get("OptOutType")?.toUpperCase();
   const stopped = optOut === "STOP" || STOP_WORDS.has(word);
   const started = optOut === "START" || START_WORDS.has(word);
-  if (stopped) await setOptedOut(phone, true);
-  else if (started) await setOptedOut(phone, false);
+  if (stopped) {
+    await setOptedOut(phone, true);
+    if (await getAgentSession(phone)) await setAgentOn(phone, false, "stop");
+  } else if (started) await setOptedOut(phone, false);
 
   const context = await contextForPhone(phone);
   const fresh = await recordIncoming({ phone, body: body || (mediaCount > 0 ? "" : "(empty text)"), sid, mediaCount, quoteId: context.quoteId, invoiceId: context.invoiceId });
+  // The AI quote agent answers new quote requests and the ones it is already handling.
+  if (fresh && !stopped && !started && (await agentTakesText(phone, sid, body))) {
+    // Twilio gets its answer now; the reply is written and texted right after.
+    after(async () => {
+      if (mediaCount > 0 && (await copyTextPictures(sid))) {
+        const session = await getAgentSession(phone);
+        if (session) await attachTextPicturesToQuote(sid, session.quote_id).catch(() => undefined);
+      }
+      await runAgentForPhone(phone);
+    });
+    return twiml();
+  }
   // Copy the pictures into Same Day OS so staff see them in the Texts tab.
   if (fresh && mediaCount > 0) await copyTextPictures(sid);
   if (fresh && !stopped && !started) {
