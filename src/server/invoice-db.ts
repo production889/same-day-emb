@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, TaxTreatment } from "@/domain/invoice";
 
-import { pool, type QuoteRow } from "./db";
+import { PAID_INVOICE_NOT_ON_A_PAID_QUOTE, pool, type QuoteRow } from "./db";
 
 /**
  * Storage for invoicing: customers, invoices, the emails an invoice draft came from, and the Stripe
@@ -167,6 +167,12 @@ export async function setStripeCustomer(id: string, stripeCustomerId: string): P
 
 export async function listInvoices(): Promise<InvoiceRow[]> {
   const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} ORDER BY i.updated_at DESC LIMIT 200`);
+  return result.rows;
+}
+
+/** Paid invoices for the Paid tab, leaving out those whose quote is already listed there as paid. */
+export async function listPaidInvoicesForPaidTab(): Promise<InvoiceRow[]> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE ${PAID_INVOICE_NOT_ON_A_PAID_QUOTE} ORDER BY i.paid_at DESC NULLS LAST LIMIT 200`);
   return result.rows;
 }
 

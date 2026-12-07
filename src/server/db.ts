@@ -624,8 +624,14 @@ export async function countQuotesByStatus(): Promise<Record<QuoteStatus, number>
     const status = QUOTE_STATUSES.find((option) => option === row.status);
     if (status) counts[status] = row.total;
   }
+  // The Paid tab also lists paid invoices that aren't already there through their quote.
+  const invoices = await (await pool()).query<{ total: number }>(`SELECT count(*)::int AS total FROM invoices i WHERE ${PAID_INVOICE_NOT_ON_A_PAID_QUOTE}`);
+  counts.paid += invoices.rows[0]?.total ?? 0;
   return counts;
 }
+
+/** A paid invoice made by hand, or one whose quote isn't marked paid. Paid quotes are listed themselves. */
+export const PAID_INVOICE_NOT_ON_A_PAID_QUOTE = `i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid')`;
 
 export async function getQuote(id: string): Promise<QuoteRow | null> {
   const result = await (await pool()).query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM quotes WHERE id = $1`, [id]);
