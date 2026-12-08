@@ -156,8 +156,20 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const walkInId = invoiceIdFrom(walkIn.location);
   const walkInPath = `/admin/invoices/${walkInId}`;
   await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", taxTreatment: "none", dueDays: "1" });
+  check("Stripe drafts are made to hold only our lines: no pending items, no customer coupon, no Stripe tax", (() => {
+    const created = [...standIns.invoices.values()].at(-1)?.params;
+    return !created || (created.get("pending_invoice_items_behavior") === "exclude" && created.get("automatic_tax[enabled]") === "false" && created.get("discounts") === "");
+  })());
   check("a draft has no Record payment button", !(await page(walkInPath)).includes("Paid in person?"));
-  await submit(walkInPath, "Finalize and get payment link");
+  // Stripe adds something of its own to the first draft (a leftover item, a coupon): the totals differ, so
+  // nothing is finalized. The next try builds a fresh draft with new idempotency keys and goes through.
+  standIns.settings.stripeExtraOnDraft = 500;
+  standIns.settings.stripeExtraIgnoresParams = true;
+  const mismatched = await submit(walkInPath, "Finalize and get payment link");
+  check("when Stripe's total differs, nothing is finalized", mismatched.location?.includes("error=total-mismatch") && (await statusOf(walkInId)) === "draft", mismatched.location);
+  standIns.settings.stripeExtraIgnoresParams = false;
+  const retried = await submit(walkInPath, "Finalize and get payment link");
+  check("trying again after a mismatch makes a fresh Stripe draft and finalizes", (await statusOf(walkInId)) === "open", retried.location);
   const walkInStripeId = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [walkInId])).stripe_invoice_id;
   check("a finalized invoice offers Record payment", (await page(walkInPath)).includes("Paid in person?"));
   const noMethod = await submit(walkInPath, "Record payment", { confirm: "yes" });

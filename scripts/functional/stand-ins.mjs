@@ -14,7 +14,8 @@ function inTwoWeeks() {
 export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false };
+  let invoiceSerial = 0;
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
@@ -200,8 +201,17 @@ export async function startStandIns() {
         customers.set(url.split("/").at(-1), new URLSearchParams(body));
         response.end(JSON.stringify({ id: url.split("/").at(-1) }));
       } else if (request.method === "POST" && url.endsWith("/v1/invoices")) {
-        const id = `in_test_${invoices.size + 1}`;
-        invoices.set(id, { params: new URLSearchParams(body), status: "draft", lines: [] });
+        // Ids are never reused, as in Stripe, even after a draft is deleted.
+        invoiceSerial += 1;
+        const id = `in_test_${invoiceSerial}`;
+        const createParams = new URLSearchParams(body);
+        // Like a real account with a leftover pending item or a coupon on the customer: Stripe adds it to
+        // the draft unless the request says to leave such things out.
+        const extra = settings.stripeExtraOnDraft > 0 && (createParams.get("pending_invoice_items_behavior") !== "exclude" || settings.stripeExtraIgnoresParams)
+          ? [{ amount: settings.stripeExtraOnDraft, description: "Leftover pending item" }]
+          : [];
+        if (settings.stripeExtraIgnoresParams) settings.stripeExtraOnDraft = 0;
+        invoices.set(id, { params: createParams, status: "draft", lines: extra });
         const answer = JSON.stringify(invoiceJson(id));
         if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
         response.end(answer);

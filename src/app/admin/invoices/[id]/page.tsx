@@ -59,7 +59,7 @@ const ERRORS: Record<string, string> = {
   "stripe-off": "Stripe is not set up on this site, so the invoice can't be finalized.",
   "billing-off": "Billing is switched off on this site, so invoices can be drafted but not finalized. The owner turns it on.",
   "stripe-failed": "Stripe did not accept that. Nothing was sent to the customer. Try again in a minute.",
-  "total-mismatch": "Stripe's total did not match this invoice's total, so it was not finalized. Nothing was sent. Tell whoever looks after the site.",
+  "total-mismatch": "Stripe's total did not match this invoice's total, so it was not finalized. Nothing was sent. Try once more. If it happens again, tell whoever looks after the site.",
   "quote-not-approved": "The linked quote is no longer approved and unpaid, so this invoice can't be finalized.",
   "not-open": "Only a finalized invoice can be emailed, and only an unpaid one can be voided or marked paid.",
   "no-email": "Type the customer's email address, then send.",

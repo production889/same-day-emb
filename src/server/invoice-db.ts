@@ -65,6 +65,7 @@ export interface InvoiceRow {
   total_cents: number | null;
   stripe_invoice_id: string | null;
   stripe_content_hash: string | null;
+  stripe_attempt: number;
   stripe_url: string | null;
   stripe_pdf_url: string | null;
   stripe_number: string | null;
@@ -104,7 +105,7 @@ const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
          i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,
-         i.stripe_invoice_id, i.stripe_content_hash, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
+         i.stripe_invoice_id, i.stripe_content_hash, i.stripe_attempt, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
          c.stripe_customer_id, c.address_line1 AS customer_address_line1, c.address_line2 AS customer_address_line2,
@@ -353,11 +354,13 @@ export async function releaseFinalize(id: string): Promise<void> {
 
 /** Remembers the Stripe draft made for this invoice and what it contained, so a retry can pick it up. */
 export async function setStripeDraft(id: string, stripeInvoiceId: string | null, contentHash: string | null): Promise<void> {
-  await (await pool()).query("UPDATE invoices SET stripe_invoice_id = $2, stripe_content_hash = $3 WHERE id = $1 AND status = 'draft'", [
-    id,
-    stripeInvoiceId,
-    contentHash,
-  ]);
+  // Forgetting a Stripe draft (it was deleted) moves to new idempotency keys for the next one.
+  await (await pool()).query(
+    `UPDATE invoices SET stripe_invoice_id = $2, stripe_content_hash = $3,
+            stripe_attempt = stripe_attempt + CASE WHEN $2::text IS NULL AND stripe_invoice_id IS NOT NULL THEN 1 ELSE 0 END
+      WHERE id = $1 AND status = 'draft'`,
+    [id, stripeInvoiceId, contentHash],
+  );
 }
 
 export async function markInvoiceOpen(

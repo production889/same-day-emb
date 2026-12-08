@@ -24,6 +24,7 @@ import {
 import { isStripeConfigured } from "./stripe";
 import {
   addStripeLines,
+  stripeLines,
   contentHash,
   createStripeCustomer,
   createStripeDraft,
@@ -95,23 +96,44 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
 
     const hash = contentHash(invoice);
     let stripeInvoiceId = invoice.stripe_invoice_id;
-    if (stripeInvoiceId !== null && invoice.stripe_content_hash !== hash) {
-      // An earlier attempt left a Stripe draft for different contents. Remove it and start again.
-      await deleteStripeDraft(stripeInvoiceId).catch((error) => logFailure("could not delete a stale Stripe draft", error));
-      await setStripeDraft(id, null, null);
-      stripeInvoiceId = null;
+    let attempt = invoice.stripe_attempt;
+    let draft: StripeInvoice | null = null;
+    if (stripeInvoiceId !== null) {
+      // An earlier try left a Stripe invoice. If Stripe already finalized it, carry on with it (below).
+      // If it is still a draft, its lines can't be trusted, so remove it and build a fresh one.
+      const earlier = await getStripeInvoice(stripeInvoiceId).catch((error) => {
+        if (error instanceof StripeInvoiceError && error.status === 404) return null;
+        throw error;
+      });
+      if (earlier !== null && earlier.status !== "draft" && invoice.stripe_content_hash === hash) {
+        draft = earlier;
+      } else {
+        if (earlier !== null && earlier.status === "draft") await deleteStripeDraft(stripeInvoiceId);
+        await setStripeDraft(id, null, null);
+        stripeInvoiceId = null;
+        attempt += 1;
+      }
     }
-    if (stripeInvoiceId === null) {
-      stripeInvoiceId = (await createStripeDraft(invoice, stripeCustomerId, hash)).id;
+    if (draft === null) {
+      // Keys name the attempt, so a retry after a thrown-away draft never gets Stripe's saved answer for it.
+      const created = await createStripeDraft(invoice, stripeCustomerId, `${hash}-v2-${attempt}`);
+      stripeInvoiceId = created.id;
       await setStripeDraft(id, stripeInvoiceId, hash);
+      // Line keys name this Stripe draft, so each line is added to it once.
+      await addStripeLines(invoice, stripeCustomerId, stripeInvoiceId, stripeInvoiceId);
+      draft = await getStripeInvoice(stripeInvoiceId);
     }
-    await addStripeLines(invoice, stripeCustomerId, stripeInvoiceId, hash);
+    if (stripeInvoiceId === null) throw new Error("no Stripe invoice");
 
     // Stripe's own total must match ours before anything becomes payable.
-    const draft = await getStripeInvoice(stripeInvoiceId);
-    if (draft.status === "draft" && draft.totalCents !== expected) {
-      await deleteStripeDraft(stripeInvoiceId).catch((error) => logFailure("could not delete a mismatched Stripe draft", error));
-      await setStripeDraft(id, null, null);
+    if (draft.totalCents !== expected) {
+      console.error(
+        `invoice total mismatch: ours ${expected}, Stripe total ${draft.totalCents}, subtotal ${draft.breakdown.subtotalCents}, discounts ${draft.breakdown.discountCents}, tax ${draft.breakdown.taxCents}, lines ${draft.breakdown.lineCount} (we sent ${stripeLines(invoice).length}), status ${draft.status}`,
+      );
+      if (draft.status === "draft") {
+        await deleteStripeDraft(stripeInvoiceId).catch((error) => logFailure("could not delete a mismatched Stripe draft", error));
+        await setStripeDraft(id, null, null);
+      }
       await releaseFinalize(id);
       return "total-mismatch";
     }
