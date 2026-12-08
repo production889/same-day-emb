@@ -237,6 +237,9 @@ CREATE TABLE IF NOT EXISTS invoices (
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_note TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_pdf_url TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
+-- Counts Stripe drafts thrown away for this invoice, so the next try uses fresh idempotency keys instead
+-- of getting Stripe's saved answer for the deleted draft.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_attempt INTEGER NOT NULL DEFAULT 0;
 -- Texts sent and received through Twilio. phone is the customer's number in +1 form. Each Twilio
 -- message id is kept once, so a replayed incoming text is not recorded twice.
 CREATE TABLE IF NOT EXISTS sms_messages (

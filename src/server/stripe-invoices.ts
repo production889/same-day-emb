@@ -29,6 +29,7 @@ export interface StripeInvoice {
   /** Stripe's own invoice number, as printed on the invoice. Null until finalized. */
   number: string | null;
   totalCents: number;
+  breakdown: { subtotalCents: number | null; discountCents: number; taxCents: number; lineCount: number | null };
   amountPaidCents: number;
 }
 
@@ -77,8 +78,13 @@ interface RawInvoice {
   invoice_pdf?: string | null;
   number?: string | null;
   total?: number | null;
+  subtotal?: number | null;
   amount_paid?: number | null;
   paid_out_of_band?: boolean | null;
+  total_discount_amounts?: Array<{ amount?: number }> | null;
+  total_taxes?: Array<{ amount?: number }> | null;
+  total_tax_amounts?: Array<{ amount?: number }> | null;
+  lines?: { total_count?: number; data?: unknown[] } | null;
 }
 
 function toInvoice(raw: RawInvoice): StripeInvoice {
@@ -90,6 +96,13 @@ function toInvoice(raw: RawInvoice): StripeInvoice {
     pdfUrl: raw.invoice_pdf ?? null,
     number: raw.number ?? null,
     totalCents: raw.total ?? 0,
+    // For explaining a total that doesn't match ours: amounts and a count only, nothing about the customer.
+    breakdown: {
+      subtotalCents: raw.subtotal ?? null,
+      discountCents: (raw.total_discount_amounts ?? []).reduce((sum, entry) => sum + (entry.amount ?? 0), 0),
+      taxCents: [...(raw.total_taxes ?? []), ...(raw.total_tax_amounts ?? [])].reduce((sum, entry) => sum + (entry.amount ?? 0), 0),
+      lineCount: raw.lines?.total_count ?? raw.lines?.data?.length ?? null,
+    },
     // A payment recorded as made outside Stripe may report nothing in amount_paid, so use the total.
     amountPaidCents: raw.amount_paid || (raw.status === "paid" && raw.paid_out_of_band ? (raw.total ?? 0) : 0),
   };
@@ -169,6 +182,12 @@ export async function createStripeDraft(invoice: InvoiceRow, stripeCustomerId: s
     days_until_due: String(invoice.due_days),
     auto_advance: "false",
     "metadata[sde_invoice_id]": invoice.id,
+    // The invoice holds exactly the lines we add, so its total is ours. Without these, depending on the
+    // account's settings and API version, Stripe can pull in the customer's leftover pending items, apply
+    // a coupon saved on the customer, or add its own tax on top of our sales tax line.
+    pending_invoice_items_behavior: "exclude",
+    "automatic_tax[enabled]": "false",
+    discounts: "",
   });
   if (invoice.notes) body.set("description", invoice.notes.slice(0, 500));
   return toInvoice(await call<RawInvoice>("POST", "/invoices", body, `sde-invoice-${invoice.id}-${hash}`));
