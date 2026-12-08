@@ -268,6 +268,84 @@ CREATE TABLE IF NOT EXISTS sms_media (
   bytes BYTEA NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sms_media_message ON sms_media (message_sid);
+-- OAuth for the owner's AI assistants (ChatGPT, Claude) reaching /api/mcp and /api/v1. See docs/ASSISTANT_API.md.
+-- Clients register themselves (RFC 7591); the owner signs in and approves each one. Secrets, codes and
+-- tokens are stored only as SHA-256 hashes.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  id TEXT PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  name TEXT NOT NULL,
+  redirect_uris TEXT[] NOT NULL,
+  secret_hash TEXT,
+  auth_method TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+  redirect_uri TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  scopes TEXT[] NOT NULL,
+  resource TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  client_id TEXT NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+  scopes TEXT[] NOT NULL,
+  resource TEXT,
+  revoked_at TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  grant_id UUID NOT NULL REFERENCES oauth_grants (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
+-- Every call from an assistant, for the owner to read. No prices, notes or customer details are kept here.
+CREATE TABLE IF NOT EXISTS api_audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  grant_id UUID,
+  client_name TEXT,
+  surface TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_id TEXT,
+  outcome TEXT NOT NULL,
+  ip TEXT
+);
+CREATE INDEX IF NOT EXISTS api_audit_log_at ON api_audit_log (at DESC);
+-- Replies to requests sent with an idempotency key, so a retry gets the same answer and makes nothing twice.
+CREATE TABLE IF NOT EXISTS api_idempotency (
+  grant_id UUID NOT NULL,
+  key TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  response JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (grant_id, key, operation)
+);
+-- An assistant's request to send an invoice, waiting for the owner's code. The code is texted to the owner
+-- and shown on the invoice in Same Day OS; it is never returned by the API.
+CREATE TABLE IF NOT EXISTS invoice_send_approvals (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  invoice_id UUID NOT NULL REFERENCES invoices (id) ON DELETE CASCADE,
+  grant_id UUID NOT NULL,
+  code_hash TEXT NOT NULL,
+  -- The invoice as it was when approval was asked: a change after that needs a new approval.
+  content_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS invoice_send_approvals_invoice ON invoice_send_approvals (invoice_id, created_at DESC);
+-- The code itself, kept only until it is used, so the owner can read it on the invoice page too.
+ALTER TABLE invoice_send_approvals ADD COLUMN IF NOT EXISTS code TEXT;
 -- The AI quote agent on the text line: one current request per phone number.
 CREATE TABLE IF NOT EXISTS sms_agent_sessions (
   phone TEXT PRIMARY KEY,

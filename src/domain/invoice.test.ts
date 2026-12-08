@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canFinalize, checkReading, mergeEmailItems, parseDollars, problems, stripeLineDescription, totals, type InvoiceDraft, type InvoiceItem } from "./invoice";
+import { canFinalize, checkReading, mergeEmailItems, parseDollars, problems, salesTaxCents, stripeLineDescription, totals, type InvoiceDraft, type InvoiceItem } from "./invoice";
 
 const item = (over: Partial<InvoiceItem> = {}): InvoiceItem => ({
   kind: "item",
@@ -168,5 +168,15 @@ describe("the line text sent to Stripe", () => {
 
   it("is just the name for a fee", () => {
     expect(stripeLineDescription(item({ kind: "setup", description: "Setup fee", style: null, quantity: 1 }))).toBe("Setup fee");
+  });
+});
+
+describe("salesTaxCents", () => {
+  const line = (kind: InvoiceItem["kind"], quantity: number, unitCents: number): InvoiceItem => ({ kind, description: kind, style: null, quantity, unitCents, priceSource: "assistant", fromEmail: false });
+  it("taxes items and setup less discounts, not shipping, at 8.75%", () => {
+    // 24 × $15 + $50 setup = $410 → $35.875 → $35.88. Shipping is not taxed.
+    expect(salesTaxCents([line("item", 24, 1500), line("setup", 1, 5000), line("shipping", 1, 1200)], 0.0875)).toBe(3588);
+    expect(salesTaxCents([line("item", 10, 1000), line("discount", 1, 1000)], 0.0875)).toBe(788);
+    expect(salesTaxCents([line("item", 1, 1000), line("discount", 1, 2000)], 0.0875)).toBe(0);
   });
 });

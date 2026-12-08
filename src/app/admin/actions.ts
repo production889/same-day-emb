@@ -38,13 +38,17 @@ async function emailQuote(quote: QuoteRow): Promise<boolean> {
 }
 
 export async function signInAction(formData: FormData): Promise<void> {
-  if (await isLimited(LIMITS.signIn, await headers())) redirect(`${ADMIN_SIGN_IN_PATH}?error=limited`);
+  // Signing in from the consent page of an assistant connection goes back to that page.
+  const next = formData.get("next");
+  const back = typeof next === "string" && /^\/admin\/oauth\/authorize\?[^\s]*$/.test(next) && next.length < 4000 ? next : null;
+  const failed = (error: string) => (back ? `${back}&signin=${error}` : `${ADMIN_SIGN_IN_PATH}?error=${error}`);
+  if (await isLimited(LIMITS.signIn, await headers())) redirect(failed("limited"));
 
   const password = formData.get("password");
-  if (typeof password !== "string" || !isCorrectPassword(password)) redirect(`${ADMIN_SIGN_IN_PATH}?error=wrong`);
+  if (typeof password !== "string" || !isCorrectPassword(password)) redirect(failed("wrong"));
 
   await startAdminSession();
-  redirect("/admin");
+  redirect(back ?? "/admin");
 }
 
 export async function signOutAction(): Promise<void> {
