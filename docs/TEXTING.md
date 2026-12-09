@@ -11,6 +11,7 @@ here is off until the Twilio settings below exist.
 | Approving a quote | "your quote ... is ready" + quote link | Customer |
 | Send payment link to customer | "ready for payment" + pay link | Customer |
 | Invoice page, Customer's copy | **Text the invoice link** (pay link, or download link once paid) | Customer |
+| The owner's assistant, `POST /api/messages` (`docs/AGENT_API.md`) | Whatever the assistant wrote, up to 1500 characters | Customer |
 | A chat finishes with a new quote | "New quote waiting" + back office link | Owner |
 | A quote or invoice is paid through Stripe | "Paid: ..." + link (not for payments staff record themselves) | Owner |
 | A customer texts the shop | "Text from ..." + link to answer it | Owner |

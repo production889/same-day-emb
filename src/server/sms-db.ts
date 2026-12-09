@@ -6,7 +6,7 @@ import { pool } from "./db";
 
 /** Storage for texts. Tables are created in db.ts. Phones are stored in +1 form. */
 
-export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "ai-reply" | "inbound";
+export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "ai-reply" | "assistant" | "inbound";
 
 export interface SmsRow {
   id: string;
@@ -121,6 +121,24 @@ export async function listMessages(phone: string): Promise<SmsRow[]> {
             coalesce((SELECT array_agg(m.id::text ORDER BY m.created_at, m.media_sid) FROM sms_media m WHERE m.message_sid = sms_messages.twilio_sid), '{}') AS media_ids
        FROM sms_messages WHERE phone = $1 ORDER BY created_at, id LIMIT 500`,
     [phone],
+  );
+  return result.rows;
+}
+
+export interface QuoteText {
+  id: string;
+  created_at: string;
+  phone: string;
+  body: string;
+  twilio_sid: string | null;
+}
+
+/** The texts the owner's assistant sent for one quote (POST /api/messages with a quoteId), oldest first. */
+export async function listAssistantTexts(quoteId: string): Promise<QuoteText[]> {
+  const result = await (await pool()).query<QuoteText>(
+    `SELECT id::text, created_at, phone, body, twilio_sid FROM sms_messages
+      WHERE quote_id = $1 AND kind = 'assistant' AND direction = 'out' AND twilio_sid IS NOT NULL ORDER BY created_at, id LIMIT 200`,
+    [quoteId],
   );
   return result.rows;
 }
