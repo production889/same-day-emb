@@ -43,7 +43,7 @@ export async function signInAction(formData: FormData): Promise<void> {
   const password = formData.get("password");
   if (typeof password !== "string" || !isCorrectPassword(password)) redirect(`${ADMIN_SIGN_IN_PATH}?error=wrong`);
 
-  await startAdminSession();
+  await startAdminSession(formData.get("remember") === "yes");
   redirect("/admin");
 }
 
