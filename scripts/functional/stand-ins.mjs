@@ -113,6 +113,7 @@ export async function startStandIns() {
   // Twilio: every text the site sent, and the numbers that have replied STOP.
   const texts = [];
   const twilioOptedOut = new Set();
+  const twilioRefused = new Set();
   const twilioMediaRequests = [];
   // S&S Activewear: every lookup the site made.
   const ssRequests = [];
@@ -270,6 +271,11 @@ export async function startStandIns() {
           response.end(JSON.stringify({ code: 21610, message: "Attempt to send to unsubscribed recipient" }));
           return;
         }
+        if (twilioRefused.has(params.get("To"))) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ code: 21211, message: `The 'To' number ${params.get("To")} is not a valid phone number` }));
+          return;
+        }
         const sid = `SM${String(texts.length + 1).padStart(32, "0")}`;
         texts.push({ sid, to: params.get("To"), from: params.get("From"), body: params.get("Body") });
         response.statusCode = 201;
@@ -374,6 +380,7 @@ export async function startStandIns() {
     smsPrompts,
     /** Stands in for Twilio blocking a number that replied STOP. */
     twilioOptOut: (phone) => twilioOptedOut.add(phone),
+    twilioRefuse: (phone) => twilioRefused.add(phone),
     /** A Twilio incoming-text post: the form body and its X-Twilio-Signature, signed the way Twilio signs. */
     twilioSigned: (url, fields, token = TWILIO_TOKEN) => {
       const params = new URLSearchParams(fields);

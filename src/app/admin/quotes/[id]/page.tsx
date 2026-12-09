@@ -36,6 +36,7 @@ import { INVOICE_STATUS_LABELS } from "../../invoices/labels";
 import { PriceForm } from "./price-form";
 import { STATUS_BADGE_CLASSES, STATUS_LABELS, apiCost, calendarDay, decorationLine, jobTitle, money, timestamp } from "../../format";
 import { listAttachments } from "@/server/attachments";
+import { listAssistantTexts } from "@/server/sms-db";
 import { FilesSection } from "../../attachments/files-section";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -114,7 +115,7 @@ export default async function AdminQuotePage({
   const followUp = written ?? stockFollowUp(quote);
   const textLink = followUp ? smsHref(quote.customer_phone, followUp.sms) : null;
   const emailLink = followUp ? mailtoHref(quote.customer_email, followUp.emailSubject, followUp.emailBody) : null;
-  const [files, order, spend, invoice, attached] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id), getInvoiceForQuote(quote.id), listAttachments("quote", [quote.id])]);
+  const [files, order, spend, invoice, attached, jrTexts] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id), getInvoiceForQuote(quote.id), listAttachments("quote", [quote.id]), listAssistantTexts(quote.id)]);
   const spendCalls = spend.reduce((sum, line) => sum + line.calls, 0);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
@@ -359,6 +360,21 @@ export default async function AdminQuotePage({
                 <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate">{quote.conversation ?? "Nothing saved."}</p>
               </>
             )}
+            {jrTexts.length > 0 ? (
+              <>
+                <h3 className="mt-6 text-sm font-semibold">Texts Jr sent about this quote</h3>
+                <ol className="mt-3 flex flex-col gap-2.5">
+                  {jrTexts.map((sent) => (
+                    <li key={sent.id} className="mr-6 rounded-xl border border-line px-3.5 py-2.5 text-slate">
+                      <span className="block text-xs font-semibold tracking-wider uppercase">
+                        Jr, by text to {sent.phone} · {timestamp(sent.created_at)}
+                      </span>
+                      <span className="mt-1 block text-sm leading-relaxed whitespace-pre-line">{sent.body}</span>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            ) : null}
           </section>
         </div>
 

@@ -952,6 +952,60 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const blocked = await submit(walkInPath, "Text the invoice link");
   check("if Twilio says the number opted out, it is recorded and staff are told", blocked.location?.includes("text=opted-out") && (await one("SELECT count(*)::int AS n FROM sms_opt_outs WHERE phone = '+19095550123'")).n === 1);
 
+  // --- The assistant texts a customer (POST /api/messages) -----------------------------------------
+  const call = async (method, path, body, key = AGENT_KEY) => {
+    const response = await fetch(`${origin}${path}`, { method, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" }, body: JSON.stringify(body) });
+    const type = response.headers.get("content-type") ?? "";
+    return { status: response.status, isJson: type.includes("application/json"), data: type.includes("application/json") ? await response.json() : null };
+  };
+  const pickup = "+16265550142";
+  const beforeJr = standIns.texts.length;
+  const jrNoKey = await call("POST", "/api/messages", { to: pickup, body: "Hi" }, "");
+  check("POST /api/messages needs the assistant's key", jrNoKey.status === 401 && jrNoKey.isJson && standIns.texts.length === beforeJr);
+  const badTexts = await Promise.all([
+    call("POST", "/api/messages", { to: "626-555-0142", body: "Hi" }),
+    call("POST", "/api/messages", { body: "Hi" }),
+    call("POST", "/api/messages", { to: pickup, body: "   " }),
+    call("POST", "/api/messages", { to: pickup }),
+    call("POST", "/api/messages", { to: pickup, body: "x".repeat(1501) }),
+    call("POST", "/api/messages", { to: pickup, body: "Hi", mediaUrl: "https://example.test/a.png" }),
+  ]);
+  check("a text with a bad number, no body, a body over 1500 characters or a picture is refused with a 400", badTexts.every((bad) => bad.status === 400 && bad.isJson && bad.data.error) && standIns.texts.length === beforeJr, JSON.stringify(badTexts.map((bad) => bad.status)));
+  const ready = "Hi Bertha! Your order is ready for pickup. Same Day Embroidery";
+  const jrSent = await call("POST", "/api/messages", { to: pickup, body: ready });
+  const jrRow = await one("SELECT kind, quote_id, twilio_sid, status FROM sms_messages WHERE phone = $1 ORDER BY id DESC LIMIT 1", [pickup]);
+  check(
+    "POST /api/messages sends one text from the shop's number and returns Twilio's id and status",
+    jrSent.status === 201 && /^SM/.test(jrSent.data.sid) && jrSent.data.status === "queued" && jrSent.data.to === pickup && standIns.texts.length === beforeJr + 1 && standIns.texts.at(-1).to === pickup && standIns.texts.at(-1).from === "+18005550100" && standIns.texts.at(-1).body === ready,
+    JSON.stringify(jrSent.data),
+  );
+  check("without a quoteId the text is saved for the Texts tab and touches no quote", jrRow.kind === "assistant" && jrRow.quote_id === null && jrRow.twilio_sid === jrSent.data.sid);
+  check("the response carries no Twilio login", !JSON.stringify(jrSent.data).includes("functional-test-twilio-token") && !JSON.stringify(jrSent.data).includes("ACfunctionaltest"));
+  const transcriptBefore = JSON.stringify((await one("SELECT transcript FROM quotes WHERE id = $1", [quoteId])).transcript);
+  const jrLinked = await call("POST", "/api/messages", { to: pickup, body: "Your quote is on its way to the owner for review.", quoteId });
+  const linkedPage = (await page(quotePath)).replace(/<!-- -->/g, "");
+  check(
+    "with a quoteId the text shows on that quote's page, and the saved chat is not rewritten",
+    jrLinked.status === 201 && linkedPage.includes("Texts Jr sent about this quote") && linkedPage.includes("Your quote is on its way to the owner for review.") && !linkedPage.includes(ready) && JSON.stringify((await one("SELECT transcript FROM quotes WHERE id = $1", [quoteId])).transcript) === transcriptBefore,
+    JSON.stringify(jrLinked.data),
+  );
+  const jrNoQuote = await call("POST", "/api/messages", { to: pickup, body: "Hi", quoteId: "00000000-0000-4000-8000-000000000000" });
+  check("an unknown quoteId sends nothing", jrNoQuote.status === 404 && standIns.texts.length === beforeJr + 2);
+  standIns.twilioRefuse("+16265550199");
+  const jrRefused = await call("POST", "/api/messages", { to: "+16265550199", body: "Hi", quoteId });
+  check(
+    "a text Twilio refuses comes back as an error with Twilio's status and code, and is not shown as sent",
+    jrRefused.status === 400 && jrRefused.data.error.code === "twilio_rejected" && jrRefused.data.error.twilioCode === "21211" && jrRefused.data.sid === undefined && !JSON.stringify(jrRefused.data).includes("+16265550199") && (await one("SELECT status FROM sms_messages WHERE phone = '+16265550199'")).status === "failed" && !(await page(quotePath)).includes("+16265550199"),
+    JSON.stringify(jrRefused.data),
+  );
+  standIns.twilioOptOut("+16265550188");
+  const jrStopped = await call("POST", "/api/messages", { to: "+16265550188", body: "Hi" });
+  const jrStoppedAgain = await call("POST", "/api/messages", { to: "+16265550188", body: "Hi" });
+  check("a number that replied STOP is not texted by the assistant", jrStopped.status === 403 && jrStopped.data.error.code === "opted_out" && jrStoppedAgain.status === 403 && standIns.texts.length === beforeJr + 2);
+  const jrDelete = await fetch(`${origin}/api/messages`, { method: "DELETE", headers: { authorization: `Bearer ${AGENT_KEY}` } });
+  const jrRead = await fetch(`${origin}/api/messages`, { headers: { authorization: `Bearer ${AGENT_KEY}` } });
+  check("texts cannot be read or deleted through the API", jrDelete.status === 405 && jrRead.status === 405);
+
   // --- The AI quote agent on the text line -----------------------------------------------------------
   const home = await (await fetch(`${origin}/`)).text();
   check("the home page has a Text us for an instant quote button that opens messages to the shop's number", home.includes("sms:+18777748398?&amp;body=") && home.includes("Text us for an instant quote"));
