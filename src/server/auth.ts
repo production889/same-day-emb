@@ -15,6 +15,8 @@ import { redirect } from "next/navigation";
  */
 
 const COOKIE_NAME = "sde_admin";
+/** With "Remember me" (the default) a sign-in lasts 30 days on that browser; without it, 7. */
+const REMEMBERED_DAYS = 30;
 const SESSION_DAYS = 7;
 const MIN_PASSWORD_LENGTH = 12;
 export const ADMIN_SIGN_IN_PATH = "/admin/sign-in";
@@ -48,16 +50,17 @@ export function isCorrectPassword(attempt: string): boolean {
   return password !== null && safeEqual(attempt, password);
 }
 
-export async function startAdminSession(): Promise<void> {
+export async function startAdminSession(remember = false): Promise<void> {
   const password = adminPassword();
   if (password === null) throw new Error("ADMIN_PASSWORD is not set");
-  const expiresAt = Date.now() + SESSION_DAYS * 86_400_000;
+  const days = remember ? REMEMBERED_DAYS : SESSION_DAYS;
+  const expiresAt = Date.now() + days * 86_400_000;
   (await cookies()).set(COOKIE_NAME, `${expiresAt}.${sign(expiresAt, password)}`, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/admin",
-    maxAge: SESSION_DAYS * 86_400,
+    maxAge: days * 86_400,
   });
 }
 

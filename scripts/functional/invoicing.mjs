@@ -60,6 +60,17 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   signIn.set("password", ADMIN_PASSWORD);
   const signedIn = await post("/admin/sign-in", signIn);
   cookie = (signedIn.headers.getSetCookie?.() ?? []).map((value) => value.split(";")[0]).join("; ");
+  const sessionCookie = (signedIn.headers.getSetCookie?.() ?? []).find((value) => value.startsWith("sde_admin=")) ?? "";
+  check("Remember me is ticked by default and keeps the sign-in for 30 days, in an HttpOnly cookie", signIn.get("remember") === "yes" && /Max-Age=2592000/i.test(sessionCookie) && /HttpOnly/i.test(sessionCookie) && /SameSite=lax/i.test(sessionCookie), sessionCookie.replace(/=[^;]*/, "=..."));
+  const shortSignIn = formOn(await fetch(`${origin}/admin/sign-in`).then((response) => response.text()), "password");
+  shortSignIn.set("password", ADMIN_PASSWORD);
+  shortSignIn.delete("remember");
+  const shortCookie = ((await fetch(`${origin}/admin/sign-in`, { method: "POST", headers: { origin }, body: shortSignIn, redirect: "manual" })).headers.getSetCookie?.() ?? []).find((value) => value.startsWith("sde_admin=")) ?? "";
+  check("without Remember me the sign-in lasts 7 days, as before", /Max-Age=604800/i.test(shortCookie), shortCookie.replace(/=[^;]*/, "=..."));
+  const wrongSignIn = formOn(await fetch(`${origin}/admin/sign-in`).then((response) => response.text()), "password");
+  wrongSignIn.set("password", "not-the-password");
+  const refused = await fetch(`${origin}/admin/sign-in`, { method: "POST", headers: { origin }, body: wrongSignIn, redirect: "manual" });
+  check("a wrong password still signs nobody in", !(refused.headers.getSetCookie?.() ?? []).some((value) => value.startsWith("sde_admin=")));
   const list = await page("/admin/invoices");
   check("staff can open the Invoices section, with a New invoice button", list.includes("New invoice") && list.includes("Invoices"));
 

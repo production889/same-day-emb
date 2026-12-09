@@ -41,6 +41,10 @@ export default async function AdminSignInPage({ searchParams }: { searchParams: 
               {message}
             </p>
           ) : null}
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="remember" value="yes" defaultChecked />
+            Remember me on this device for 30 days
+          </label>
           <Button type="submit" size="xl">
             Sign in
           </Button>
