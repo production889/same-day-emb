@@ -298,6 +298,8 @@ ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_read_at TIMESTAMPTZ;
 ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS mockup_wanted JSONB;
 ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS mockups_done JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS mockup_busy_until TIMESTAMPTZ;
+-- The S&S products whose pictures the customer was sent for this request, as "product:color".
+ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS products_shown JSONB NOT NULL DEFAULT '[]'::jsonb;
 -- Addresses (/api/uploads/...) of the pictures staff sent with an outgoing text.
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS sent_media TEXT[];
 -- The name of the person who wrote an outgoing text. Null for texts the site, the AI or the assistant sent.

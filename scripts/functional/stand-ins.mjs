@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", mockupFails: false, mockupDelay: 0, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** What the site asked the image model to draw. */
@@ -329,7 +329,12 @@ export async function startStandIns() {
         response.setHeader("content-type", "image/jpeg");
         response.end(Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64"));
       } else if (request.method === "GET" && url.startsWith("/v2/")) {
-        // S&S Activewear: one style, Gildan 5000, in two colors.
+        // S&S Activewear: Gildan 5000 in three colors, and three more styles. It does not carry YP Classics.
+        if (settings.ssDown) {
+          response.statusCode = 500;
+          response.end("{}");
+          return;
+        }
         const expected = `Basic ${Buffer.from("000000:functional-test-ss-key-not-real").toString("base64")}`;
         if (request.headers.authorization !== expected) {
           response.statusCode = 401;
@@ -338,8 +343,23 @@ export async function startStandIns() {
         }
         ssRequests.push(url);
         const style = { styleID: 39, partNumber: "00060", brandName: "Gildan", styleName: "5000", title: "Heavy Cotton T-Shirt", styleImage: "Images/Style/39_fm.jpg" };
+        const otherStyles = [
+          { styleID: 1717, brandName: "Comfort Colors", styleName: "1717", title: "Garment-Dyed Heavyweight T-Shirt" },
+          { styleID: 112, brandName: "Richardson", styleName: "112", title: "Snapback Trucker Cap" },
+          { styleID: 18500, brandName: "Gildan", styleName: "18500", title: "Heavy Blend™ Hooded Sweatshirt" },
+        ];
+        const otherId = otherStyles.find((option) => url.startsWith(`/v2/products/?styleid=${option.styleID}&`))?.styleID;
+        if (otherId) {
+          response.end(JSON.stringify(["Black", "White"].map((colorName) => ({ sku: `${otherId}${colorName}`, colorName, sizeName: "M", sizeOrder: "C", qty: 50, customerPrice: 6, colorFrontImage: `Images/Color/${otherId}${colorName}_f_fm.jpg` }))));
+          return;
+        }
         if (url.startsWith("/v2/styles/?search=")) {
           const term = decodeURIComponent(url.split("=")[1] ?? "").toLowerCase();
+          const other = otherStyles.find((option) => `${option.brandName} ${option.styleName}`.toLowerCase() === term);
+          if (other) {
+            response.end(JSON.stringify([other]));
+            return;
+          }
           if (!"gildan 5000 heavy cotton t-shirt".includes(term)) {
             response.statusCode = 404;
             response.end("[]");
@@ -354,7 +374,8 @@ export async function startStandIns() {
               { sku: "B1", colorName: "Black", sizeName: "S", sizeOrder: "B", qty: 1520, customerPrice: 3.12, colorFrontImage: "Images/Color/17130_f_fm.jpg" },
               { sku: "B2", colorName: "Black", sizeName: "M", sizeOrder: "C", qty: 0, customerPrice: 3.12 },
               { sku: "B3", colorName: "Black", sizeName: "2XL", sizeOrder: "F", qty: 88, customerPrice: 4.87 },
-              { sku: "W1", colorName: "White", sizeName: "S", sizeOrder: "B", qty: 640, customerPrice: 2.68 },
+              { sku: "W1", colorName: "White", sizeName: "S", sizeOrder: "B", qty: 640, customerPrice: 2.68, colorFrontImage: "Images/Color/17131_f_fm.jpg", colorBackImage: "Images/Color/17131_b_fm.jpg" },
+              { sku: "N1", colorName: "Navy", sizeName: "S", sizeOrder: "B", qty: 300, customerPrice: 3.12, colorFrontImage: "Images/Color/17132_f_fm.jpg" },
             ]),
           );
         } else {

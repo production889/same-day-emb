@@ -2,9 +2,12 @@ import "server-only";
 
 import { MOCKUP_FAILED, mockupText, type DoneMockup, type PictureKind, type TextedPicture, type WantedMockup } from "@/domain/text-mockups";
 
-import { generateMockup } from "./ai/mockup";
+import { productByKey, productName } from "@/domain/products";
+
+import { generateMockup, type SourceImage } from "./ai/mockup";
 import { readPictureKinds } from "./ai/picture-reader";
 import { addMockupFile, isOverRateLimit, pool } from "./db";
+import { findProduct, productPhoto } from "./products";
 import { LIMITS } from "./rate-limit";
 import { siteUrl } from "./site-url";
 import { getTextPicture } from "./sms-db";
@@ -86,14 +89,36 @@ async function takeWanted(phone: string): Promise<{ quoteId: string; wanted: Wan
   return null;
 }
 
-async function draw(phone: string, quoteId: string, wanted: WantedMockup): Promise<Buffer> {
+/**
+ * S&S photos of the garment in the mockup's color, front first, then the back when the logo goes there. None
+ * when S&S can't be reached or has no such color: the mockup is then drawn from a description.
+ */
+async function garmentPhotos(wanted: WantedMockup): Promise<{ photos: SourceImage[]; shownOn: string | null }> {
+  const none = { photos: [], shownOn: null };
+  const product = productByKey(wanted.product ?? null);
+  if (product === null || wanted.spec.kind !== "our-garment") return none;
+  try {
+    const found = await findProduct({ key: product.key, color: wanted.spec.color });
+    if (found === null || !found.colorMatched) return none;
+    const front = await productPhoto(found.frontImage);
+    if (front === null) return none;
+    const back = /\bback\b/i.test(wanted.spec.placement ?? "") && found.backImage !== null ? await productPhoto(found.backImage) : null;
+    return { photos: back === null ? [front] : [front, back], shownOn: `${productName(product)} in ${found.colorName}` };
+  } catch (error) {
+    console.error("no S&S photo for a mockup:", error instanceof Error ? error.message : "unknown error");
+    return none;
+  }
+}
+
+async function draw(phone: string, quoteId: string, wanted: WantedMockup): Promise<{ bytes: Buffer; shownOn: string | null }> {
   const { perVisitor, dailyCeiling, bucket } = LIMITS.mockup;
   if (await isOverRateLimit(bucket, phone, perVisitor.max, perVisitor.windowSeconds)) throw new Error("over the mockup limit for this number");
   if (await isOverRateLimit(`${bucket}:site`, "all", dailyCeiling, 86_400)) throw new Error("over the day's mockup limit");
   const logo = await getTextPicture(wanted.logoId);
   const item = wanted.itemId === null ? null : await getTextPicture(wanted.itemId);
   if (logo === null || (wanted.itemId !== null && item === null)) throw new Error("a texted picture is missing");
-  return Buffer.from(await generateMockup(logo, wanted.spec, item ?? undefined, quoteId), "base64");
+  const { photos, shownOn } = item === null ? await garmentPhotos(wanted) : { photos: [item], shownOn: null };
+  return { bytes: Buffer.from(await generateMockup(logo, wanted.spec, photos, quoteId), "base64"), shownOn };
 }
 
 /** Draws the mockups a conversation is waiting for and texts them. Safe to call when there are none. */
@@ -103,7 +128,7 @@ export async function drawWantedMockups(phone: string): Promise<void> {
   if (job === null) return;
   try {
     const results = await Promise.allSettled(job.wanted.map((mockup) => draw(phone, job.quoteId, mockup)));
-    const drawn: Array<{ mockup: WantedMockup; bytes: Buffer }> = [];
+    const drawn: Array<{ mockup: WantedMockup; bytes: Buffer; shownOn: string | null }> = [];
     for (const [index, result] of results.entries()) {
       const mockup = job.wanted[index];
       if (mockup === undefined) continue;
@@ -111,8 +136,8 @@ export async function drawWantedMockups(phone: string): Promise<void> {
         console.error("text mockup failed:", result.reason instanceof Error ? result.reason.message : "unknown error");
         continue;
       }
-      await addMockupFile(job.quoteId, result.value);
-      drawn.push({ mockup, bytes: result.value });
+      await addMockupFile(job.quoteId, result.value.bytes);
+      drawn.push({ mockup, ...result.value });
     }
     if (drawn.length < job.wanted.length) {
       await alertOwnerByText(`A mockup for ${phone} couldn't be drawn. Please send them a proof: ${siteUrl()}/admin/texts?phone=${encodeURIComponent(phone)}`);
@@ -122,7 +147,7 @@ export async function drawWantedMockups(phone: string): Promise<void> {
     if (current.rowCount === 0) return;
     await textCustomer({
       phone,
-      body: drawn.length === 0 ? MOCKUP_FAILED : mockupText(drawn.map(({ mockup }) => mockup)),
+      body: drawn.length === 0 ? MOCKUP_FAILED : mockupText(drawn.map(({ mockup, shownOn }) => ({ assumedColor: mockup.assumedColor, shownOn }))),
       kind: "ai-mockup",
       quoteId: job.quoteId,
       pictures: drawn.map(({ bytes }, index) => ({ name: `mockup-${index + 1}.jpg`, contentType: "image/jpeg" as const, bytes })),

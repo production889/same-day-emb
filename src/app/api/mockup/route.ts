@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
     const mockupBase64 = await generateMockup(
       { contentType: "image/png", bytes: logoImage.bytes },
       spec,
-      itemImage ? { contentType: "image/jpeg", bytes: itemImage.bytes } : undefined,
+      itemImage ? [{ contentType: "image/jpeg", bytes: itemImage.bytes }] : [],
       conversationId,
     );
     await saveMockupFiles(conversationId, logoImage.bytes, Buffer.from(mockupBase64, "base64"), itemImage?.bytes ?? null);

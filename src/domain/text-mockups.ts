@@ -1,4 +1,5 @@
 import type { ProductCategory } from "@/config/pricing";
+import { PRODUCTS, type ProductKey } from "@/config/products";
 import type { DecorationMethod } from "@/domain/project";
 import type { MockupSpec } from "@/server/ai/mockup";
 
@@ -24,6 +25,8 @@ export interface MockupItem {
   color: string | null;
   placement: string | null;
   method: DecorationMethod | null;
+  /** The S&S product they picked, from src/config/products.ts. */
+  product: ProductKey | null;
   /** The customer's latest text makes the mockup they already have wrong. */
   changed: boolean;
 }
@@ -38,6 +41,8 @@ export interface WantedMockup extends DoneMockup {
   logoId: string;
   itemId: string | null;
   spec: MockupSpec;
+  /** The S&S product it is drawn on. Null for a customer's own item, or a kind we have no photos of. */
+  product: ProductKey | null;
   /** The color we drew when the customer had not picked one yet. */
   assumedColor: string | null;
 }
@@ -70,7 +75,7 @@ export function planMockups(input: {
   if (logo === undefined) return [];
 
   const wanted: WantedMockup[] = [];
-  const add = (target: string, source: string, changed: boolean, mockup: Pick<WantedMockup, "itemId" | "spec" | "assumedColor">) => {
+  const add = (target: string, source: string, changed: boolean, mockup: Pick<WantedMockup, "itemId" | "spec" | "assumedColor" | "product">) => {
     if (done.length + wanted.length >= MAX_TEXT_MOCKUPS || wanted.some((other) => other.target === target)) return;
     const latest = done.findLast((other) => other.target === target);
     if (latest === undefined || latest.source !== source || changed) wanted.push({ target, source, logoId: logo.id, ...mockup });
@@ -81,7 +86,7 @@ export function planMockups(input: {
     const item = input.items[0];
     const placement = plainMockupWords(item?.placement ?? null);
     if (photo === undefined || item === undefined || placement === null) return [];
-    add("own-item", `${logo.id}:${photo.id}`, item.changed, { itemId: photo.id, spec: { kind: "customer-item", placement, method: item.method }, assumedColor: null });
+    add("own-item", `${logo.id}:${photo.id}`, item.changed, { itemId: photo.id, spec: { kind: "customer-item", placement, method: item.method }, assumedColor: null, product: null });
     return wanted;
   }
 
@@ -89,10 +94,15 @@ export function planMockups(input: {
     if (item.category === "other") continue;
     const picked = plainMockupWords(item.color, 40);
     const color = picked ?? (item.category === "hats" ? "black" : "white");
-    add(item.category, logo.id, item.changed, {
+    const offered = PRODUCTS.filter((product) => product.category === item.category);
+    const usual = offered[0]?.key ?? null;
+    const product = offered.find((option) => option.key === item.product)?.key ?? usual;
+    // Picking another product than the one already drawn makes a new mockup.
+    add(item.category, product === usual ? logo.id : `${logo.id}:${product}`, item.changed, {
       itemId: null,
       spec: { kind: "our-garment", category: item.category, color, placement: plainMockupWords(item.placement), method: item.method },
       assumedColor: picked === null ? color : null,
+      product,
     });
   }
   return wanted;
@@ -103,10 +113,12 @@ export const MOCKUP_COMING = "I'm making a mockup with your logo now. It should 
 export const MOCKUP_FAILED = "I couldn't make your mockup just now. Our team will send you a proof instead.";
 
 /** The text that goes with the finished pictures. */
-export function mockupText(drawn: readonly Pick<WantedMockup, "assumedColor">[]): string {
+export function mockupText(drawn: ReadonlyArray<Pick<WantedMockup, "assumedColor"> & { shownOn?: string | null }>): string {
+  const products = [...new Set(drawn.flatMap((mockup) => mockup.shownOn ?? []))];
   const colors = [...new Set(drawn.flatMap((mockup) => (mockup.assumedColor === null ? [] : [mockup.assumedColor])))];
   return [
     drawn.length > 1 ? "Here are your mockups!" : "Here's your mockup!",
+    products.length > 0 ? `Shown on the ${products.join(" and the ")}.` : "",
     colors.length > 0 ? `I used ${colors.join(" and ")} since you haven't picked a color yet.` : "",
     "It's an AI preview, so small details may be off. Our team confirms the final proof with you. Want anything changed?",
   ]

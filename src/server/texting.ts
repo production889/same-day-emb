@@ -18,8 +18,8 @@ import { TWILIO_UNSUBSCRIBED, TwilioError, downloadTextPictures, isTwilioConfigu
 
 export type TextResult = "sent" | "off" | "no-phone" | "opted-out" | "failed";
 
-/** Room for the AI's reply, the starting price and the note about a mockup in one text. Twilio's own limit is 1,600. */
-const MAX_BODY = 1200;
+/** Room for the AI's reply, the products it shows, the starting price and the note about a mockup in one text. Twilio's own limit is 1,600. */
+const MAX_BODY = 1550;
 
 /** A picture to send with a text, already checked. */
 export interface OutgoingPicture {

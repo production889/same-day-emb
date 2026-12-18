@@ -1168,15 +1168,57 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const mixedQuote = await one("SELECT id, per_piece_low FROM quotes WHERE customer_phone = $1", [mixedLead]);
   check("a mixed order gets an answer with no price, and none is saved", textsTo(mixedLead).length === 1 && !textsTo(mixedLead)[0].body.includes("$") && mixedQuote?.per_piece_low === null, textsTo(mixedLead)[0]?.body);
 
+  // Product pictures by text: what we can get from S&S, in the customer's color.
+  const shopper = "+19095550190";
+  const shopItem = (category, color, product = null) => ({ category, color, placement: null, method: null, product, changed: false });
+  const shopText = async (number, Body) => {
+    const before = textsTo(shopper).length;
+    await incoming({ MessageSid: `SM000000000000000000000000000003${number}`, From: shopper, To: "+18005550100", Body, NumMedia: "0" });
+    await waitFor(() => textsTo(shopper).length > before);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return textsTo(shopper).slice(before);
+  };
+  standIns.settings.brief = { product: "t-shirts", productCategory: "tshirts", quantity: 12, decorationMethod: "dtf", garmentSource: null, mockups: [shopItem("tshirts", "white")] };
+  const shopFirst = await shopText("01", "Quote for 12 white shirts");
+  check("no products are shown before we know the customer wants us to supply them", shopFirst.length === 1 && shopFirst[0].media.length === 0, JSON.stringify(shopFirst));
+  standIns.settings.ssDown = true;
+  standIns.settings.brief = { ...standIns.settings.brief, garmentSource: "we-supply" };
+  const shopDown = await shopText("02", "You supply them");
+  check("when S&S can't be reached, the customer still gets an answer", shopDown.length === 1 && shopDown[0].media.length === 0 && !shopDown[0].body.includes("Gildan 5000 ("), JSON.stringify(shopDown));
+  standIns.settings.ssDown = false;
+  const shopShown = await shopText("03", "What do you have?");
+  check(
+    "the AI's text shows the products we can get, with a picture of each",
+    shopShown.length === 1 && shopShown[0].media.length === 2 && shopShown[0].body.includes("1. Gildan 5000 (Heavy Cotton T-Shirt) in White\n2. Comfort Colors 1717 (Garment-Dyed Heavyweight T-Shirt) in White\nWhich one do you like?"),
+    JSON.stringify(shopShown),
+  );
+  const shopPicture = await fetch((shopShown[0]?.media[0] ?? "").replace(/^https?:\/\/[^/]+/, origin));
+  check("the product picture opens at the address Twilio is given", shopPicture.status === 200 && (shopPicture.headers.get("content-type") ?? "").startsWith("image/jpeg"), String(shopPicture.status));
+  check("our cost from S&S is never texted", textsTo(shopper).every((text) => !/3\.12|2\.68|\$6\b/.test(text.body)));
+  const shopAgain = await shopText("04", "ok");
+  check("the same products are not sent twice", shopAgain.length === 1 && shopAgain[0].media.length === 0, JSON.stringify(shopAgain));
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [shopItem("tshirts", "navy", "gildan-5000")] };
+  const shopNavy = await shopText("05", "The first one, but in navy. How much?");
+  check("a picked product in another color is shown on its own, with the price for it", shopNavy.length === 1 && shopNavy[0].media.length === 1 && shopNavy[0].body.includes("Here's the Gildan 5000 (Heavy Cotton T-Shirt) in Navy.") && shopNavy[0].body.includes("using the Gildan 5000"), JSON.stringify(shopNavy));
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [shopItem("tshirts", "white", "comfort-colors-1717")] };
+  const shopOther = await shopText("06", "Actually the second one in white. How much?");
+  const shopQuote = await one("SELECT per_piece_low, product FROM quotes WHERE customer_phone = $1", [shopper]);
+  check(
+    "a pick the price rules don't cover gets no automatic price, and the request names it",
+    shopOther.length === 1 && !shopOther[0].body.includes("Starting price") && shopQuote.per_piece_low === null && shopQuote.product === "t-shirts (Comfort Colors 1717)",
+    JSON.stringify([shopOther, shopQuote]),
+  );
+  standIns.settings.brief = {};
+
   // Mockups by text: a logo for white shirts and black hats comes back as two pictures.
   const art = "+19095550188";
-  const artItem = (category, color, placement, method, changed = false) => ({ category, color, placement, method, changed });
+  const artItem = (category, color, placement, method, changed = false, product = null) => ({ category, color, placement, method, product, changed });
   standIns.settings.mockupDelay = 1500;
   standIns.settings.brief = { productCategory: "tshirts", quantity: 13, needsPersonPrice: true, mockups: [artItem("tshirts", "white", "left chest and center back", "dtf"), artItem("hats", "black", "center front", "embroidery")] };
   const drawnBefore = standIns.mockupRequests.length;
   await incoming({ MessageSid: "MM00000000000000000000000000000288", From: art, To: "+18005550100", Body: "Quote for 10 white shirts and 3 black hats, here's our logo", NumMedia: "1" });
   await waitFor(() => textsTo(art).length >= 1);
-  check("a texted logo is answered right away, saying a mockup is coming", textsTo(art).length === 1 && textsTo(art)[0].body.includes("I'm making a mockup with your logo now.") && textsTo(art)[0].media.length === 0, textsTo(art)[0]?.body);
+  check("a texted logo is answered right away, saying a mockup is coming", textsTo(art).length === 1 && textsTo(art)[0].body.includes("I'm making a mockup with your logo now.") && textsTo(art)[0].media.length === 3, textsTo(art)[0]?.body);
   await waitFor(() => textsTo(art).length >= 2);
   const artMockup = textsTo(art)[1];
   check("the shirt and hat mockups follow as pictures", artMockup?.body.startsWith("Here are your mockups!") && artMockup.media.length === 2, JSON.stringify(artMockup));
@@ -1184,8 +1226,12 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   check("the mockup picture opens at the address Twilio is given", artPicture.status === 200 && (artPicture.headers.get("content-type") ?? "").startsWith("image/jpeg"), String(artPicture.status));
   const artDrawn = standIns.mockupRequests.slice(drawnBefore);
   check(
-    "each mockup is drawn from the customer's own picture, with front and back for the shirt",
-    artDrawn.length === 2 && artDrawn.every((request) => request.images.length === 1 && request.images[0].image_url.startsWith("data:image/jpeg;base64,")) && artDrawn.some((request) => request.prompt.includes("white crew neck cotton t-shirt, shown twice side by side")) && artDrawn.some((request) => request.prompt.includes("black structured six-panel baseball cap, front view")),
+    "each mockup is drawn from the customer's logo and the S&S photos, with front and back for the shirt",
+    artDrawn.length === 2 &&
+      artDrawn.every((request) => request.images.every((image) => image.image_url.startsWith("data:image/jpeg;base64,"))) &&
+      artDrawn.some((request) => request.images.length === 3 && request.prompt.includes("same garment in white, shown twice side by side")) &&
+      artDrawn.some((request) => request.images.length === 2 && request.prompt.includes("same garment in black, front view")) &&
+      artMockup.body.includes("Shown on the Gildan 5000 in White and the Richardson 112 in Black."),
     JSON.stringify(artDrawn.map((request) => request.prompt)).slice(0, 600),
   );
   const artQuote = await one("SELECT id FROM quotes WHERE customer_phone = $1", [art]);
@@ -1206,7 +1252,7 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const artLater = textsTo(art).slice(3);
   check(
     "a color change is redrawn once, and a question asked meanwhile is answered",
-    artLater.length === 3 && artLater.filter((text) => text.media.length === 1).length === 1 && standIns.mockupRequests.length === drawnBefore + 3 && standIns.mockupRequests.at(-1).prompt.includes("one navy crew neck"),
+    artLater.length === 3 && artLater.filter((text) => text.body.startsWith("Here's your mockup!") && text.media.length === 1).length === 1 && standIns.mockupRequests.length === drawnBefore + 3 && standIns.mockupRequests.at(-1).prompt.includes("same garment in navy"),
     JSON.stringify(artLater),
   );
 
