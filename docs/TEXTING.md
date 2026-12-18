@@ -24,6 +24,14 @@ Code: `src/server/twilio.ts` (API and signature check), `src/server/texting.ts` 
 `src/server/sms-db.ts` (storage), `src/app/api/twilio/sms/route.ts` (incoming texts),
 `src/app/admin/texts/` (Texts tab).
 
+## Pictures staff send
+
+**New text** and **Reply** take up to 5 pictures. The browser redraws each as a JPEG of 700 KB or less,
+which also removes location data. They are stored with the assistant's uploads, because Twilio fetches
+them by address without a login: anyone with the exact address can open one, and it can't be guessed.
+Twilio sends a text with pictures as an MMS, which it bills at a higher rate than a plain text.
+`sms_messages.sent_media` holds the addresses.
+
 ## Rules the code enforces
 
 - A number that replied STOP (or that Twilio reports as unsubscribed, error 21610) is never texted until it

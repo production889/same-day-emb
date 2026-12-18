@@ -28,6 +28,8 @@ export interface SmsRow {
   media_saved_at: string | null;
   /** Ids of the pictures saved from this text. */
   media_ids: string[];
+  /** Addresses on this site of the pictures sent with an outgoing text. */
+  sent_media: string[];
 }
 
 /** The last ten digits, which is how a stored phone in any format is matched to a +1 number. */
@@ -43,11 +45,13 @@ export async function recordOutgoing(text: {
   sid: string | null;
   status: string;
   errorCode: string | null;
+  /** Addresses on this site of the pictures sent with it. */
+  pictures?: string[];
 }): Promise<void> {
   await (await pool()).query(
-    `INSERT INTO sms_messages (direction, phone, body, kind, quote_id, invoice_id, twilio_sid, status, error_code, read_at)
-     VALUES ('out', $1, $2, $3, $4, $5, $6, $7, $8, now())`,
-    [text.phone, text.body, text.kind, text.quoteId, text.invoiceId, text.sid, text.status, text.errorCode],
+    `INSERT INTO sms_messages (direction, phone, body, kind, quote_id, invoice_id, twilio_sid, status, error_code, media_count, sent_media, read_at)
+     VALUES ('out', $1, $2, $3, $4, $5, $6, $7, $8, cardinality($9::text[]), $9, now())`,
+    [text.phone, text.body, text.kind, text.quoteId, text.invoiceId, text.sid, text.status, text.errorCode, text.pictures ?? []],
   );
 }
 
@@ -142,7 +146,7 @@ export async function listThreads(): Promise<ThreadSummary[]> {
 export async function listMessages(phone: string): Promise<SmsRow[]> {
   const result = await (await pool()).query<SmsRow>(
     `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at,
-            twilio_sid, media_saved_at,
+            twilio_sid, media_saved_at, coalesce(sent_media, '{}') AS sent_media,
             coalesce((SELECT array_agg(m.id::text ORDER BY m.created_at, m.media_sid) FROM sms_media m WHERE m.message_sid = sms_messages.twilio_sid), '{}') AS media_ids
        FROM sms_messages WHERE phone = $1 ORDER BY created_at, id LIMIT 500`,
     [phone],

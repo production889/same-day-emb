@@ -282,6 +282,8 @@ CREATE TABLE IF NOT EXISTS sms_agent_sessions (
 );
 -- Set once the pictures on an incoming text were copied, so they are fetched only once.
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_saved_at TIMESTAMPTZ;
+-- Addresses (/api/uploads/...) of the pictures staff sent with an outgoing text.
+ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS sent_media TEXT[];
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.
 CREATE TABLE IF NOT EXISTS sms_opt_outs (
   phone TEXT PRIMARY KEY,

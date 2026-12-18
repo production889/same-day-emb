@@ -159,7 +159,7 @@ function toHistory(messages: SmsRow[]): ChatTurn[] {
   return messages
     .filter((message) => message.direction === "in" || message.status !== "failed")
     .map((message) => {
-      if (message.direction === "out") return { role: "assistant" as const, content: message.body };
+      if (message.direction === "out") return { role: "assistant" as const, content: message.body || "(sent a picture)" };
       const picture = message.media_count > 0 ? "(texted a picture)" : "";
       return { role: "user" as const, content: [message.body, picture].filter(Boolean).join(" ").slice(0, 1000) || "(empty text)" };
     });
