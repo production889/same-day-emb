@@ -200,6 +200,15 @@ ALTER TABLE customers ADD COLUMN IF NOT EXISTS address_line2 TEXT;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS city TEXT;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS state TEXT;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS postal_code TEXT;
+-- Instagram username, without the @.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS instagram TEXT;
+-- Staff's choice of which customer a text conversation belongs to. See customer-links.ts.
+CREATE TABLE IF NOT EXISTS customer_phones (
+  phone TEXT PRIMARY KEY,
+  customer_id UUID NOT NULL REFERENCES customers (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS customer_phones_customer ON customer_phones (customer_id);
 CREATE TABLE IF NOT EXISTS invoices (
   id UUID PRIMARY KEY,
   number BIGSERIAL,

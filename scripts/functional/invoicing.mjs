@@ -970,6 +970,41 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   }
   check("a name, a short number, an empty message or a number that replied STOP sends nothing", refusedTexts.every((refused) => refused.status === 200) && standIns.texts.length === beforeNew + 1, JSON.stringify(refusedTexts.map((refused) => refused.status)));
   check("a text that isn't sent keeps what staff wrote and says why", refusedTexts[3].html.includes("Keep this draft") && refusedTexts[3].html.includes("replied STOP"));
+  // Whose conversation is it?
+  const samPath = "/admin/texts?phone=%2B16265550155";
+  const unlinkedPage = await page(samPath);
+  check("a number nobody knows offers Link to customer, and no Gmail button", unlinkedPage.includes("Link to customer") && !unlinkedPage.includes("Open Gmail"));
+  const badInstagram = await submit(`${samPath}&link=1`, "Or add a new customer", { name: "Sam Ortiz", email: "sam.hats@example.test", instagram: "not a username" });
+  check("a bad Instagram username saves nothing and keeps what staff typed", badInstagram.response.status === 200 && (await badInstagram.response.text()).includes("Sam Ortiz") && (await one("SELECT count(*)::int AS n FROM customers WHERE email = 'sam.hats@example.test'")).n === 0);
+  const samAdded = await submit(`${samPath}&link=1`, "Or add a new customer", { name: "Sam Ortiz", email: "sam.hats@example.test", instagram: "https://instagram.com/Sam.Hats/" });
+  const sam = await one("SELECT c.id, c.phone, c.instagram FROM customer_phones p JOIN customers c ON c.id = p.customer_id WHERE p.phone = '+16265550155'");
+  const samPage = await page(samPath);
+  check(
+    "staff can add the customer from the conversation, which then opens their emails and Instagram",
+    samAdded.location?.includes("profile=linked") && sam?.phone === "+16265550155" && sam.instagram === "sam.hats" && samPage.includes("Sam Ortiz") && samPage.includes("Open Gmail") && samPage.includes("from%3Asam.hats%40example.test") && samPage.includes("https://www.instagram.com/sam.hats/") && samPage.includes(`/admin/customers/${sam.id}`),
+    String(samAdded.location),
+  );
+  const samProfile = await page(`/admin/customers/${sam.id}?phone=%2B16265550155`);
+  check("the customer's page leads to their texts, emails and Instagram", samProfile.includes("/admin/texts?phone=%2B16265550155") && samProfile.includes("Open Gmail") && samProfile.includes("Open Instagram"));
+  // A second number for the same person, recognized by email. Their record keeps its first number.
+  await submit(newPath, "Send text", { to: "626 555 0156", body: "Hi from the shop" });
+  const samSecond = await submit("/admin/texts?phone=%2B16265550156&link=1", "Or add a new customer", { name: "Samuel", email: "SAM.Hats@example.test" });
+  const samRecord = await one("SELECT name, phone, (SELECT count(*)::int FROM customer_phones WHERE customer_id = customers.id) AS numbers FROM customers WHERE email = 'sam.hats@example.test'");
+  check("an email already on file links the number to that customer instead of making another", samSecond.location?.includes("profile=linked") && samRecord.name === "Sam Ortiz" && samRecord.phone === "+16265550155" && samRecord.numbers === 2, JSON.stringify(samRecord));
+  // Two customers with one number: nobody is guessed, and staff choose.
+  await database.query("INSERT INTO customers (id, name, email, phone) VALUES ($1, 'Pat One', 'pat1@example.test', '626-555-0157'), ($2, 'Pat Two', 'pat2@example.test', '(626) 555-0157')", [randomUUID(), randomUUID()]);
+  await submit(newPath, "Send text", { to: "626 555 0157", body: "Hi from the shop" });
+  const sharedPath = "/admin/texts?phone=%2B16265550157";
+  const sharedPage = await page(sharedPath);
+  check("a number two customers share is not matched to either", sharedPage.includes("Link to customer") && !sharedPage.includes("Open Gmail"));
+  // The Link buttons only appear once staff type a name, which needs JavaScript, so the choice is set here.
+  const patTwo = await one("SELECT id FROM customers WHERE email = 'pat2@example.test'");
+  await database.query("INSERT INTO customer_phones (phone, customer_id) VALUES ('+16265550157', $1)", [patTwo.id]);
+  const chosenPage = await page(sharedPath);
+  check("once linked, the chosen customer's details are used", chosenPage.includes("Pat Two") && chosenPage.includes("from%3Apat2%40example.test") && !chosenPage.includes("pat1%40example.test"));
+  const unlinked = await submit(`${sharedPath}&link=1`, "Remove the link");
+  check("staff can remove a link", unlinked.location?.includes("profile=unlinked") && !(await page(sharedPath)).includes("Open Gmail"));
+
   // Pictures on a text.
   const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
   const photo = (bytes = jpeg, name = "hat proof.jpg") => new File([bytes], name, { type: "image/jpeg" });

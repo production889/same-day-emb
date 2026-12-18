@@ -4,7 +4,10 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { readAddress } from "@/domain/address";
+import { instagramUsername } from "@/domain/customer-profile";
+import { dialable } from "@/domain/follow-up";
 import { requireAdmin } from "@/server/auth";
+import { setCustomerInstagram } from "@/server/customer-links";
 import { getCustomer, updateCustomer, updateCustomerAddress } from "@/server/invoice-db";
 import { updateStripeCustomer } from "@/server/stripe-invoices";
 
@@ -22,14 +25,20 @@ export async function saveCustomerAction(formData: FormData): Promise<void> {
   const id = z.uuid().safeParse(formData.get("id"));
   if (!id.success) redirect("/admin/customers");
   const invoiceId = z.uuid().safeParse(formData.get("invoice"));
-  const back = `/admin/customers/${id.data}${invoiceId.success ? `?invoice=${invoiceId.data}&` : "?"}`;
+  // The text conversation staff came from, so the page can lead back to it.
+  const from = dialable(text(formData, "from", 30));
+  const back = `/admin/customers/${id.data}${invoiceId.success ? `?invoice=${invoiceId.data}&` : from ? `?phone=${encodeURIComponent(from)}&` : "?"}`;
   const email = text(formData, "email", 120).toLowerCase();
   if (email !== "" && !z.email().safeParse(email).success) redirect(`${back}error=email`);
+  const typedInstagram = text(formData, "instagram", 120);
+  const instagram = typedInstagram === "" ? null : instagramUsername(typedInstagram);
+  if (typedInstagram !== "" && instagram === null) redirect(`${back}error=instagram`);
   const address = readAddress(addressFromForm(formData));
   if (address === "bad-state" || address === "bad-zip") redirect(`${back}error=${address}`);
   const details = { name: orNull(text(formData, "name", 80)), company: orNull(text(formData, "company", 80)), email: orNull(email), phone: orNull(text(formData, "phone", 30)) };
   if (!(await updateCustomer(id.data, details))) redirect(`${back}error=email-taken`);
   await updateCustomerAddress(id.data, address);
+  await setCustomerInstagram(id.data, instagram);
 
   const saved = await getCustomer(id.data);
   let stripe = "";

@@ -24,6 +24,20 @@ Code: `src/server/twilio.ts` (API and signature check), `src/server/texting.ts` 
 `src/server/sms-db.ts` (storage), `src/app/api/twilio/sms/route.ts` (incoming texts),
 `src/app/admin/texts/` (Texts tab).
 
+## Customer profiles
+
+Each conversation can belong to a customer, so their texts, emails and Instagram are one click apart.
+
+- A number belongs to the customer staff linked it to (`customer_phones`). Without a link, it is matched
+  only when exactly one customer has that phone. Names are never used to guess.
+- **Link to customer** picks an existing customer or adds one. An email that is already on file links to
+  that customer. Several numbers can be linked to one customer.
+- **Open Gmail** opens the shop's mailbox (`GMAIL_INTAKE_ADDRESS`, default sales@samedayemb.com) searching
+  for mail to and from the customer. Staff must be signed in to it. Nothing is read or copied.
+- **Open Instagram** opens the customer's profile.
+
+Code: `src/server/customer-links.ts`, `src/domain/customer-profile.ts`.
+
 ## Pictures staff send
 
 **New text** and **Reply** take up to 5 pictures. The browser redraws each as a JPEG of 700 KB or less,

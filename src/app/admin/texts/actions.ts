@@ -1,11 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { z } from "zod";
 
+import { instagramUsername } from "@/domain/customer-profile";
 import { dialable } from "@/domain/follow-up";
 import { MAX_TEXT_PICTURES } from "@/domain/text-pictures";
 import { imageType } from "@/server/agent-api";
 import { requireAdmin } from "@/server/auth";
+import { addCustomerForPhone, linkPhone, unlinkPhone } from "@/server/customer-links";
 import { agentStatus, runAgentForPhone, setAgentOn, startAgentSession } from "@/server/sms-agent";
 import { contextForPhone } from "@/server/sms-db";
 import { textCustomer, type OutgoingPicture, type TextResult } from "@/server/texting";
@@ -102,4 +105,42 @@ export async function startAgentAction(formData: FormData): Promise<void> {
   const phone = phoneFrom(formData);
   if ((await agentStatus(phone)) !== "answering") await startAgentSession(phone, null);
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&ai=started`);
+}
+
+/** Links this conversation to a customer staff picked. */
+export async function linkCustomerAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const phone = phoneFrom(formData);
+  const customerId = z.uuid().safeParse(formData.get("customer"));
+  const linked = customerId.success && (await linkPhone(phone, customerId.data));
+  redirect(`/admin/texts?phone=${encodeURIComponent(phone)}${linked ? "&profile=linked" : "&link=1"}`);
+}
+
+export async function unlinkCustomerAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const phone = phoneFrom(formData);
+  await unlinkPhone(phone);
+  redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&profile=unlinked`);
+}
+
+export interface AddCustomerState {
+  error: string | null;
+  name: string;
+  company: string;
+  email: string;
+  instagram: string;
+}
+
+/** Adds a customer from a conversation. If something is wrong, staff keep what they typed and see why. */
+export async function addCustomerAction(_previous: AddCustomerState, formData: FormData): Promise<AddCustomerState> {
+  await requireAdmin();
+  const phone = phoneFrom(formData);
+  const text = (name: string, max: number) => (formData.get(name) ?? "").toString().replace(/\s+/g, " ").trim().slice(0, max);
+  const typed = { name: text("name", 80), company: text("company", 80), email: text("email", 120).toLowerCase(), instagram: text("instagram", 120) };
+  if (typed.name === "" && typed.company === "") return { error: "Add a name or a company.", ...typed };
+  if (typed.email !== "" && !z.email().safeParse(typed.email).success) return { error: "That email address doesn't look right.", ...typed };
+  const instagram = typed.instagram === "" ? null : instagramUsername(typed.instagram);
+  if (typed.instagram !== "" && instagram === null) return { error: "That Instagram username doesn't look right. Use the name only, like @sameday.", ...typed };
+  await addCustomerForPhone(phone, { name: typed.name || null, company: typed.company || null, email: typed.email || null, instagram });
+  redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&profile=linked`);
 }

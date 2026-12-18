@@ -78,34 +78,47 @@ export async function setOptedOut(phone: string, optedOut: boolean): Promise<voi
 
 export interface PhoneContext {
   name: string | null;
+  /** The email on their newest request, if any. */
+  quoteEmail: string | null;
   quoteId: string | null;
   invoiceId: string | null;
 }
 
-/** Who a number belongs to: the newest request and invoice with that phone, and the name on them. */
+/**
+ * Who a number belongs to: the newest request and invoice with that phone, and the name on them. When staff
+ * linked the number to a customer, that customer's name and invoices are used.
+ */
 export async function contextForPhone(phone: string): Promise<PhoneContext> {
   const database = await pool();
-  const quote = await database.query<{ id: string; customer_name: string | null }>(
-    `SELECT id, customer_name FROM quotes WHERE ${lastTen("customer_phone")} = ${LAST_TEN} ORDER BY updated_at DESC LIMIT 1`,
+  const link = await database.query<{ customer_id: string; name: string | null }>(
+    "SELECT p.customer_id, coalesce(c.name, c.company) AS name FROM customer_phones p JOIN customers c ON c.id = p.customer_id WHERE p.phone = $1",
+    [phone],
+  );
+  const linked = link.rows[0];
+  const quote = await database.query<{ id: string; customer_name: string | null; customer_email: string | null }>(
+    `SELECT id, customer_name, customer_email FROM quotes WHERE ${lastTen("customer_phone")} = ${LAST_TEN} ORDER BY updated_at DESC LIMIT 1`,
     [phone],
   );
   const invoice = await database.query<{ id: string; name: string | null }>(
     `SELECT i.id, c.name FROM invoices i JOIN customers c ON c.id = i.customer_id
-      WHERE ${lastTen("c.phone")} = ${LAST_TEN} ORDER BY i.updated_at DESC LIMIT 1`,
-    [phone],
+      WHERE ${linked ? "c.id = $1" : `${lastTen("c.phone")} = ${LAST_TEN}`} ORDER BY i.updated_at DESC LIMIT 1`,
+    [linked ? linked.customer_id : phone],
   );
   return {
-    name: quote.rows[0]?.customer_name ?? invoice.rows[0]?.name ?? null,
+    name: linked?.name ?? quote.rows[0]?.customer_name ?? invoice.rows[0]?.name ?? null,
+    quoteEmail: quote.rows[0]?.customer_email ?? null,
     quoteId: quote.rows[0]?.id ?? null,
     invoiceId: invoice.rows[0]?.id ?? null,
   };
 }
 
-/** Everyone with a textable number on a request or customer record, by name. The newest request's name wins, as in contextForPhone. */
+/** Everyone with a textable number on a request or customer record, by name. A linked customer's name wins, then the newest request's, as in contextForPhone. */
 export async function listTextContacts(): Promise<TextContact[]> {
   const database = await pool();
   const people = await database.query<{ phone: string; name: string | null; company: string | null }>(
     `SELECT phone, name, company FROM (
+       SELECT p.phone, c.name, c.company, 0 AS source, c.updated_at FROM customer_phones p JOIN customers c ON c.id = p.customer_id
+       UNION ALL
        SELECT customer_phone AS phone, customer_name AS name, NULL AS company, 1 AS source, updated_at FROM quotes
        UNION ALL
        SELECT phone, name, company, 2 AS source, updated_at FROM customers
