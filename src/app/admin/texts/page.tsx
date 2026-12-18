@@ -1,33 +1,26 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { dialable } from "@/domain/follow-up";
 import { requireAdmin } from "@/server/auth";
 import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { copyTextPictures } from "@/server/texting";
 import { countQuotesByStatus } from "@/server/db";
-import { contextForPhone, listMessages, listThreads, markThreadRead } from "@/server/sms-db";
+import { contextForPhone, listMessages, listTextContacts, listThreads, markThreadRead } from "@/server/sms-db";
 import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
 
 import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
 import { pauseAgentAction, replyTextAction, resumeAgentAction, startAgentAction } from "./actions";
 import { LiveRefresh } from "./live-refresh";
+import { NewTextForm } from "./new-text-form";
+import { RESULTS } from "./results";
 
 export const metadata: Metadata = { title: "Texts" };
 export const dynamic = "force-dynamic";
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
-
-const RESULTS: Record<string, string> = {
-  sent: "Text sent.",
-  empty: "Write a message before sending.",
-  off: "Texting isn't set up yet, so nothing was sent.",
-  "no-phone": "That number can't be texted.",
-  "opted-out": "This customer replied STOP, so they can't be texted until they reply START.",
-  failed: "The text didn't go through. Try again in a minute.",
-};
 
 const KIND_LABELS: Record<string, string> = {
   "follow-up": "Follow-up",
@@ -38,24 +31,27 @@ const KIND_LABELS: Record<string, string> = {
   "ai-reply": "AI assistant",
   assistant: "Jr",
   reply: "Reply",
+  "new-text": "New text",
 };
 
 /** Every text with customers on the shop's number, one conversation per number. */
-export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string }> }) {
+export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string }> }) {
   await requireAdmin();
-  const { phone: requested, text, ai } = await searchParams;
-  const phone = requested ? dialable(requested) : null;
+  const { phone: requested, text, ai, new: startNew } = await searchParams;
+  const composing = startNew !== undefined && isTwilioConfigured();
+  const phone = requested && !composing ? dialable(requested) : null;
   if (phone !== null) await markThreadRead(phone);
   // Pictures that weren't copied when the text came in (or came in before this existed) are copied now.
   if (phone !== null) {
     const missing = (await listMessages(phone)).filter((message) => message.direction === "in" && message.media_count > 0 && message.media_saved_at === null && message.twilio_sid);
     for (const message of missing.slice(-5)) await copyTextPictures(message.twilio_sid ?? "");
   }
-  const [threads, counts, messages, context] = await Promise.all([
+  const [threads, counts, messages, context, contacts] = await Promise.all([
     listThreads(),
     countQuotesByStatus(),
     phone ? listMessages(phone) : Promise.resolve([]),
     phone ? contextForPhone(phone) : Promise.resolve(null),
+    composing ? listTextContacts() : Promise.resolve([]),
   ]);
   const optedOut = phone ? (threads.find((thread) => thread.phone === phone)?.opted_out ?? false) : false;
   const aiState = phone ? await agentStatus(phone) : "none";
@@ -72,11 +68,18 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
       </p>
       <AdminTabs active="texts" counts={counts} />
 
-      <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_1.6fr]">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
         <section aria-labelledby="threads-heading" className={cardClass}>
-          <h2 id="threads-heading" className="font-semibold">
-            Conversations
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="threads-heading" className="font-semibold">
+              Conversations
+            </h2>
+            {isTwilioConfigured() ? (
+              <Link href="/admin/texts?new=1" aria-current={composing ? "page" : undefined} className={buttonVariants({ size: "md" })}>
+                New text
+              </Link>
+            ) : null}
+          </div>
           {threads.length === 0 ? (
             <p className="mt-3 text-sm text-slate">No texts yet.</p>
           ) : (
@@ -106,8 +109,16 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
           )}
         </section>
 
-        <section aria-labelledby="thread-heading" className={cardClass}>
-          {phone === null ? (
+        <section aria-labelledby={composing || phone !== null ? "thread-heading" : undefined} className={`${cardClass} ${composing ? "order-first lg:order-none" : ""}`}>
+          {composing ? (
+            <>
+              <h2 id="thread-heading" className="text-lg font-semibold">
+                New text
+              </h2>
+              <p className="text-sm text-slate">Sent from the shop&apos;s number, {shopTextNumber()}. Their reply comes back here.</p>
+              <NewTextForm contacts={contacts} />
+            </>
+          ) : phone === null ? (
             <p className="text-slate">Choose a conversation.</p>
           ) : (
             <>

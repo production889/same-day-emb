@@ -952,6 +952,27 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const blocked = await submit(walkInPath, "Text the invoice link");
   check("if Twilio says the number opted out, it is recorded and staff are told", blocked.location?.includes("text=opted-out") && (await one("SELECT count(*)::int AS n FROM sms_opt_outs WHERE phone = '+19095550123'")).n === 1);
 
+  // --- Staff start a text from the Texts tab --------------------------------------------------------
+  check("the Texts tab has a New text button", (await page("/admin/texts")).includes("/admin/texts?new=1"));
+  const newPath = "/admin/texts?new=1";
+  const beforeNew = standIns.texts.length;
+  const started = await submit(newPath, "Send text", { to: "(626) 555-0155", body: "Hi Sam, your hats are ready for pickup." });
+  const startedRow = await one("SELECT kind, status FROM sms_messages WHERE phone = '+16265550155'");
+  check(
+    "staff can text a number with no earlier conversation, and land in that conversation",
+    started.location?.includes("text=sent") && decodeURIComponent(started.location).includes("phone=+16265550155") && standIns.texts.length === beforeNew + 1 && standIns.texts.at(-1).to === "+16265550155" && standIns.texts.at(-1).body === "Hi Sam, your hats are ready for pickup." && startedRow?.kind === "new-text",
+    String(started.location),
+  );
+  const refusedTexts = [];
+  for (const bad of [{ to: "Sam", body: "Hi" }, { to: "555-0155", body: "Hi" }, { to: "626 555 0155", body: "  " }, { to: "909 555 0123", body: "Keep this draft" }]) {
+    const response = (await submit(newPath, "Send text", bad)).response;
+    refusedTexts.push({ status: response.status, html: await response.text() });
+  }
+  check("a name, a short number, an empty message or a number that replied STOP sends nothing", refusedTexts.every((refused) => refused.status === 200) && standIns.texts.length === beforeNew + 1, JSON.stringify(refusedTexts.map((refused) => refused.status)));
+  check("a text that isn't sent keeps what staff wrote and says why", refusedTexts[3].html.includes("Keep this draft") && refusedTexts[3].html.includes("replied STOP"));
+  const signedOutNew = await fetch(`${origin}${newPath}`, { redirect: "manual" });
+  check("New text needs sign-in", signedOutNew.status !== 200);
+
   // --- The assistant texts a customer (POST /api/messages) -----------------------------------------
   const call = async (method, path, body, key = AGENT_KEY) => {
     const response = await fetch(`${origin}${path}`, { method, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" }, body: JSON.stringify(body) });
