@@ -2,10 +2,11 @@ import { z } from "zod";
 
 import { MAX_FILES_PER_UPLOAD, checkFile } from "@/domain/files";
 import { ownerExists } from "@/server/attachments";
+import { isAdmin } from "@/server/auth";
 import { attachOnce } from "@/server/customer-import";
 import { findOrCreateCustomer } from "@/server/invoice-db";
 
-import { refusal } from "../guard";
+import { fromThisSite } from "../guard";
 
 export const runtime = "nodejs";
 
@@ -20,8 +21,8 @@ const customerSchema = z.union([
  * here keeps their details as they are. Nothing is sent to the customer, to Stripe or to anyone else.
  */
 export async function POST(request: Request): Promise<Response> {
-  const refused = await refusal(request);
-  if (refused) return refused;
+  if (!(await isAdmin())) return Response.json({ error: "Sign in first." }, { status: 401 });
+  if (!fromThisSite(request)) return Response.json({ error: "Forbidden." }, { status: 403 });
   const form = await request.formData().catch(() => null);
   let sent: unknown = null;
   try {

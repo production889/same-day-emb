@@ -2,9 +2,10 @@ import { z } from "zod";
 
 import { MAX_IMPORT_CUSTOMERS, matchCandidate } from "@/domain/customer-import";
 import { listAttachments } from "@/server/attachments";
+import { isAdmin } from "@/server/auth";
 import { listCustomers } from "@/server/invoice-db";
 
-import { refusal } from "../guard";
+import { fromThisSite } from "../guard";
 
 export const runtime = "nodejs";
 
@@ -18,8 +19,8 @@ const bodySchema = z.object({
 
 /** The preview: says which customers are already here and which would be added. Saves nothing. */
 export async function POST(request: Request): Promise<Response> {
-  const refused = await refusal(request);
-  if (refused) return refused;
+  if (!(await isAdmin())) return Response.json({ error: "Sign in first." }, { status: 401 });
+  if (!fromThisSite(request)) return Response.json({ error: "Forbidden." }, { status: 403 });
   const body = bodySchema.safeParse(await request.json().catch(() => null));
   if (!body.success) return Response.json({ error: "The spreadsheet could not be read." }, { status: 400 });
 
