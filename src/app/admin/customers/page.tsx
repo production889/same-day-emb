@@ -27,6 +27,10 @@ export default async function CustomersPage() {
 
       <AdminTabs active="customers" counts={counts} />
 
+      <Link href="/admin/customers/import" className={`mt-5 ${buttonVariants({ size: "md", variant: "outline" })}`}>
+        Import files from a folder
+      </Link>
+
       <div className="mt-5 grid gap-5 md:grid-cols-2">
         <section aria-labelledby="states-heading" className="rounded-2xl border border-line bg-charcoal p-6">
           <h2 id="states-heading" className="font-semibold">
