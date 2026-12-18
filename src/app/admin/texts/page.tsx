@@ -72,7 +72,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
       </p>
       <AdminTabs active="texts" counts={counts} />
 
-      <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_1.6fr]">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
         <section aria-labelledby="threads-heading" className={cardClass}>
           <h2 id="threads-heading" className="font-semibold">
             Conversations
