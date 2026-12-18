@@ -5,6 +5,7 @@ import { z } from "zod";
 import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
 import { readTextUsage } from "@/domain/api-cost";
 import { DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignSpot, type OwnItemKind } from "@/domain/pricing";
+import { MAX_MOCKUP_ITEMS, type MockupItem } from "@/domain/text-mockups";
 import {
   ARTWORK_STATUSES,
   DECORATION_METHODS,
@@ -72,6 +73,8 @@ export interface IntakeTurnResult {
   designSpot: DesignSpot | null;
   forCompany: boolean | null;
   needsPersonPrice: boolean;
+  /** The items to show the customer's logo on, for mockups by text. */
+  mockupItems: MockupItem[];
 }
 
 const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
@@ -85,6 +88,8 @@ function smsRules(context: IntakeContext): string[] {
   return [
     "This conversation is by text message (SMS) from the customer's phone. Keep every reply under 300 characters, plain text, no emoji lists, no links.",
     "If they are bringing their own items, ask them to text a photo of one. If they have a logo, invite them to text a picture of it; the team uses it for the proof.",
+    "When the customer texts their logo, the shop's system draws a mockup of it on their item and texts it by itself, and tells them so under your reply. Never promise, offer or describe a mockup yourself. If they send a logo and you don't know what it goes on yet, ask that first. If they ask for a mockup and have not sent a logo, ask them to text it. If they are bringing their own item, the mockup also needs a photo of it and where the logo goes.",
+    `mockups: one entry for each different kind of item the logo goes on (for example one for shirts and one for hats), at most ${MAX_MOCKUP_ITEMS}, empty until you know an item. For each: category as for productCategory; color as one plain color, or null if they have not said; placement as a few plain words, such as left chest or left chest and center back, or null; method. changed is true only when a mockup was already sent and the customer's latest message gives or changes that item's color, placement or decoration, or asks for that mockup to be redone; otherwise false.`,
     "You already have their phone number. Near the end, once the order details are known, ask for their name and the best email for the quote, in one short question. Fill contact.name and contact.email only from what they text.",
     "Never state or estimate a price, a discount, a delivery promise, or whether the job can be done. For many jobs the shop's system adds a starting price under your text by itself once the item, quantity, method and design spot are known. So when they ask about price, do not write a number and do not say you can't give one: ask for whichever of those details is missing, or, if you have them all, say the team confirms the final price. A person confirms the final price and timing.",
     "Never bring up a setup fee. If the customer asks about one, say any setup is included in the total they were given and the team can walk them through it.",
@@ -139,6 +144,7 @@ function systemPrompt(context: IntakeContext): string {
     "Fill each field only with what the customer clearly stated. Use null for anything not stated. Never guess. productCategory: tshirts for regular tees, performance-tees for athletic or moisture-wicking tees, polos, hats for any cap or beanie, hoodies for hoodies and sweatshirts, other for anything else.",
     PRICE_RULE_FIELDS,
     "Set complete to true only when product, quantity, decoration method, artwork status, date and ZIP are all known and you have no more questions about the order.",
+    "mockups: always an empty list here.",
     context.artworkAttached
       ? "The customer has attached a logo file in this chat, so artwork is 'attached'."
       : "The customer has not attached a logo file yet.",
@@ -177,6 +183,7 @@ const BRIEF_KEYS = [
   "designSpot",
   "forCompany",
   "needsPersonPrice",
+  "mockups",
 ] as const;
 
 // Strict structured-output schema: every key is required, unknown fields are refused.
@@ -208,6 +215,21 @@ const JSON_SCHEMA = {
         designSpot: { anyOf: [{ type: "string", enum: [...DESIGN_SPOTS] }, { type: "null" }] },
         forCompany: { anyOf: [{ type: "boolean" }, { type: "null" }] },
         needsPersonPrice: { type: "boolean" },
+        mockups: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["category", "color", "placement", "method", "changed"],
+            properties: {
+              category: { type: "string", enum: [...PRODUCT_CATEGORIES] },
+              color: nullableString,
+              placement: nullableString,
+              method: { anyOf: [{ type: "string", enum: [...DECORATION_METHODS] }, { type: "null" }] },
+              changed: { type: "boolean" },
+            },
+          },
+        },
       },
     },
     contact: {
@@ -241,6 +263,7 @@ const responseSchema = z.object({
     designSpot: z.string().nullable(),
     forCompany: z.boolean().nullable(),
     needsPersonPrice: z.boolean(),
+    mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), changed: z.boolean() })),
   }),
   contact: z.object({
     name: z.string().nullable(),
@@ -416,6 +439,10 @@ export async function runIntakeTurn(
     designSpot: oneOf(parsed.data.brief.designSpot, DESIGN_SPOTS),
     forCompany: parsed.data.brief.forCompany,
     needsPersonPrice: parsed.data.brief.needsPersonPrice,
+    mockupItems: parsed.data.brief.mockups.flatMap((item) => {
+      const category = oneOf(item.category, PRODUCT_CATEGORIES);
+      return category === null ? [] : [{ category, color: cleanText(item.color, 60), placement: cleanText(item.placement, 80), method: oneOf(item.method, DECORATION_METHODS), changed: item.changed }];
+    }),
   };
 }
 

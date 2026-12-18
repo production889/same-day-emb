@@ -291,6 +291,13 @@ CREATE TABLE IF NOT EXISTS sms_agent_sessions (
 );
 -- Set once the pictures on an incoming text were copied, so they are fetched only once.
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_saved_at TIMESTAMPTZ;
+-- What a texted picture shows (logo, item or other), and when the AI finished looking at a text's pictures.
+ALTER TABLE sms_media ADD COLUMN IF NOT EXISTS picture_kind TEXT;
+ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_read_at TIMESTAMPTZ;
+-- Mockups by text: the ones waiting to be drawn, the ones already asked for, and a hold while one is drawn.
+ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS mockup_wanted JSONB;
+ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS mockups_done JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE sms_agent_sessions ADD COLUMN IF NOT EXISTS mockup_busy_until TIMESTAMPTZ;
 -- Addresses (/api/uploads/...) of the pictures staff sent with an outgoing text.
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS sent_media TEXT[];
 -- The name of the person who wrote an outgoing text. Null for texts the site, the AI or the assistant sent.
@@ -552,7 +559,12 @@ export async function saveMockupFiles(quoteId: string, logoPng: Buffer, mockupJp
      ON CONFLICT (quote_id, file_name) DO UPDATE SET bytes = excluded.bytes, created_at = now()`,
     [quoteId, logoPng],
   );
-  await database.query(
+  await addMockupFile(quoteId, mockupJpeg);
+}
+
+/** Adds one preview to a request, numbered after the ones it has. */
+export async function addMockupFile(quoteId: string, mockupJpeg: Buffer): Promise<void> {
+  await (await pool()).query(
     `INSERT INTO quote_files (quote_id, file_name, kind, content_type, bytes)
      SELECT $1, 'mockup-' || (count(*) + 1) || '.jpg', 'mockup', 'image/jpeg', $2
        FROM quote_files WHERE quote_id = $1 AND kind = 'mockup'`,

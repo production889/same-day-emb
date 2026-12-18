@@ -93,6 +93,13 @@ checks with the same algorithm as the site. No real text has been sent or receiv
   again if the customer asks. Jobs no rule covers get none: the owner prices them.
 - **Name and email** are asked for in the conversation; the phone is the sender's number.
 - **Pictures** the customer texts are copied from Twilio and put on the request's Files.
+- **Mockups.** The model looks at each picture and says whether it is a logo or the customer's item
+  (`src/server/ai/picture-reader.ts`). Once there is a logo and a known item, the AI's reply says a mockup is
+  coming, and the picture is drawn and texted a minute or two later (`src/server/text-mockups.ts`). Shirts and
+  hats in one order each get one. Without a color yet it uses white, or black for hats, and says so. A customer's own item needs a
+  photo of it and a spot for the logo. It is redrawn when the customer changes something or sends another
+  logo, up to 6 per request. If it can't be drawn, the customer is told a proof will come from the team and
+  the owner is texted. It is not sent if someone has taken over, but it is still saved on the request.
 - **The owner takes over** by replying in the Texts tab: the AI pauses for that customer. "Turn AI back on"
   resumes and answers a waiting text. "Let the AI take a new quote" starts a fresh request for a number.
   The open conversation refreshes every few seconds.
