@@ -9,6 +9,7 @@ import net from "node:net";
 
 import pg from "pg";
 
+import { runAssistantApiChecks } from "./assistant-api.mjs";
 import { runInvoicingChecks } from "./invoicing.mjs";
 import { isolatedEnvironment, isolationProblems } from "./isolation.mjs";
 import { startStandIns } from "./stand-ins.mjs";
@@ -193,6 +194,7 @@ try {
   check("a finished request cannot be reopened as a chat", (await (await fetch(`${origin}/api/intake/resume?conversationId=${conversationId}`)).json()).resumable === false);
 
   await runInvoicingChecks({ origin, database, standIns, check });
+  await runAssistantApiChecks({ origin, database, standIns, check });
 } catch (error) {
   check("functional run", false, error instanceof Error ? error.message : String(error));
 } finally {

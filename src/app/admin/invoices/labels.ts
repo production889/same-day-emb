@@ -18,4 +18,5 @@ export const SOURCE_LABELS: Record<InvoiceSource, string> = {
   manual: "Made in the back office",
   quote: "From an approved quote",
   email: "From an email",
+  assistant: "Made by your AI assistant (API)",
 };

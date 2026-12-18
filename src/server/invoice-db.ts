@@ -255,6 +255,38 @@ export async function createManualInvoice(id: string): Promise<void> {
 }
 
 /**
+ * A draft made by the owner's AI assistant through the API (src/server/assistant/). It is saved with the
+ * same checks as a back office draft and is never finalized or sent here.
+ */
+export async function createAssistantInvoice(id: string, fields: DraftFields): Promise<void> {
+  await (await pool()).query("INSERT INTO invoices (id, source) VALUES ($1, 'assistant') ON CONFLICT (id) DO NOTHING", [id]);
+  await saveDraft(id, fields);
+}
+
+/** Customers whose name, company, email or phone matches, best matches first. */
+export async function searchCustomers(query: string, limit: number): Promise<CustomerRow[]> {
+  const text = query.trim();
+  const digits = text.replace(/\D/g, "");
+  const result = await (await pool()).query<CustomerRow>(
+    `SELECT ${CUSTOMER_COLUMNS} FROM customers
+      WHERE $1 = '' OR name ILIKE '%' || $1 || '%' OR company ILIKE '%' || $1 || '%' OR email ILIKE '%' || $1 || '%'
+         OR (length($2) >= 4 AND regexp_replace(coalesce(phone, ''), '\\D', '', 'g') LIKE '%' || $2 || '%')
+      ORDER BY (lower(coalesce(email, '')) = lower($1)) DESC, lower(coalesce(name, email, '')) LIMIT $3`,
+    [text.replace(/[%_\\]/g, (match) => `\\${match}`), digits, limit],
+  );
+  return result.rows;
+}
+
+/** Invoices for the API list, newest first, with optional filters. */
+export async function listInvoicesFiltered(filter: { status: InvoiceStatus | null; customerId: string | null; limit: number }): Promise<InvoiceRow[]> {
+  const result = await (await pool()).query<InvoiceRow>(
+    `${INVOICE_SELECT} WHERE ($1::text IS NULL OR i.status = $1) AND ($2::uuid IS NULL OR i.customer_id = $2) ORDER BY i.created_at DESC LIMIT $3`,
+    [filter.status, filter.customerId, filter.limit],
+  );
+  return result.rows;
+}
+
+/**
  * The invoice for an approved quote, created on first call. The quote's approved lines are copied as
  * they are and marked as coming from the quote. A second call, or a double click, returns the same one.
  */

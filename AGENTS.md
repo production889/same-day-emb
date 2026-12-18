@@ -32,6 +32,11 @@ These apply to builders and reviewers alike, human or AI. `CLAUDE.md` imports th
 - The owner's assistant has an API (`docs/AGENT_API.md`). It may price a quote that is waiting for the
   owner; that price only fills in the approval form. It must never be able to approve, reject or send a
   quote, change a price the owner approved, release a payment link, or delete anything.
+- The owner's AI assistants (ChatGPT, Claude) connect by OAuth to `/api/mcp` and `/api/v1`
+  (`docs/ASSISTANT_API.md`). They may create and edit draft invoices with prices the owner gives them;
+  totals and tax are always computed on the server. They must never be able to finalize or send an invoice
+  without the owner's one-time code, charge a card, mark an invoice paid or void, delete anything, or change
+  the prices on a draft made from an approved quote.
 - A person finalizes every invoice. The email intake only drafts. No code path may set an invoice price
   that staff or an approved quote did not supply, and only Stripe marks an invoice paid or void
   (see `docs/INVOICING.md`).

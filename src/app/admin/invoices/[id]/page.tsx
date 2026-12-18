@@ -22,6 +22,7 @@ import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
 import { listAttachments } from "@/server/attachments";
+import { pendingApprovalFor } from "@/server/assistant/service";
 import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
@@ -128,6 +129,7 @@ export default async function InvoicePage({
   const isDraft = invoice.status === "draft";
   const fromQuote = invoice.source === "quote";
   const stripeOn = isStripeConfigured() && isBillingOn();
+  const sendRequest = invoice.status === "draft" || invoice.status === "open" ? await pendingApprovalFor(invoice.id) : null;
   const [emails, customers, earlierQuotes, invoiceFiles, quoteFiles, customerFiles] = await Promise.all([
     listEmailsForInvoice(invoice.id),
     isDraft ? listCustomers() : Promise.resolve([]),
@@ -153,6 +155,15 @@ export default async function InvoicePage({
           <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
         ) : null}
       </div>
+      {sendRequest ? (
+        <section aria-label="Send request from an assistant" className="mt-4 rounded-2xl border border-notice bg-notice/10 p-5 text-sm">
+          <p className="font-semibold">{sendRequest.client_name ?? "An assistant"} asked to send this invoice.</p>
+          <p className="mt-1">
+            If you want it sent as it is now, give the assistant this code: <strong className="text-lg tracking-widest">{sendRequest.code}</strong>. It expires {timestamp(sendRequest.expires_at)}.
+            If you didn&apos;t ask for this, ignore it: nothing is sent without the code.
+          </p>
+        </section>
+      ) : null}
       {invoice.status !== "void" ? (
         <div className="mt-4 flex flex-wrap gap-3">
           <Link href={`/admin/invoices/${invoice.id}/slip`} className={buttonVariants({ size: "md", variant: "outline" })}>

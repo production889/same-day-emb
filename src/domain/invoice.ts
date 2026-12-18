@@ -8,7 +8,7 @@
 export const INVOICE_STATUSES = ["draft", "open", "paid", "void"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
-export type InvoiceSource = "manual" | "quote" | "email";
+export type InvoiceSource = "manual" | "quote" | "email" | "assistant";
 
 /** What an email on the thread is, as far as the reader could tell. */
 export const EMAIL_KINDS = ["order", "repeat-order", "quote-request", "change", "follow-up", "other"] as const;
@@ -33,8 +33,8 @@ export interface InvoiceItem {
   quantity: number;
   /** Null until a person, or an approved quote, sets it. A discount is stored as a positive amount. */
   unitCents: number | null;
-  /** Where the price came from. */
-  priceSource: "staff" | "quote" | null;
+  /** Where the price came from. "assistant" is the owner's AI assistant, through the API the owner authorized. */
+  priceSource: "staff" | "quote" | "assistant" | null;
   /** True for a line read from a customer's email, which must have its style confirmed by staff. */
   fromEmail: boolean;
 }
@@ -77,6 +77,21 @@ export interface Totals {
 
 export function lineCents(item: InvoiceItem): number | null {
   return item.unitCents === null ? null : item.unitCents * item.quantity;
+}
+
+/**
+ * Sales tax in whole cents on the taxable part of an invoice: items and setup, less any discount.
+ * Shipping is not taxed, as on quotes. Half a cent rounds up, in whole-number arithmetic.
+ */
+export function salesTaxCents(items: InvoiceItem[], rate: number): number {
+  let taxable = 0;
+  for (const item of items) {
+    const line = lineCents(item) ?? 0;
+    if (item.kind === "item" || item.kind === "setup") taxable += line;
+    else if (item.kind === "discount") taxable -= line;
+  }
+  if (taxable <= 0) return 0;
+  return Math.round((taxable * Math.round(rate * 100_000)) / 100_000);
 }
 
 export function totals(draft: Pick<InvoiceDraft, "items" | "taxTreatment" | "taxCents">): Totals {
