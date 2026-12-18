@@ -4,17 +4,33 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
+
+import { homeFor, type Role, type StaffRole } from "@/domain/staff";
+
+import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession } from "./staff-db";
 
 /**
- * Owner sign-in for the back office: one password from ADMIN_PASSWORD and a
- * signed, expiring cookie. Enough for a single owner. Replace with real
- * accounts before staff or partners need access.
+ * Back office sign-in.
  *
- * Every admin page, action and route calls requireAdmin() itself. The proxy
- * is not an authorization layer.
+ * The owner signs in with ADMIN_PASSWORD and gets a signed, expiring cookie. Staff sign in with their own
+ * username and password (staff-db.ts) and get a random session token, checked in the database each time.
+ *
+ * Every admin page, action and route calls one of the checks below itself. The proxy is not an
+ * authorization layer. `requireAdmin` and `isAdmin` mean the owner or the front office: production staff
+ * are kept out of everything unless a page asks for `requireStaff`.
  */
 
+export interface CurrentUser {
+  role: Role;
+  name: string;
+  /** Null for the owner, who is not in the staff table. */
+  staffId: string | null;
+}
+
 const COOKIE_NAME = "sde_admin";
+/** Marks a staff session in the cookie. An owner session starts with digits. */
+const STAFF_PREFIX = "staff.";
 const SESSION_DAYS = 7;
 const MIN_PASSWORD_LENGTH = 12;
 export const ADMIN_SIGN_IN_PATH = "/admin/sign-in";
@@ -52,30 +68,70 @@ export async function startAdminSession(): Promise<void> {
   const password = adminPassword();
   if (password === null) throw new Error("ADMIN_PASSWORD is not set");
   const expiresAt = Date.now() + SESSION_DAYS * 86_400_000;
-  (await cookies()).set(COOKIE_NAME, `${expiresAt}.${sign(expiresAt, password)}`, {
+  await setCookie(`${expiresAt}.${sign(expiresAt, password)}`, SESSION_DAYS);
+}
+
+async function setCookie(value: string, days: number): Promise<void> {
+  (await cookies()).set(COOKIE_NAME, value, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/admin",
-    maxAge: SESSION_DAYS * 86_400,
+    maxAge: days * 86_400,
   });
 }
 
+export async function signInStaff(staffId: string): Promise<void> {
+  await setCookie(`${STAFF_PREFIX}${await startStaffSession(staffId)}`, STAFF_SESSION_DAYS);
+}
+
 export async function endAdminSession(): Promise<void> {
+  const value = (await cookies()).get(COOKIE_NAME)?.value ?? "";
+  if (value.startsWith(STAFF_PREFIX)) await endStaffSession(value.slice(STAFF_PREFIX.length));
   (await cookies()).set(COOKIE_NAME, "", { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 0 });
 }
 
-export async function isAdmin(): Promise<boolean> {
+function isOwnerCookie(value: string): boolean {
   const password = adminPassword();
   if (password === null) return false;
-  const value = (await cookies()).get(COOKIE_NAME)?.value ?? "";
   const [expiresText, signature] = value.split(".");
   const expiresAt = Number(expiresText);
   if (!signature || !Number.isSafeInteger(expiresAt) || expiresAt < Date.now()) return false;
   return safeEqual(signature, sign(expiresAt, password));
 }
 
-/** Call at the top of every admin page, action and route. */
-export async function requireAdmin(): Promise<void> {
-  if (!(await isAdmin())) redirect(ADMIN_SIGN_IN_PATH);
+/** Who is signed in, or null. Looked up once per request. */
+export const currentUser = cache(async (): Promise<CurrentUser | null> => {
+  const value = (await cookies()).get(COOKIE_NAME)?.value ?? "";
+  if (value.startsWith(STAFF_PREFIX)) {
+    const person = await staffForSession(value.slice(STAFF_PREFIX.length));
+    return person ? { role: person.role satisfies StaffRole, name: person.name, staffId: person.id } : null;
+  }
+  return isOwnerCookie(value) ? { role: "owner", name: "Owner", staffId: null } : null;
+});
+
+/** For routes: true for the owner and the front office. */
+export async function isAdmin(): Promise<boolean> {
+  const user = await currentUser();
+  return user !== null && user.role !== "production";
+}
+
+/** Anyone with a login. Only for pages and actions that limit what production staff see themselves. */
+export async function requireStaff(): Promise<CurrentUser> {
+  const user = await currentUser();
+  if (user === null) redirect(ADMIN_SIGN_IN_PATH);
+  return user;
+}
+
+/** The owner or the front office. Production staff are sent to their own page. */
+export async function requireAdmin(): Promise<CurrentUser> {
+  const user = await requireStaff();
+  if (user.role === "production") redirect(homeFor(user.role));
+  return user;
+}
+
+export async function requireOwner(): Promise<CurrentUser> {
+  const user = await requireStaff();
+  if (user.role !== "owner") redirect(homeFor(user.role));
+  return user;
 }

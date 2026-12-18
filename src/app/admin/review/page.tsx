@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { REVIEW_PERIOD_DAYS } from "@/server/ai/review";
-import { requireAdmin } from "@/server/auth";
+import { requireOwner } from "@/server/auth";
 import { listActiveGuidance, listReviews } from "@/server/db";
 
 import { timestamp } from "../format";
@@ -23,7 +23,7 @@ const NOTICES: Record<string, string> = {
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 
 export default async function ConversationReviewPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
-  await requireAdmin();
+  await requireOwner();
   const { notice } = await searchParams;
   const noticeText = notice ? NOTICES[notice] : undefined;
   const [guidance, reviews] = await Promise.all([listActiveGuidance(), listReviews(8)]);

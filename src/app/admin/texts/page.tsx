@@ -283,7 +283,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                     ) : null}
                     <p className="mt-1 text-xs text-slate">
                       {timestamp(message.created_at)}
-                      {message.direction === "out" ? ` · ${KIND_LABELS[message.kind] ?? "Text"}${message.status === "failed" ? " · not delivered" : ""}` : ""}
+                      {message.direction === "out" ? ` · ${KIND_LABELS[message.kind] ?? "Text"}${message.sent_by ? ` · ${message.sent_by}` : ""}${message.status === "failed" ? " · not delivered" : ""}` : ""}
                     </p>
                   </li>
                 ))}

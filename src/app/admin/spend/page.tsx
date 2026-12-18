@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { RATES_CHECKED_ON } from "@/config/api-rates";
-import { requireAdmin } from "@/server/auth";
+import { requireOwner } from "@/server/auth";
 import { QUOTE_STATUSES, countQuotesByStatus, getSpendSummary, type ApiUsageKind, type QuoteStatus, type SpendLine } from "@/server/db";
 
 import { AdminTabs } from "../admin-tabs";
@@ -25,7 +25,7 @@ const statusLabel = (status: string | null) =>
   status === null ? "Deleted" : (STATUS_LABELS[QUOTE_STATUSES.find((option) => option === status) as QuoteStatus] ?? status);
 
 export default async function SpendPage() {
-  await requireAdmin();
+  await requireOwner();
   const [summary, counts] = await Promise.all([getSpendSummary(), countQuotesByStatus()]);
   const month = summary.periods.find((period) => period.label === "Last 30 days")?.lines ?? [];
   const monthTotal = total(month);

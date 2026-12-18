@@ -1,0 +1,24 @@
+/** Who works in the back office, and what each role may open. */
+
+export type Role = "owner" | "front-office" | "production";
+/** Roles the owner can give. The owner signs in with ADMIN_PASSWORD and isn't in the staff table. */
+export const STAFF_ROLES = ["front-office", "production"] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", "front-office": "Front office", production: "Production" };
+export const ROLE_HELP: Record<StaffRole, string> = {
+  "front-office": "Quotes, invoices, customers, texts and blanks. Not API spend, conversation review or staff.",
+  production: "Only their own page, where conversations they are tagged in will show. No quotes, prices, invoices or customer list.",
+};
+
+export const MIN_STAFF_PASSWORD = 10;
+export const MAX_STAFF_PASSWORD = 200;
+
+/** Where each role lands after signing in, and is sent back to from a page it can't open. */
+export const homeFor = (role: Role): string => (role === "production" ? "/admin/inbox" : "/admin");
+
+/** " Jenny.P " to "jenny.p". Null when it can't be a username. "owner" is kept for the owner. */
+export function staffUsername(typed: string): string | null {
+  const username = typed.trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{1,29}$/.test(username) && username !== "owner" ? username : null;
+}

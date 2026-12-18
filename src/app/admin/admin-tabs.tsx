@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { currentUser } from "@/server/auth";
 import { QUOTE_STATUSES, type QuoteStatus } from "@/server/db";
 
 import { STATUS_LABELS } from "./format";
@@ -9,8 +10,9 @@ const tabClass = (active: boolean) =>
     active ? "border-lime bg-lime text-ink" : "border-line-strong hover:border-lime"
   }`;
 
-/** The back office tab row: one tab per quote status, then Invoices and API spend. Shared by those pages. */
-export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices" | "texts" | "blanks" | "customers"; counts: Record<QuoteStatus, number> }) {
+/** The back office tab row: one tab per quote status, then the other sections. API spend and Staff are the owner's. */
+export async function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices" | "texts" | "blanks" | "customers" | "staff"; counts: Record<QuoteStatus, number> }) {
+  const isOwner = (await currentUser())?.role === "owner";
   return (
     <nav aria-label="Back office sections" className="mt-8 flex flex-wrap gap-2">
       {QUOTE_STATUSES.map((option) => (
@@ -30,9 +32,16 @@ export function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | 
       <Link href="/admin/blanks" aria-current={active === "blanks" ? "page" : undefined} className={tabClass(active === "blanks")}>
         Blanks
       </Link>
-      <Link href="/admin/spend" aria-current={active === "spend" ? "page" : undefined} className={tabClass(active === "spend")}>
-        API spend
-      </Link>
+      {isOwner ? (
+        <>
+          <Link href="/admin/spend" aria-current={active === "spend" ? "page" : undefined} className={tabClass(active === "spend")}>
+            API spend
+          </Link>
+          <Link href="/admin/staff" aria-current={active === "staff" ? "page" : undefined} className={tabClass(active === "staff")}>
+            Staff
+          </Link>
+        </>
+      ) : null}
     </nav>
   );
 }

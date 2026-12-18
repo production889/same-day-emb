@@ -16,11 +16,11 @@ import { textCustomer, type OutgoingPicture, type TextResult } from "@/server/te
 import { RESULTS } from "./results";
 
 /** Sends what staff wrote. They are taking over: if the AI was answering this customer, it stops. */
-async function sendFromStaff(phone: string, body: string, pictures: OutgoingPicture[], kind: "reply" | "new-text"): Promise<{ result: TextResult; paused: boolean }> {
+async function sendFromStaff(phone: string, body: string, pictures: OutgoingPicture[], kind: "reply" | "new-text", sentBy: string): Promise<{ result: TextResult; paused: boolean }> {
   const paused = (await agentStatus(phone)) === "answering";
   if (paused) await setAgentOn(phone, false, "owner");
   const context = await contextForPhone(phone);
-  return { result: await textCustomer({ phone, body, pictures, kind, quoteId: context.quoteId, invoiceId: context.invoiceId }), paused };
+  return { result: await textCustomer({ phone, body, pictures, kind, sentBy, quoteId: context.quoteId, invoiceId: context.invoiceId }), paused };
 }
 
 const bodyFrom = (formData: FormData) => (formData.get("body") ?? "").toString().replace(/\r/g, "").trim().slice(0, 600);
@@ -47,7 +47,7 @@ export interface NewTextState {
 
 /** Starts a text to any number from the Texts tab. If it isn't sent, staff keep what they wrote and see why. */
 export async function newTextAction(_previous: NewTextState, formData: FormData): Promise<NewTextState> {
-  await requireAdmin();
+  const user = await requireAdmin();
   const to = (formData.get("to") ?? "").toString().trim().slice(0, 80);
   const body = bodyFrom(formData);
   const phone = /\p{L}/u.test(to) ? null : dialable(to);
@@ -55,14 +55,14 @@ export async function newTextAction(_previous: NewTextState, formData: FormData)
   const pictures = await picturesFrom(formData);
   if (pictures === null) return { error: RESULTS.picture ?? null, to, body };
   if (body === "" && pictures.length === 0) return { error: RESULTS.empty ?? null, to, body };
-  const { result, paused } = await sendFromStaff(phone, body, pictures, "new-text");
+  const { result, paused } = await sendFromStaff(phone, body, pictures, "new-text", user.name);
   if (result !== "sent") return { error: RESULTS[result] ?? null, to, body };
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&text=sent${paused ? "&ai=paused" : ""}`);
 }
 
 /** Sends a reply from the Texts tab. */
 export async function replyTextAction(formData: FormData): Promise<void> {
-  await requireAdmin();
+  const user = await requireAdmin();
   const phone = dialable((formData.get("phone") ?? "").toString());
   if (phone === null) redirect("/admin/texts");
   const back = `/admin/texts?phone=${encodeURIComponent(phone)}`;
@@ -70,7 +70,7 @@ export async function replyTextAction(formData: FormData): Promise<void> {
   const pictures = await picturesFrom(formData);
   if (pictures === null) redirect(`${back}&text=picture`);
   if (body === "" && pictures.length === 0) redirect(`${back}&text=empty`);
-  const { result, paused } = await sendFromStaff(phone, body, pictures, "reply");
+  const { result, paused } = await sendFromStaff(phone, body, pictures, "reply", user.name);
   redirect(`${back}&text=${result}${paused ? "&ai=paused" : ""}`);
 }
 
