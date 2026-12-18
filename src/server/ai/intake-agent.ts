@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
+import { PRODUCTS, PRODUCT_KEYS } from "@/config/products";
 import { readTextUsage } from "@/domain/api-cost";
 import { DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignSpot, type OwnItemKind } from "@/domain/pricing";
 import { MAX_MOCKUP_ITEMS, type MockupItem } from "@/domain/text-mockups";
@@ -73,7 +74,7 @@ export interface IntakeTurnResult {
   designSpot: DesignSpot | null;
   forCompany: boolean | null;
   needsPersonPrice: boolean;
-  /** The items to show the customer's logo on, for mockups by text. */
+  /** The items in the order, for product pictures and mockups by text. */
   mockupItems: MockupItem[];
 }
 
@@ -89,7 +90,8 @@ function smsRules(context: IntakeContext): string[] {
     "This conversation is by text message (SMS) from the customer's phone. Keep every reply under 300 characters, plain text, no emoji lists, no links.",
     "If they are bringing their own items, ask them to text a photo of one. If they have a logo, invite them to text a picture of it; the team uses it for the proof.",
     "When the customer texts their logo, the shop's system draws a mockup of it on their item and texts it by itself, and tells them so under your reply. Never promise, offer or describe a mockup yourself. If they send a logo and you don't know what it goes on yet, ask that first. If they ask for a mockup and have not sent a logo, ask them to text it. If they are bringing their own item, the mockup also needs a photo of it and where the logo goes.",
-    `mockups: one entry for each different kind of item the logo goes on (for example one for shirts and one for hats), at most ${MAX_MOCKUP_ITEMS}, empty until you know an item. For each: category as for productCategory; color as one plain color, or null if they have not said; placement as a few plain words, such as left chest or left chest and center back, or null; method. changed is true only when a mockup was already sent and the customer's latest message gives or changes that item's color, placement or decoration, or asks for that mockup to be redone; otherwise false.`,
+    "When we supply the garments, the shop's system adds pictures of the shirts, hats or hoodies we can get under your reply by itself, with a numbered list, and asks which one they like. So don't say you can't send pictures, don't list or describe products yourself, and don't ask which brand or style they want before that list has been sent. Once they have seen it, you may use the names in it. If they want something that isn't on it, say the team can look into it.",
+    `mockups: one entry for each different kind of item the logo goes on (for example one for shirts and one for hats), at most ${MAX_MOCKUP_ITEMS}, empty until you know an item. For each: category as for productCategory; color as one plain color, or null if they have not said; placement as a few plain words, such as left chest or left chest and center back, or null; method; product, the key of the one they picked, by name, by its number in the list, or in words like 'the first one', and null until they pick (${PRODUCTS.map((product) => `${product.key} is the ${product.brand} ${product.style}`).join(", ")}). changed is true only when a mockup was already sent and the customer's latest message gives or changes that item's color, placement or decoration, or asks for that mockup to be redone; otherwise false.`,
     "You already have their phone number. Near the end, once the order details are known, ask for their name and the best email for the quote, in one short question. Fill contact.name and contact.email only from what they text.",
     "Never state or estimate a price, a discount, a delivery promise, or whether the job can be done. For many jobs the shop's system adds a starting price under your text by itself once the item, quantity, method and design spot are known. So when they ask about price, do not write a number and do not say you can't give one: ask for whichever of those details is missing, or, if you have them all, say the team confirms the final price. A person confirms the final price and timing.",
     "Never bring up a setup fee. If the customer asks about one, say any setup is included in the total they were given and the team can walk them through it.",
@@ -220,12 +222,13 @@ const JSON_SCHEMA = {
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["category", "color", "placement", "method", "changed"],
+            required: ["category", "color", "placement", "method", "product", "changed"],
             properties: {
               category: { type: "string", enum: [...PRODUCT_CATEGORIES] },
               color: nullableString,
               placement: nullableString,
               method: { anyOf: [{ type: "string", enum: [...DECORATION_METHODS] }, { type: "null" }] },
+              product: { anyOf: [{ type: "string", enum: [...PRODUCT_KEYS] }, { type: "null" }] },
               changed: { type: "boolean" },
             },
           },
@@ -263,7 +266,7 @@ const responseSchema = z.object({
     designSpot: z.string().nullable(),
     forCompany: z.boolean().nullable(),
     needsPersonPrice: z.boolean(),
-    mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), changed: z.boolean() })),
+    mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), product: z.string().nullable(), changed: z.boolean() })),
   }),
   contact: z.object({
     name: z.string().nullable(),
@@ -441,7 +444,7 @@ export async function runIntakeTurn(
     needsPersonPrice: parsed.data.brief.needsPersonPrice,
     mockupItems: parsed.data.brief.mockups.flatMap((item) => {
       const category = oneOf(item.category, PRODUCT_CATEGORIES);
-      return category === null ? [] : [{ category, color: cleanText(item.color, 60), placement: cleanText(item.placement, 80), method: oneOf(item.method, DECORATION_METHODS), changed: item.changed }];
+      return category === null ? [] : [{ category, color: cleanText(item.color, 60), placement: cleanText(item.placement, 80), method: oneOf(item.method, DECORATION_METHODS), product: oneOf(item.product, PRODUCT_KEYS), changed: item.changed }];
     }),
   };
 }

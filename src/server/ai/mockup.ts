@@ -50,7 +50,8 @@ function decorationPhrase(method: DecorationMethod): string {
   return method === "embroidery" ? "as embroidery, stitched with visible thread texture" : "as a flat, full-color printed transfer";
 }
 
-export function buildMockupPrompt(spec: MockupSpec): string {
+/** `photos` is how many photos of the garment come before the logo: none, its front, or its front and back. */
+export function buildMockupPrompt(spec: MockupSpec, photos = 0): string {
   if (spec.kind === "customer-item") {
     return [
       "The first image is a photo of the customer's own item. The second image is their logo.",
@@ -69,6 +70,17 @@ export function buildMockupPrompt(spec: MockupSpec): string {
   const frontToo = /front|chest|side|sleeve/i.test(placement);
   const view = !onBack ? "front view" : frontToo ? "shown twice side by side, front view and back view" : "back view";
 
+  if (photos > 0) {
+    return [
+      photos > 1 ? "The first image is the front of a blank garment, the second image is its back, and the last image is the customer's logo." : "The first image is a blank garment. The last image is the customer's logo.",
+      `Create a photorealistic product mockup photo of that same garment in ${spec.color}, ${view}, centered on a plain light gray studio background with soft, even lighting.`,
+      "Keep its exact product shape, color, material, seams and details.",
+      `Apply the logo ${decoration}, on the ${placement}, at a realistic size for that placement.`,
+      KEEP_LOGO_EXACT,
+      "No other text, logos, brand labels, watermarks, people or props.",
+    ].join(" ");
+  }
+
   return [
     `Create a photorealistic product mockup photo of one ${spec.color} ${garment}, ${view}, centered on a plain light gray studio background with soft, even lighting.`,
     `Apply the logo from the provided image ${decoration}, on the ${placement}, at a realistic size for that placement.`,
@@ -86,17 +98,17 @@ export interface SourceImage {
 const dataUrl = (image: SourceImage) => `data:${image.contentType};base64,${image.bytes.toString("base64")}`;
 
 /**
- * Returns the generated image as base64 (JPEG). For a customer-item spec, pass the photo of
- * their item; it goes to the image model ahead of the logo.
+ * Returns the generated image as base64 (JPEG). Photos of what the logo goes on are sent ahead of the
+ * logo: the customer's own item (needed for a customer-item spec), or the garment we would supply.
  */
 export async function generateMockup(
   logo: SourceImage,
   spec: MockupSpec,
-  item?: SourceImage,
+  photos: readonly SourceImage[] = [],
   /** The request this preview belongs to, for the spend page. */
   quoteId: string | null = null,
 ): Promise<string> {
-  if (spec.kind === "customer-item" && !item) throw new Error("Item photo is required for a customer-item preview");
+  if (spec.kind === "customer-item" && photos.length === 0) throw new Error("Item photo is required for a customer-item preview");
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
   const model = process.env.OPENAI_IMAGE_MODEL;
@@ -111,10 +123,10 @@ export async function generateMockup(
       // No model set means OpenAI's current default image model.
       ...(model ? { model } : {}),
       images: [
-        ...(spec.kind === "customer-item" ? [item].flatMap((image) => (image ? [{ image_url: dataUrl(image) }] : [])) : []),
+        ...photos.map((photo) => ({ image_url: dataUrl(photo) })),
         { image_url: dataUrl(logo) },
       ],
-      prompt: buildMockupPrompt(spec),
+      prompt: buildMockupPrompt(spec, photos.length),
       size: "1024x1024",
       quality: "medium",
       output_format: "jpeg",

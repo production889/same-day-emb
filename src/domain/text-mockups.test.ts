@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { MAX_TEXT_MOCKUPS, mockupText, planMockups, type MockupItem, type TextedPicture } from "./text-mockups";
 
-const shirt: MockupItem = { category: "tshirts", color: "White", placement: "left chest and center back", method: "dtf", changed: false };
-const hat: MockupItem = { category: "hats", color: "Black", placement: "center front", method: "embroidery", changed: false };
+const shirt: MockupItem = { category: "tshirts", color: "White", placement: "left chest and center back", method: "dtf", product: null, changed: false };
+const hat: MockupItem = { category: "hats", color: "Black", placement: "center front", method: "embroidery", product: null, changed: false };
 const logo: TextedPicture = { id: "logo-1", contentType: "image/jpeg", kind: "logo" };
 const photo: TextedPicture = { id: "photo-1", contentType: "image/jpeg", kind: "item" };
 const plan = (extra: Partial<Parameters<typeof planMockups>[0]>) => planMockups({ items: [shirt], ownItems: false, pictures: [logo], done: [], ...extra });
@@ -43,6 +43,15 @@ describe("planMockups", () => {
     expect(plan({ done: [done("tshirts")], items: [shirt, hat] }).map((mockup) => mockup.target)).toEqual(["hats"]);
   });
 
+  it("draws on the first product of a kind until the customer picks another", () => {
+    expect(plan({})[0]).toMatchObject({ product: "gildan-5000", source: "logo-1" });
+    expect(plan({ done: [done("tshirts")], items: [{ ...shirt, product: "gildan-5000" }] })).toEqual([]);
+    const other = { ...shirt, product: "comfort-colors-1717" as const };
+    expect(plan({ done: [done("tshirts")], items: [other] })[0]).toMatchObject({ product: "comfort-colors-1717", source: "logo-1:comfort-colors-1717" });
+    expect(plan({ done: [done("tshirts"), done("tshirts", "logo-1:comfort-colors-1717")], items: [other] })).toEqual([]);
+    expect(plan({ items: [{ ...hat, product: "gildan-5000" }] })[0]?.product).toBe("richardson-112");
+  });
+
   it("stops at the limit for one request", () => {
     const changed = [{ ...shirt, changed: true }, { ...hat, changed: true }];
     expect(plan({ items: changed, done: Array.from({ length: MAX_TEXT_MOCKUPS - 1 }, () => done("tshirts")) })).toHaveLength(1);
@@ -50,7 +59,7 @@ describe("planMockups", () => {
   });
 
   it("draws a customer's own item only with a photo of it, a logo and a spot", () => {
-    const jacket: MockupItem = { category: "other", color: "black", placement: "back", method: "embroidery", changed: false };
+    const jacket: MockupItem = { category: "other", color: "black", placement: "back", method: "embroidery", product: null, changed: false };
     expect(plan({ ownItems: true, items: [jacket], pictures: [photo, logo] })[0]).toMatchObject({ target: "own-item", logoId: "logo-1", itemId: "photo-1", spec: { kind: "customer-item", placement: "back" } });
     expect(plan({ ownItems: true, items: [jacket], pictures: [logo] })).toEqual([]);
     expect(plan({ ownItems: true, items: [{ ...jacket, placement: null }], pictures: [photo, logo] })).toEqual([]);
@@ -65,6 +74,10 @@ describe("planMockups", () => {
 });
 
 describe("mockupText", () => {
+  it("names the products the mockups are drawn on", () => {
+    expect(mockupText([{ assumedColor: null, shownOn: "Gildan 5000 in White" }, { assumedColor: null, shownOn: null }])).toContain("Shown on the Gildan 5000 in White.");
+  });
+
   it("says it is an AI preview, and which color was a guess", () => {
     expect(mockupText([{ assumedColor: null }])).toMatch(/^Here's your mockup! It's an AI preview/);
     expect(mockupText([{ assumedColor: "white" }, { assumedColor: "black" }])).toContain("I used white and black since you haven't picked a color yet.");

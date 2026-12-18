@@ -3,16 +3,18 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { estimateQuote, priceTextToSend } from "@/domain/pricing";
+import { MAX_PRODUCT_PICTURES, isPricedByRateCard, pickedProduct, productName, productsText, productsToShow, shownMark } from "@/domain/products";
 import type { ProjectBrief } from "@/domain/project";
-import { MOCKUP_COMING, planMockups, type TextedPicture } from "@/domain/text-mockups";
+import { MOCKUP_COMING, planMockups, type MockupItem, type TextedPicture } from "@/domain/text-mockups";
 
 import { isContactComplete, runIntakeTurn, type ChatTurn } from "./ai/intake-agent";
 import { getQuote, listActiveGuidance, pool, saveQuote } from "./db";
+import { findProduct, productPhoto, type SsProduct } from "./products";
 import { alertOwnerQuoteReady } from "./quote-alerts";
 import { siteUrl } from "./site-url";
 import { listMessages, type SmsRow } from "./sms-db";
 import { askForMockups, listDoneMockups, listTextedPictures } from "./text-mockups";
-import { alertOwnerByText, textCustomer } from "./texting";
+import { alertOwnerByText, textCustomer, type OutgoingPicture } from "./texting";
 
 /**
  * The AI quote agent on the shop's text line. A customer texts the shop's number (the website's "Text us
@@ -91,7 +93,7 @@ export async function startAgentSession(phone: string, fromMessageId: number | n
   await database.query(
     `INSERT INTO sms_agent_sessions (phone, quote_id, first_message_id) VALUES ($1, $2, $3)
      ON CONFLICT (phone) DO UPDATE SET quote_id = excluded.quote_id, first_message_id = excluded.first_message_id, started_at = now(), ai_on = true, paused_reason = NULL, busy_until = NULL,
-       mockup_wanted = NULL, mockups_done = '[]'::jsonb`,
+       mockup_wanted = NULL, mockups_done = '[]'::jsonb, products_shown = '[]'::jsonb`,
     [phone, quoteId, first],
   );
   return quoteId;
@@ -191,6 +193,35 @@ async function readyMessages(phone: string, firstMessageId: string): Promise<Sms
   return [...messages.slice(0, answered + 1), ...since.filter((message) => message.direction === "out"), ...since.filter((message) => message.direction === "in")];
 }
 
+/** How long a reply waits for S&S. Past this it goes out without product pictures, and they are tried again next time. */
+const PRODUCT_WAIT_MS = 12_000;
+
+/** Pictures of the S&S products that fit the order and haven't been sent yet. Never throws. */
+async function productPictures(phone: string, items: readonly MockupItem[]): Promise<{ found: SsProduct[]; pictures: OutgoingPicture[] }> {
+  const none = { found: [], pictures: [] };
+  const look = async () => {
+    const row = (await (await pool()).query<{ products_shown: string[] }>("SELECT products_shown FROM sms_agent_sessions WHERE phone = $1", [phone])).rows[0];
+    const shown = row?.products_shown ?? [];
+    const products = (await Promise.all(productsToShow(items).map(findProduct))).flatMap((product) => product ?? []).filter((product) => !shown.includes(shownMark(product)));
+    if (products.length === 0 || shown.length + products.length > MAX_PRODUCT_PICTURES) return none;
+    const photos = await Promise.all(products.map((product) => productPhoto(product.frontImage)));
+    const ready = products.flatMap((product, index) => {
+      const photo = photos[index];
+      return photo ? [{ product, picture: { name: `${product.key}.${photo.contentType === "image/png" ? "png" : "jpg"}`, ...photo } }] : [];
+    });
+    return { found: ready.map(({ product }) => product), pictures: ready.map(({ picture }) => picture) };
+  };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([look(), new Promise<typeof none>((resolve) => (timer = setTimeout(() => resolve(none), PRODUCT_WAIT_MS)))]);
+  } catch (error) {
+    console.error("could not get product pictures:", error instanceof Error ? error.message : "unknown error");
+    return none;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Answers the customer's latest texts, if the AI is on for this number. Safe to call more than once: a
  * number being answered is skipped, and texts that arrive while a reply is written are answered after.
@@ -238,16 +269,19 @@ export async function runAgentForPhone(phone: string): Promise<void> {
       const now = await getAgentSession(phone);
       if (now === null || !now.ai_on || now.quote_id !== session.quote_id) return;
 
+      const ownItems = result.garmentSource === "customer-supplied";
+      const picks = ownItems ? [] : result.mockupItems.flatMap((item) => pickedProduct(item) ?? []);
       const estimate = estimateQuote({
         category: result.productCategory,
         decorationMethod: result.brief.decorationMethod,
         quantity: result.brief.quantity,
         requestedDate: result.brief.requestedDate,
-        ownItems: result.garmentSource === "customer-supplied",
+        ownItems,
         ownItemKind: result.ownItemKind,
         designSpot: result.designSpot,
         forCompany: result.forCompany,
-        needsPersonPrice: result.needsPersonPrice,
+        // The rate card is for one style of each kind, so another one they picked is priced by the owner.
+        needsPersonPrice: result.needsPersonPrice || picks.some((product) => !isPricedByRateCard(product)),
       });
       // The model never writes a price. Code adds the starting price from the owner's price rules.
       const price = priceTextToSend(estimate, result.designSpot, history);
@@ -255,25 +289,46 @@ export async function runAgentForPhone(phone: string): Promise<void> {
       const answer = firstReply ? `${DISCLOSURE} ${result.reply}` : result.reply;
       const mockups = planMockups({
         items: result.mockupItems,
-        ownItems: result.garmentSource === "customer-supplied",
+        ownItems,
         pictures,
         done: await listDoneMockups(phone),
       });
-      const reply = [answer, mockups.length > 0 ? MOCKUP_COMING : null, price].filter((part) => part !== null).join("\n\n");
-      await saveQuote({
-        conversationId: session.quote_id,
-        status: result.complete ? "awaiting-approval" : "in-progress",
-        contact: result.contact,
-        brief: result.brief,
-        productCategory: result.productCategory,
-        garmentColor: result.garmentColor,
-        garmentSource: result.garmentSource,
-        sizeBreakdown: result.sizeBreakdown,
-        transcript: [...history, { role: "assistant", content: reply }],
-        estimate,
-      });
-      await (await pool()).query("UPDATE quotes SET source = 'text' WHERE id = $1", [session.quote_id]);
-      const sent = await textCustomer({ phone, body: reply, kind: "ai-reply", quoteId: session.quote_id });
+      // A finished request needs no more choosing.
+      const products = result.garmentSource === "we-supply" && !result.complete ? await productPictures(phone, result.mockupItems) : { found: [], pictures: [] };
+      const write = (withProducts: boolean) =>
+        [answer, withProducts ? productsText(products.found) : null, mockups.length > 0 ? MOCKUP_COMING : null, price].filter((part) => part !== null).join("\n\n");
+      const picked = [...new Set(picks.map(productName))].filter((name) => !(result.brief.product ?? "").toLowerCase().includes(name.toLowerCase()));
+      const product = picked.length === 0 ? result.brief.product : [result.brief.product, `(${picked.join(", ")})`].filter(Boolean).join(" ").slice(0, 80);
+
+      // The owner may have taken over while the product pictures were being fetched.
+      const still = await getAgentSession(phone);
+      if (still === null || !still.ai_on || still.quote_id !== session.quote_id) return;
+
+      const save = async (text: string) => {
+        await saveQuote({
+          conversationId: session.quote_id,
+          status: result.complete ? "awaiting-approval" : "in-progress",
+          contact: result.contact,
+          brief: { ...result.brief, product },
+          productCategory: result.productCategory,
+          garmentColor: result.garmentColor,
+          garmentSource: result.garmentSource,
+          sizeBreakdown: result.sizeBreakdown,
+          transcript: [...history, { role: "assistant", content: text }],
+          estimate,
+        });
+        await (await pool()).query("UPDATE quotes SET source = 'text' WHERE id = $1", [session.quote_id]);
+      };
+      const reply = write(products.found.length > 0);
+      await save(reply);
+      let sent = await textCustomer({ phone, body: reply, kind: "ai-reply", quoteId: session.quote_id, pictures: products.pictures });
+      if (sent === "sent" && products.found.length > 0) {
+        await (await pool()).query("UPDATE sms_agent_sessions SET products_shown = products_shown || $3::jsonb WHERE phone = $1 AND quote_id = $2", [phone, session.quote_id, JSON.stringify(products.found.map(shownMark))]);
+      } else if (sent === "failed" && products.found.length > 0) {
+        // A problem with the pictures must not cost the customer their answer.
+        await save(write(false));
+        sent = await textCustomer({ phone, body: write(false), kind: "ai-reply", quoteId: session.quote_id });
+      }
       // Drawn after this reply, by drawWantedMockups.
       if (mockups.length > 0 && sent === "sent") await askForMockups(phone, session.quote_id, mockups);
       if (result.complete) {

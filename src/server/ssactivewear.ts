@@ -89,7 +89,7 @@ export async function getStyle(styleID: number): Promise<SsStyle | null> {
 
 /** Every color and size of one style, with stock across all warehouses and your price per piece. */
 export async function styleSkus(styleID: number): Promise<BlankSku[]> {
-  const rows = await get(`/v2/products/?styleid=${styleID}&fields=sku,colorName,sizeName,sizeOrder,qty,customerPrice,colorFrontImage,colorSwatchImage`);
+  const rows = await get(`/v2/products/?styleid=${styleID}&fields=sku,colorName,sizeName,sizeOrder,qty,customerPrice,colorFrontImage,colorBackImage,colorSwatchImage`);
   return rows.flatMap((raw) => {
     if (typeof raw !== "object" || raw === null) return [];
     const record = raw as Record<string, unknown>;
@@ -97,7 +97,7 @@ export async function styleSkus(styleID: number): Promise<BlankSku[]> {
     const sizeName = str(record.sizeName);
     if (colorName === "" || sizeName === "") return [];
     const qty = Number(record.qty);
-    return [{ sku: str(record.sku), colorName, sizeName, sizeOrder: str(record.sizeOrder), qty: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 0, costCents: dollarsToCents(record.customerPrice), frontImage: imagePath(record.colorFrontImage), swatchImage: imagePath(record.colorSwatchImage) }];
+    return [{ sku: str(record.sku), colorName, sizeName, sizeOrder: str(record.sizeOrder), qty: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 0, costCents: dollarsToCents(record.customerPrice), frontImage: imagePath(record.colorFrontImage), backImage: imagePath(record.colorBackImage), swatchImage: imagePath(record.colorSwatchImage) }];
   });
 }
 
