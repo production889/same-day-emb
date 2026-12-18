@@ -4,6 +4,9 @@ import Link from "next/link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { dialable } from "@/domain/follow-up";
 import { requireAdmin } from "@/server/auth";
+import { customerForPhone } from "@/server/customer-links";
+import { intakeAddress } from "@/server/gmail";
+import { listCustomers } from "@/server/invoice-db";
 import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { copyTextPictures } from "@/server/texting";
 import { countQuotesByStatus } from "@/server/db";
@@ -12,7 +15,9 @@ import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/tw
 
 import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
-import { pauseAgentAction, resumeAgentAction, startAgentAction } from "./actions";
+import { pauseAgentAction, resumeAgentAction, startAgentAction, unlinkCustomerAction } from "./actions";
+import { CustomerLinks } from "./customer-links";
+import { LinkCustomerForm } from "./link-customer-form";
 import { LiveRefresh } from "./live-refresh";
 import { NewTextForm } from "./new-text-form";
 import { ReplyForm } from "./reply-form";
@@ -36,24 +41,29 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 /** Every text with customers on the shop's number, one conversation per number. */
-export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string }> }) {
+export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string; link?: string; profile?: string }> }) {
   await requireAdmin();
-  const { phone: requested, text, ai, new: startNew } = await searchParams;
+  const { phone: requested, text, ai, new: startNew, link, profile } = await searchParams;
   const composing = startNew !== undefined && isTwilioConfigured();
   const phone = requested && !composing ? dialable(requested) : null;
+  const linking = phone !== null && link !== undefined;
   if (phone !== null) await markThreadRead(phone);
   // Pictures that weren't copied when the text came in (or came in before this existed) are copied now.
   if (phone !== null) {
     const missing = (await listMessages(phone)).filter((message) => message.direction === "in" && message.media_count > 0 && message.media_saved_at === null && message.twilio_sid);
     for (const message of missing.slice(-5)) await copyTextPictures(message.twilio_sid ?? "");
   }
-  const [threads, counts, messages, context, contacts] = await Promise.all([
+  const [threads, counts, messages, context, contacts, owner, customers] = await Promise.all([
     listThreads(),
     countQuotesByStatus(),
     phone ? listMessages(phone) : Promise.resolve([]),
     phone ? contextForPhone(phone) : Promise.resolve(null),
     composing ? listTextContacts() : Promise.resolve([]),
+    phone ? customerForPhone(phone) : Promise.resolve(null),
+    linking ? listCustomers() : Promise.resolve([]),
   ]);
+  const customer = owner?.customer ?? null;
+  const customerEmail = customer?.email ?? context?.quoteEmail ?? null;
   const optedOut = phone ? (threads.find((thread) => thread.phone === phone)?.opted_out ?? false) : false;
   const aiState = phone ? await agentStatus(phone) : "none";
   const aiSession = phone ? await getAgentSession(phone) : null;
@@ -121,13 +131,38 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
             </>
           ) : phone === null ? (
             <p className="text-slate">Choose a conversation.</p>
+          ) : linking ? (
+            <>
+              <Link href={`/admin/texts?phone=${encodeURIComponent(phone)}`} className="text-sm font-semibold text-slate hover:text-lime">
+                ← Back to the conversation
+              </Link>
+              <h2 id="thread-heading" className="mt-3 text-lg font-semibold">
+                Who is {phone}?
+              </h2>
+              <p className="text-sm text-slate">
+                {customer ? `Now: ${customer.name ?? customer.company ?? customer.email ?? "a customer with no name"}.` : (owner?.sharedBy ?? 0) > 1 ? `${owner?.sharedBy} customers have this number. Pick the right one.` : "This number isn't on a customer record yet."}
+              </p>
+              <LinkCustomerForm
+                phone={phone}
+                customers={customers.map(({ id, name, company, email, phone: number }) => ({ id, name, company, email, phone: number }))}
+                suggested={{ name: customer ? "" : (context?.name ?? ""), email: customer ? "" : (context?.quoteEmail ?? "") }}
+              />
+              {owner?.linked ? (
+                <form action={unlinkCustomerAction} className="mt-6 border-t border-line pt-5">
+                  <input type="hidden" name="phone" value={phone} />
+                  <Button type="submit" size="md" variant="outline">
+                    Remove the link
+                  </Button>
+                </form>
+              ) : null}
+            </>
           ) : (
             <>
               <h2 id="thread-heading" className="text-lg font-semibold">
-                {context?.name ?? phone}
+                {context?.name ?? customer?.name ?? customer?.company ?? phone}
               </h2>
-              <p className="text-sm text-slate">
-                {phone}
+              <p className="text-sm break-words text-slate">
+                {[customer?.name && customer.company, phone, customerEmail].filter(Boolean).join(" · ")}
                 {context?.quoteId ? (
                   <>
                     {" · "}
@@ -145,6 +180,29 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   </>
                 ) : null}
               </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <CustomerLinks email={customerEmail} instagram={customer?.instagram ?? null} mailbox={intakeAddress()} />
+                {customer ? (
+                  <>
+                    <Link href={`/admin/customers/${customer.id}?phone=${encodeURIComponent(phone)}`} className={buttonVariants({ size: "md", variant: "outline" })}>
+                      Customer profile
+                    </Link>
+                    <Link href={`/admin/texts?phone=${encodeURIComponent(phone)}&link=1`} className="text-sm font-semibold text-slate hover:text-lime hover:underline">
+                      Not them?
+                    </Link>
+                  </>
+                ) : (
+                  <Link href={`/admin/texts?phone=${encodeURIComponent(phone)}&link=1`} className={buttonVariants({ size: "md" })}>
+                    Link to customer
+                  </Link>
+                )}
+              </div>
+              {customer && customerEmail === null ? <p className="mt-2 text-sm text-slate">Add their email to the customer profile to open their emails from here.</p> : null}
+              {profile === "linked" || profile === "unlinked" ? (
+                <p role="status" className="mt-3 font-semibold text-lime">
+                  {profile === "linked" ? "Customer linked." : "Link removed."}
+                </p>
+              ) : null}
               {text && RESULTS[text] ? (
                 <p role="status" className={`mt-3 font-semibold ${text === "sent" ? "text-lime" : "text-notice"}`}>
                   {RESULTS[text]}

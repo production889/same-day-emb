@@ -27,9 +27,10 @@ export interface CustomerRow {
   city: string | null;
   state: string | null;
   postal_code: string | null;
+  instagram: string | null;
 }
 
-const CUSTOMER_COLUMNS = "id, name, company, email, phone, stripe_customer_id, address_line1, address_line2, city, state, postal_code";
+const CUSTOMER_COLUMNS = "id, name, company, email, phone, stripe_customer_id, address_line1, address_line2, city, state, postal_code, instagram";
 
 export const customerAddress = (customer: Pick<CustomerRow, "address_line1" | "address_line2" | "city" | "state" | "postal_code">): Address => ({
   line1: customer.address_line1,
