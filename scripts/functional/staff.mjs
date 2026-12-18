@@ -1,7 +1,9 @@
 // Functional checks for staff logins: setting a password from the private link, and what each role can
 // reach. Called by invoicing.mjs, signed in as the owner, with that run's customers, quotes and invoices.
+import { runTaggingChecks } from "./tagging.mjs";
+
 export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
-  await database.query("DELETE FROM staff");
+  await database.query("DELETE FROM staff; DELETE FROM text_notes");
   const as = (cookie) => ({
     get: (path) => fetch(`${origin}${path}`, { headers: { cookie }, redirect: "manual" }),
     post: (path, body) => fetch(`${origin}${path}`, { method: "POST", headers: { cookie, origin }, body, redirect: "manual" }),
@@ -57,7 +59,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   }
   check("production staff are sent away from every other page", opened.length === 0, opened.join(", "));
   const routes = await Promise.all([jenny.get(`/admin/texts/pictures/${media.id}`), jenny.get("/admin/blanks/lookup?style=K500"), jenny.get("/admin/blanks/image?path=x"), jenny.post("/admin/attachments", new FormData()), jenny.post("/admin/customers/import/files", new FormData()), jenny.post("/admin/customers/import/plan", "{}")]);
-  check("production staff can't open files, pictures or look-ups by address", routes.every((response) => response.status === 401), JSON.stringify(routes.map((response) => response.status)));
+  check("production staff can't open files, pictures or look-ups by address", routes.every((response, index) => response.status === (index === 0 ? 404 : 401)), JSON.stringify(routes.map((response) => response.status)));
   // The owner's own forms, posted with Jenny's login.
   const texts = standIns.texts.length;
   const textForm = formOn(await page("/admin/texts?new=1"), "Send text");
@@ -87,6 +89,8 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const mariaSent = await maria.post("/admin/texts?new=1", mariaText);
   const signed = await one("SELECT sent_by FROM sms_messages WHERE body = 'Maria here, your hats are ready.'");
   check("a text records who wrote it, and only staff see that", mariaSent.headers.get("location")?.includes("text=sent") && signed?.sent_by === "Maria" && standIns.texts.at(-1).body === "Maria here, your hats are ready." && (await page("/admin/texts?phone=%2B16265550155")).replace(/<!-- -->/g, "").includes("New text · Maria"));
+
+  await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {

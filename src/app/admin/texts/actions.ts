@@ -5,12 +5,14 @@ import { z } from "zod";
 
 import { instagramUsername } from "@/domain/customer-profile";
 import { dialable } from "@/domain/follow-up";
+import { findMentions } from "@/domain/mentions";
 import { MAX_TEXT_PICTURES } from "@/domain/text-pictures";
 import { imageType } from "@/server/agent-api";
-import { requireAdmin } from "@/server/auth";
+import { requireAdmin, requireStaff, type CurrentUser } from "@/server/auth";
 import { addCustomerForPhone, linkPhone, unlinkPhone } from "@/server/customer-links";
 import { agentStatus, runAgentForPhone, setAgentOn, startAgentSession } from "@/server/sms-agent";
-import { contextForPhone } from "@/server/sms-db";
+import { contextForPhone, markThreadRead } from "@/server/sms-db";
+import { addNote, finishTag, listTaggable, mayOpenConversation, personKey, reopenTag } from "@/server/team-notes";
 import { textCustomer, type OutgoingPicture, type TextResult } from "@/server/texting";
 
 import { RESULTS } from "./results";
@@ -60,17 +62,21 @@ export async function newTextAction(_previous: NewTextState, formData: FormData)
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&text=sent${paused ? "&ai=paused" : ""}`);
 }
 
-/** Sends a reply from the Texts tab. */
+const conversationPath = (user: CurrentUser, phone: string) => `/admin/${user.role === "production" ? "inbox" : "texts"}?phone=${encodeURIComponent(phone)}`;
+
+/** Sends a reply from the Texts tab, or from production staff in a conversation they are tagged in. */
 export async function replyTextAction(formData: FormData): Promise<void> {
-  const user = await requireAdmin();
-  const phone = dialable((formData.get("phone") ?? "").toString());
-  if (phone === null) redirect("/admin/texts");
-  const back = `/admin/texts?phone=${encodeURIComponent(phone)}`;
+  const user = await requireStaff();
+  const phone = phoneFrom(formData);
+  if (!(await mayOpenConversation(user, phone))) redirect("/admin/inbox");
+  const back = conversationPath(user, phone);
   const body = bodyFrom(formData);
   const pictures = await picturesFrom(formData);
   if (pictures === null) redirect(`${back}&text=picture`);
   if (body === "" && pictures.length === 0) redirect(`${back}&text=empty`);
   const { result, paused } = await sendFromStaff(phone, body, pictures, "reply", user.name);
+  // Production staff answered it, so it no longer waits for the front office.
+  if (result === "sent" && user.role === "production") await markThreadRead(phone);
   redirect(`${back}&text=${result}${paused ? "&ai=paused" : ""}`);
 }
 
@@ -143,4 +149,41 @@ export async function addCustomerAction(_previous: AddCustomerState, formData: F
   if (typed.instagram !== "" && instagram === null) return { error: "That Instagram username doesn't look right. Use the name only, like @sameday.", ...typed };
   await addCustomerForPhone(phone, { name: typed.name || null, company: typed.company || null, email: typed.email || null, instagram });
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&profile=linked`);
+}
+
+const MAX_NOTE = 1000;
+
+export interface NoteState {
+  error: string | null;
+}
+
+/** Saves an internal note and tags whoever is named in it with an @. Sends nothing to the customer. */
+export async function addNoteAction(_previous: NoteState, formData: FormData): Promise<NoteState> {
+  const user = await requireStaff();
+  const phone = phoneFrom(formData);
+  if (!(await mayOpenConversation(user, phone))) redirect("/admin/inbox");
+  const body = (formData.get("note") ?? "").toString().replace(/\r/g, "").trim().slice(0, MAX_NOTE);
+  if (body === "") return { error: "Write a note first." };
+  const me = personKey(user);
+  const mentions = findMentions(body, await listTaggable());
+  const tag = mentions.keys.filter((key) => key !== me);
+  await addNote({ phone, body, author: me, authorName: user.name, tag });
+  redirect(`${conversationPath(user, phone)}&note=${mentions.unknown.length > 0 ? "unknown" : tag.length > 0 ? "tagged" : "saved"}`);
+}
+
+/** Marks a tag done. Production staff can finish only their own; the owner and front office can finish anyone's. */
+export async function finishTagAction(formData: FormData): Promise<void> {
+  const user = await requireStaff();
+  const phone = phoneFrom(formData);
+  const me = personKey(user);
+  const person = user.role === "production" ? me : (formData.get("person") ?? me).toString();
+  await finishTag(phone, person, { key: me, name: user.name });
+  redirect(user.role === "production" ? "/admin/inbox?notice=done" : conversationPath(user, phone));
+}
+
+/** Opens a conversation again that this person marked done themselves. */
+export async function reopenTagAction(formData: FormData): Promise<void> {
+  const user = await requireStaff();
+  const phone = phoneFrom(formData);
+  redirect((await reopenTag(phone, personKey(user))) ? conversationPath(user, phone) : "/admin/inbox");
 }
