@@ -293,6 +293,28 @@ CREATE TABLE IF NOT EXISTS sms_agent_sessions (
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS media_saved_at TIMESTAMPTZ;
 -- Addresses (/api/uploads/...) of the pictures staff sent with an outgoing text.
 ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS sent_media TEXT[];
+-- The name of the person who wrote an outgoing text. Null for texts the site, the AI or the assistant sent.
+ALTER TABLE sms_messages ADD COLUMN IF NOT EXISTS sent_by TEXT;
+-- Back office logins. The owner is not here: they use ADMIN_PASSWORD. See staff-db.ts.
+CREATE TABLE IF NOT EXISTS staff (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  name TEXT NOT NULL,
+  username TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('front-office', 'production')),
+  active BOOLEAN NOT NULL DEFAULT true,
+  password_hash TEXT,
+  setup_token_hash TEXT UNIQUE,
+  setup_expires_at TIMESTAMPTZ,
+  last_sign_in_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS staff_sessions (
+  token_hash TEXT PRIMARY KEY,
+  staff_id UUID NOT NULL REFERENCES staff (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS staff_sessions_staff ON staff_sessions (staff_id);
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.
 CREATE TABLE IF NOT EXISTS sms_opt_outs (
   phone TEXT PRIMARY KEY,

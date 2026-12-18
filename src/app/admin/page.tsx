@@ -39,7 +39,7 @@ export default async function AdminQuotesPage({
 }: {
   searchParams: Promise<{ status?: string; notice?: string }>;
 }) {
-  await requireAdmin();
+  const user = await requireAdmin();
   const { status: requested, notice } = await searchParams;
   const deletedNotice = notice === "deleted";
   const status: QuoteStatus =
@@ -85,12 +85,16 @@ export default async function AdminQuotesPage({
           ) : null}
         </div>
         <div className="flex flex-wrap gap-3">
-          <Link
-            href="/admin/review"
-            className={buttonVariants({ size: "md", variant: "outline" })}
-          >
-            Conversation review
-          </Link>
+          {user.role === "owner" ? (
+            <Link
+              href="/admin/review"
+              className={buttonVariants({ size: "md", variant: "outline" })}
+            >
+              Conversation review
+            </Link>
+          ) : (
+            <p className="self-center text-sm text-slate">Signed in as {user.name}</p>
+          )}
           <form action={signOutAction}>
             <Button type="submit" variant="outline" size="md">
               Sign out

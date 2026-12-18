@@ -89,7 +89,7 @@ export default async function AdminQuotePage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ error?: string; notice?: string; text?: string; files?: string }>;
 }) {
-  await requireAdmin();
+  const user = await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
   const found = id.success ? await getQuote(id.data) : null;
   if (found === null) notFound();
@@ -614,34 +614,36 @@ export default async function AdminQuotePage({
             )}
           </section>
 
-          <section aria-labelledby="spend-heading" className={cardClass}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="spend-heading" className="text-lg font-semibold">
-                AI cost of this request
-              </h2>
-              <p className="text-lg font-semibold">{apiCost(spend.reduce((sum, line) => sum + line.cost, 0))}</p>
-            </div>
-            {spendCalls === 0 ? (
-              <p className="mt-3 text-sm text-slate">Nothing recorded. This request is from before costs were tracked.</p>
-            ) : (
-              <dl className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
-                {spend
-                  .filter((line) => line.calls > 0)
-                  .map((line) => (
-                    <div key={line.kind} className="contents">
-                      <dt className={termClass}>
-                        {line.kind === "chat" ? "Chat replies" : line.kind === "mockup" ? "Logo previews" : line.kind === "followup" ? "Follow-up messages" : "Reviews"} ({line.calls})
-                        {line.unpriced > 0 ? `, ${line.unpriced} not priced` : ""}
-                      </dt>
-                      <dd className="text-right font-semibold">{apiCost(line.cost)}</dd>
-                    </div>
-                  ))}
-              </dl>
-            )}
-            <p className="mt-3 text-sm text-slate">
-              An estimate from OpenAI&apos;s reported usage. <Link href="/admin/spend" className="font-semibold text-lime hover:underline">All API spend</Link>
-            </p>
-          </section>
+          {user.role === "owner" ? (
+            <section aria-labelledby="spend-heading" className={cardClass}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="spend-heading" className="text-lg font-semibold">
+                  AI cost of this request
+                </h2>
+                <p className="text-lg font-semibold">{apiCost(spend.reduce((sum, line) => sum + line.cost, 0))}</p>
+              </div>
+              {spendCalls === 0 ? (
+                <p className="mt-3 text-sm text-slate">Nothing recorded. This request is from before costs were tracked.</p>
+              ) : (
+                <dl className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
+                  {spend
+                    .filter((line) => line.calls > 0)
+                    .map((line) => (
+                      <div key={line.kind} className="contents">
+                        <dt className={termClass}>
+                          {line.kind === "chat" ? "Chat replies" : line.kind === "mockup" ? "Logo previews" : line.kind === "followup" ? "Follow-up messages" : "Reviews"} ({line.calls})
+                          {line.unpriced > 0 ? `, ${line.unpriced} not priced` : ""}
+                        </dt>
+                        <dd className="text-right font-semibold">{apiCost(line.cost)}</dd>
+                      </div>
+                    ))}
+                </dl>
+              )}
+              <p className="mt-3 text-sm text-slate">
+                An estimate from OpenAI&apos;s reported usage. <Link href="/admin/spend" className="font-semibold text-lime hover:underline">All API spend</Link>
+              </p>
+            </section>
+          ) : null}
 
           <section aria-labelledby="order-heading" className={cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-3">

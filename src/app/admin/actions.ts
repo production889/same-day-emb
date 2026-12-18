@@ -9,8 +9,10 @@ import { z } from "zod";
 import { SALES_TAX_RATE } from "@/config/pricing";
 import { lineName, priceBreakdown, type ApprovedLine, type QuoteLine } from "@/domain/quote-lines";
 import { writeFollowUp } from "@/server/ai/follow-up";
-import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, startAdminSession } from "@/server/auth";
-import { approveQuote, approveQuoteItems, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, type QuoteRow } from "@/server/db";
+import { MAX_STAFF_PASSWORD, homeFor } from "@/domain/staff";
+import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, signInStaff, startAdminSession } from "@/server/auth";
+import { checkStaffPassword } from "@/server/staff-db";
+import { approveQuote, approveQuoteItems, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, isOverRateLimit, type QuoteRow } from "@/server/db";
 import { sendCustomerPaymentLinkEmail, sendCustomerQuoteEmail } from "@/server/notify";
 import { customerPayUrl, customerQuoteUrl } from "@/server/site-url";
 import { hi, textCustomer, type TextResult } from "@/server/texting";
@@ -37,7 +39,10 @@ async function emailQuote(quote: QuoteRow): Promise<boolean> {
   }
 }
 
+/** The owner signs in with the password alone (or the username "owner"); staff with their own username and password. */
 export async function signInAction(formData: FormData): Promise<void> {
+  const username = (formData.get("username") ?? "").toString().trim().toLowerCase().slice(0, 60);
+  if (username !== "" && username !== "owner") return signInAsStaff(username, (formData.get("password") ?? "").toString());
   if (await isLimited(LIMITS.signIn, await headers())) redirect(`${ADMIN_SIGN_IN_PATH}?error=limited`);
 
   const password = formData.get("password");
@@ -45,6 +50,15 @@ export async function signInAction(formData: FormData): Promise<void> {
 
   await startAdminSession();
   redirect("/admin");
+}
+
+async function signInAsStaff(username: string, password: string): Promise<never> {
+  const limited = (await isLimited(LIMITS.staffSignIn, await headers())) || (await isOverRateLimit("staff-sign-in-name", username, 10, 900));
+  if (limited) redirect(`${ADMIN_SIGN_IN_PATH}?error=limited`);
+  const person = password.length > MAX_STAFF_PASSWORD ? null : await checkStaffPassword(username, password);
+  if (person === null) redirect(`${ADMIN_SIGN_IN_PATH}?error=wrong`);
+  await signInStaff(person.id);
+  redirect(homeFor(person.role));
 }
 
 export async function signOutAction(): Promise<void> {

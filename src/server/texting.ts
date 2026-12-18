@@ -34,6 +34,8 @@ export async function textCustomer(text: {
   quoteId?: string | null;
   invoiceId?: string | null;
   pictures?: OutgoingPicture[];
+  /** The name of the person who wrote it. */
+  sentBy?: string | null;
 }): Promise<TextResult> {
   if (!isTwilioConfigured()) return "off";
   const phone = dialable(text.phone);
@@ -51,7 +53,7 @@ export async function textCustomer(text: {
     await saveUpload(id, fileName, picture.contentType, picture.bytes);
     paths.push(uploadPath(id, fileName));
   }
-  const record = { phone, body, kind: text.kind, quoteId: text.quoteId ?? null, invoiceId: text.invoiceId ?? null, pictures: paths };
+  const record = { phone, body, kind: text.kind, quoteId: text.quoteId ?? null, invoiceId: text.invoiceId ?? null, pictures: paths, sentBy: text.sentBy ?? null };
   try {
     const sent = await sendSms(
       phone,

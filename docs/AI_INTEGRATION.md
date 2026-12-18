@@ -24,7 +24,7 @@ What exists now:
 - Rate limits are counted in the database (`src/server/rate-limit.ts`): per visitor, plus a
   site-wide daily ceiling on chat turns, previews and sign-in attempts.
 - Back office at `/admin` (`src/app/admin/`): quotes list, quote detail, approve with a final
-  price, reject. Owner sign-in is one password (`ADMIN_PASSWORD`, 12+ characters) and a signed
+  price, reject. See `docs/STAFF.md` for staff logins. Owner sign-in is one password (`ADMIN_PASSWORD`, 12+ characters) and a signed
   cookie (`src/server/auth.ts`).
 - Approving sets the final price (price each, setup fee, shipping and tax), creates the customer's
   quote page at `/q/<token>` (`src/app/q/`), and emails the link to the customer through Resend.

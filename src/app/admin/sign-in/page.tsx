@@ -3,19 +3,21 @@ import { redirect } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { isAdmin, isAdminConfigured } from "@/server/auth";
+import { homeFor } from "@/domain/staff";
+import { currentUser, isAdminConfigured } from "@/server/auth";
 
 import { signInAction } from "../actions";
 
 export const metadata: Metadata = { title: "Back office sign in" };
 
 const ERRORS: Record<string, string> = {
-  wrong: "That password isn't right.",
+  wrong: "That username or password isn't right.",
   limited: "Too many attempts. Wait 15 minutes and try again.",
 };
 
 export default async function AdminSignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  if (await isAdmin()) redirect("/admin");
+  const user = await currentUser();
+  if (user !== null) redirect(homeFor(user.role));
   const { error } = await searchParams;
   const message = error ? ERRORS[error] : undefined;
 
@@ -24,6 +26,23 @@ export default async function AdminSignInPage({ searchParams }: { searchParams: 
       <h1 className="display-type text-title">Back office</h1>
       {isAdminConfigured() ? (
         <form action={signInAction} className="mt-8 flex flex-col gap-4">
+          <label htmlFor="admin-username" className="text-sm font-semibold">
+            Username
+          </label>
+          <Input
+            id="admin-username"
+            name="username"
+            type="text"
+            maxLength={60}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby="admin-username-help"
+            className="h-12 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base"
+          />
+          <p id="admin-username-help" className="-mt-2 text-sm text-slate">
+            Owner: leave this empty.
+          </p>
           <label htmlFor="admin-password" className="text-sm font-semibold">
             Password
           </label>

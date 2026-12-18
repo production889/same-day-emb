@@ -117,4 +117,4 @@ Nothing below is set. All of it is environment variables in Vercel, Production o
 
 Deposits and partial payments, refunds and credit notes, Stripe Tax, saved pricing rules, copying a
 price from an earlier quote with one click, an alert to the owner when a non-quote invoice is paid,
-downloading email attachments, and per-person staff accounts (the back office still has one password).
+and downloading email attachments.
