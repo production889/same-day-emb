@@ -29,6 +29,8 @@ import { TagList } from "./tag-list";
 
 export const metadata: Metadata = { title: "Texts" };
 export const dynamic = "force-dynamic";
+/** Turning the AI back on can start a mockup, which is drawn after the page answers. */
+export const maxDuration = 300;
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 

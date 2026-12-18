@@ -15,9 +15,11 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", mockupFails: false, mockupDelay: 0, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
+  /** What the site asked the image model to draw. */
+  const mockupRequests = [];
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
   const checkouts = new Map();
   const sessionJson = (id) => {
@@ -130,6 +132,11 @@ export async function startStandIns() {
           response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(readEmails(emailText)) } }], usage: { prompt_tokens: 900, completion_tokens: 120 } }));
           return;
         }
+        if (schemaName === "text_pictures") {
+          const shown = JSON.parse(body).messages.at(-1).content.length;
+          response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ pictures: Array(shown).fill(settings.pictureKind) }) } }], usage: { prompt_tokens: 800, completion_tokens: 20 } }));
+          return;
+        }
         if (schemaName === "follow_up") {
           const draft = settings.followUpWithPrice
             ? { sms: "Hi, your order will be $450 total.", emailSubject: "Your order", emailBody: "Hi,\n\nIt is $450.\n\nSame Day Embroidery" }
@@ -168,6 +175,7 @@ export async function startStandIns() {
             designSpot: "left-chest",
             forCompany: null,
             needsPersonPrice: false,
+            mockups: [],
             ...settings.brief,
           },
           contact: typedEmail ? { name: "Text Tester", email: typedEmail, phone: null } : { name: null, email: null, phone: null },
@@ -175,7 +183,13 @@ export async function startStandIns() {
         if (bySms && settings.smsReplyWithPrice) turn.reply = "That will be about $300.";
         response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(turn) } }], usage: { prompt_tokens: 3000, completion_tokens: 400 } }));
       } else if (url.endsWith("/images/edits")) {
-        response.end(JSON.stringify({ data: [{ b64_json: Buffer.from("not-a-real-image").toString("base64") }] }));
+        mockupRequests.push(JSON.parse(body));
+        if (settings.mockupFails) {
+          response.statusCode = 500;
+          response.end("{}");
+          return;
+        }
+        setTimeout(() => response.end(JSON.stringify({ data: [{ b64_json: Buffer.from("not-a-real-image").toString("base64") }] })), settings.mockupDelay);
       } else if (request.method === "POST" && url.endsWith("/v1/checkout/sessions")) {
         const params = new URLSearchParams(body);
         let amount = 0;
@@ -383,6 +397,7 @@ export async function startStandIns() {
     texts,
     twilioMediaRequests,
     smsPrompts,
+    mockupRequests,
     /** Stands in for Twilio blocking a number that replied STOP. */
     twilioOptOut: (phone) => twilioOptedOut.add(phone),
     twilioRefuse: (phone) => twilioRefused.add(phone),

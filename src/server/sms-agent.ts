@@ -4,12 +4,14 @@ import { randomUUID } from "node:crypto";
 
 import { estimateQuote, priceTextToSend } from "@/domain/pricing";
 import type { ProjectBrief } from "@/domain/project";
+import { MOCKUP_COMING, planMockups, type TextedPicture } from "@/domain/text-mockups";
 
 import { isContactComplete, runIntakeTurn, type ChatTurn } from "./ai/intake-agent";
 import { getQuote, listActiveGuidance, pool, saveQuote } from "./db";
 import { alertOwnerQuoteReady } from "./quote-alerts";
 import { siteUrl } from "./site-url";
 import { listMessages, type SmsRow } from "./sms-db";
+import { askForMockups, listDoneMockups, listTextedPictures } from "./text-mockups";
 import { alertOwnerByText, textCustomer } from "./texting";
 
 /**
@@ -88,7 +90,8 @@ export async function startAgentSession(phone: string, fromMessageId: number | n
   await database.query("UPDATE quotes SET source = 'text' WHERE id = $1", [quoteId]);
   await database.query(
     `INSERT INTO sms_agent_sessions (phone, quote_id, first_message_id) VALUES ($1, $2, $3)
-     ON CONFLICT (phone) DO UPDATE SET quote_id = excluded.quote_id, first_message_id = excluded.first_message_id, started_at = now(), ai_on = true, paused_reason = NULL, busy_until = NULL`,
+     ON CONFLICT (phone) DO UPDATE SET quote_id = excluded.quote_id, first_message_id = excluded.first_message_id, started_at = now(), ai_on = true, paused_reason = NULL, busy_until = NULL,
+       mockup_wanted = NULL, mockups_done = '[]'::jsonb`,
     [phone, quoteId, first],
   );
   return quoteId;
@@ -134,7 +137,7 @@ export async function agentTakesText(phone: string, messageSid: string, body: st
 /** Claims the number so one reply is written at a time. False when another reply is being written. */
 async function claim(phone: string): Promise<boolean> {
   const result = await (await pool()).query(
-    "UPDATE sms_agent_sessions SET busy_until = now() + interval '90 seconds' WHERE phone = $1 AND ai_on AND (busy_until IS NULL OR busy_until < now())",
+    "UPDATE sms_agent_sessions SET busy_until = now() + interval '150 seconds' WHERE phone = $1 AND ai_on AND (busy_until IS NULL OR busy_until < now())",
     [phone],
   );
   return result.rowCount === 1;
@@ -155,14 +158,37 @@ async function overLimit(phone: string): Promise<boolean> {
 }
 
 /** The conversation as the AI sees it: the customer's texts and the shop's replies since the request began. */
-function toHistory(messages: SmsRow[]): ChatTurn[] {
+function toHistory(messages: SmsRow[], pictures: ReadonlyArray<TextedPicture & { messageSid: string }>): ChatTurn[] {
   return messages
     .filter((message) => message.direction === "in" || message.status !== "failed")
     .map((message) => {
       if (message.direction === "out") return { role: "assistant" as const, content: message.body || "(sent a picture)" };
-      const picture = message.media_count > 0 ? "(texted a picture)" : "";
+      const kinds = new Set(pictures.filter((picture) => picture.messageSid === message.twilio_sid).map((picture) => picture.kind));
+      const shown = [kinds.has("logo") ? "their logo" : null, kinds.has("item") ? "a photo of their item" : null].filter(Boolean).join(" and ");
+      const picture = message.media_count === 0 ? "" : shown === "" ? "(texted a picture)" : `(texted ${shown})`;
       return { role: "user" as const, content: [message.body, picture].filter(Boolean).join(" ").slice(0, 1000) || "(empty text)" };
     });
+}
+
+/** How long a reply waits for the pictures on a text to be copied and looked at. */
+const PICTURE_WAIT_MS = 45_000;
+
+/**
+ * The texts since the request began, once the pictures on them are ready, with a mockup that went out after
+ * a customer's unanswered text moved before it: a mockup does not answer what they said.
+ */
+async function readyMessages(phone: string, firstMessageId: string): Promise<SmsRow[]> {
+  let messages: SmsRow[] = [];
+  for (const started = Date.now(); Date.now() - started < PICTURE_WAIT_MS; await new Promise((resolve) => setTimeout(resolve, 1_000))) {
+    messages = (await listMessages(phone)).filter((message) => Number(message.id) >= Number(firstMessageId));
+    const waiting = messages.some(
+      (message) => message.direction === "in" && message.media_count > 0 && message.media_read_at === null && Date.now() - new Date(message.created_at).getTime() < PICTURE_WAIT_MS,
+    );
+    if (!waiting) break;
+  }
+  const answered = messages.findLastIndex((message) => message.direction === "out" && message.kind !== "ai-mockup");
+  const since = messages.slice(answered + 1);
+  return [...messages.slice(0, answered + 1), ...since.filter((message) => message.direction === "out"), ...since.filter((message) => message.direction === "in")];
 }
 
 /**
@@ -175,7 +201,7 @@ export async function runAgentForPhone(phone: string): Promise<void> {
     for (let round = 0; round < 3; round += 1) {
       const session = await getAgentSession(phone);
       if (session === null || !session.ai_on || !(await isOpen(session))) return;
-      const messages = (await listMessages(phone)).filter((message) => Number(message.id) >= Number(session.first_message_id));
+      const messages = await readyMessages(phone, session.first_message_id);
       const last = messages.at(-1);
       if (!last || last.direction !== "in") return;
 
@@ -190,14 +216,16 @@ export async function runAgentForPhone(phone: string): Promise<void> {
         .then((rows) => rows.map((row) => row.guidance))
         .catch(() => []);
       const known = { name: quote?.customer_name ?? null, email: quote?.customer_email ?? null, phone };
-      const history = toHistory(messages);
+      const pictures = await listTextedPictures(phone, session.first_message_id);
+      const history = toHistory(messages, pictures);
       const result = await runIntakeTurn(
         history,
         {
           channel: "sms",
-          artworkAttached: messages.some((message) => message.direction === "in" && message.media_count > 0),
-          mockupShown: false,
-          itemPhotoAttached: false,
+          // A picture that couldn't be looked at still counts as artwork, as it did before pictures were read.
+          artworkAttached: pictures.some((picture) => picture.kind !== "item") || messages.some((message) => message.media_count > 0 && message.direction === "in" && message.media_ids.length === 0),
+          mockupShown: messages.some((message) => message.kind === "ai-mockup" && message.sent_media.length > 0),
+          itemPhotoAttached: pictures.some((picture) => picture.kind === "item"),
           guidance,
           contactProvided: isContactComplete(known),
           customerName: known.name,
@@ -225,7 +253,13 @@ export async function runAgentForPhone(phone: string): Promise<void> {
       const price = priceTextToSend(estimate, result.designSpot, history);
       const firstReply = !messages.some((message) => message.direction === "out");
       const answer = firstReply ? `${DISCLOSURE} ${result.reply}` : result.reply;
-      const reply = price === null ? answer : `${answer}\n\n${price}`;
+      const mockups = planMockups({
+        items: result.mockupItems,
+        ownItems: result.garmentSource === "customer-supplied",
+        pictures,
+        done: await listDoneMockups(phone),
+      });
+      const reply = [answer, mockups.length > 0 ? MOCKUP_COMING : null, price].filter((part) => part !== null).join("\n\n");
       await saveQuote({
         conversationId: session.quote_id,
         status: result.complete ? "awaiting-approval" : "in-progress",
@@ -239,7 +273,9 @@ export async function runAgentForPhone(phone: string): Promise<void> {
         estimate,
       });
       await (await pool()).query("UPDATE quotes SET source = 'text' WHERE id = $1", [session.quote_id]);
-      await textCustomer({ phone, body: reply, kind: "ai-reply", quoteId: session.quote_id });
+      const sent = await textCustomer({ phone, body: reply, kind: "ai-reply", quoteId: session.quote_id });
+      // Drawn after this reply, by drawWantedMockups.
+      if (mockups.length > 0 && sent === "sent") await askForMockups(phone, session.quote_id, mockups);
       if (result.complete) {
         await alertOwnerQuoteReady(session.quote_id);
         return;

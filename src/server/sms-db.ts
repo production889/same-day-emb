@@ -9,7 +9,7 @@ import { pool } from "./db";
 
 /** Storage for texts. Tables are created in db.ts. Phones are stored in +1 form. */
 
-export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "new-text" | "ai-reply" | "assistant" | "inbound";
+export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "new-text" | "ai-reply" | "ai-mockup" | "assistant" | "inbound";
 
 export interface SmsRow {
   id: string;
@@ -26,6 +26,8 @@ export interface SmsRow {
   read_at: string | null;
   twilio_sid: string | null;
   media_saved_at: string | null;
+  /** When the AI finished looking at the pictures on this text. */
+  media_read_at: string | null;
   /** Ids of the pictures saved from this text. */
   media_ids: string[];
   /** Addresses on this site of the pictures sent with an outgoing text. */
@@ -162,7 +164,7 @@ export async function listThreads(): Promise<ThreadSummary[]> {
 export async function listMessages(phone: string): Promise<SmsRow[]> {
   const result = await (await pool()).query<SmsRow>(
     `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at,
-            twilio_sid, media_saved_at, coalesce(sent_media, '{}') AS sent_media, sent_by,
+            twilio_sid, media_saved_at, media_read_at, coalesce(sent_media, '{}') AS sent_media, sent_by,
             coalesce((SELECT array_agg(m.id::text ORDER BY m.created_at, m.media_sid) FROM sms_media m WHERE m.message_sid = sms_messages.twilio_sid), '{}') AS media_ids
        FROM sms_messages WHERE phone = $1 ORDER BY created_at, id LIMIT 500`,
     [phone],

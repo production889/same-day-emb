@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 
 import { instagramUsername } from "@/domain/customer-profile";
@@ -13,6 +14,7 @@ import { addCustomerForPhone, linkPhone, unlinkPhone } from "@/server/customer-l
 import { agentStatus, runAgentForPhone, setAgentOn, startAgentSession } from "@/server/sms-agent";
 import { contextForPhone, markThreadRead } from "@/server/sms-db";
 import { addNote, finishTag, listTaggable, mayOpenConversation, personKey, reopenTag } from "@/server/team-notes";
+import { drawWantedMockups } from "@/server/text-mockups";
 import { textCustomer, type OutgoingPicture, type TextResult } from "@/server/texting";
 
 import { RESULTS } from "./results";
@@ -101,6 +103,7 @@ export async function resumeAgentAction(formData: FormData): Promise<void> {
   if ((await agentStatus(phone)) === "paused") {
     await setAgentOn(phone, true, null);
     await runAgentForPhone(phone);
+    after(() => drawWantedMockups(phone));
   }
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&ai=on`);
 }

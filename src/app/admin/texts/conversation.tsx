@@ -11,6 +11,7 @@ const KIND_LABELS: Record<string, string> = {
   "invoice-link": "Invoice link",
   "payment-reminder": "Payment reminder",
   "ai-reply": "AI assistant",
+  "ai-mockup": "AI mockup",
   assistant: "Jr",
   reply: "Reply",
   "new-text": "New text",
