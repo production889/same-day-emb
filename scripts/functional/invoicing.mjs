@@ -1119,11 +1119,15 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const leadQuote = await one("SELECT id, status, source, customer_phone FROM quotes WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 1", [lead]);
   check("the text conversation becomes a request in Quotes, marked as from text", leadQuote?.source === "text" && leadQuote.status === "in-progress", JSON.stringify(leadQuote));
   check("once the order details are in, the AI asks for name and email by text", textsTo(lead).at(-1)?.body.includes("what's your name and the best email for your quote?"));
+  // 50 embroidered polos at $23, with the $50 setup inside the price because nobody said it is for a company.
+  const startingPrice = "Starting price: about $24 to $27.50 each, so about $1,200 to $1,375 for 50";
+  check("the starting price from the price rules is texted", textsTo(lead)[0].body.includes(startingPrice) && !/setup/i.test(textsTo(lead)[0].body), textsTo(lead)[0].body);
   check("the AI's texts are saved as AI replies", (await one("SELECT count(*)::int AS n FROM sms_messages WHERE phone = $1 AND kind = 'ai-reply'", [lead])).n === 1);
 
   // A picture texted during the request goes on the request's files.
   await incoming({ MessageSid: "MM00000000000000000000000000000202", From: lead, To: "+18005550100", Body: "here's our logo", NumMedia: "1" });
   await waitFor(() => textsTo(lead).length >= 2);
+  check("the starting price is not repeated on every text", !textsTo(lead)[1].body.includes("Starting price"), textsTo(lead)[1].body);
   check("a logo texted to the AI is put on the request's files", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'quote' AND owner_id = $1 AND file_name LIKE 'texted-%'", [leadQuote.id])).n === 1);
 
   // The owner replies: the AI stops.
@@ -1144,7 +1148,25 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   await incoming({ MessageSid: "SM00000000000000000000000000000204", From: lead, To: "+18005550100", Body: "how much will it be?", NumMedia: "0" });
   await waitFor(() => textsTo(lead).length >= leadTextsBefore + 2);
   standIns.settings.smsReplyWithPrice = false;
-  check("a reply with a price in it is never texted", textsTo(lead).length === leadTextsBefore + 2 && !/\$\s?\d/.test(textsTo(lead).at(-1)?.body ?? "$1"), textsTo(lead).at(-1)?.body);
+  check(
+    "a price the model made up is never texted; asking gets the price from the rules",
+    textsTo(lead).length === leadTextsBefore + 2 && !textsTo(lead).at(-1)?.body.includes("$300") && textsTo(lead).at(-1)?.body.includes(startingPrice),
+    textsTo(lead).at(-1)?.body,
+  );
+
+  // A customer's own sash is $40 flat; a job no rule covers gets no price at all.
+  const sashLead = "+19095550186";
+  standIns.settings.brief = { product: "graduation sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", designSpot: null };
+  await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
+  await waitFor(() => textsTo(sashLead).length >= 1);
+  check("a customer's own sashes get the flat price by text", textsTo(sashLead)[0]?.body.includes("Starting price: $40 each, so $80 for 2, before tax"), textsTo(sashLead)[0]?.body);
+  const mixedLead = "+19095550187";
+  standIns.settings.brief = { needsPersonPrice: true };
+  await incoming({ MessageSid: "SM00000000000000000000000000000287", From: mixedLead, To: "+18005550100", Body: "How much for 10 shirts and 3 hats? Quote please", NumMedia: "0" });
+  await waitFor(() => textsTo(mixedLead).length >= 1);
+  standIns.settings.brief = {};
+  const mixedQuote = await one("SELECT id, per_piece_low FROM quotes WHERE customer_phone = $1", [mixedLead]);
+  check("a mixed order gets an answer with no price, and none is saved", textsTo(mixedLead).length === 1 && !textsTo(mixedLead)[0].body.includes("$") && mixedQuote?.per_piece_low === null, textsTo(mixedLead)[0]?.body);
 
   // Name and email by text finish the request.
   await incoming({ MessageSid: "SM00000000000000000000000000000205", From: lead, To: "+18005550100", Body: "I'm Text Tester, tester@example.test", NumMedia: "0" });

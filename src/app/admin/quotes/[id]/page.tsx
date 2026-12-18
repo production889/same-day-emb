@@ -8,6 +8,7 @@ import { Mail, MessageSquareText } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SALES_TAX_RATE } from "@/config/pricing";
+import { PRICE_TEXT_START } from "@/domain/pricing";
 import { lineName } from "@/domain/quote-lines";
 import { FOLLOW_UP_STAGE_LABELS, dialable, followUpStage, mailtoHref, smsHref, type FollowUpStage } from "@/domain/follow-up";
 import { stockFollowUp } from "@/server/ai/follow-up";
@@ -121,6 +122,8 @@ export default async function AdminQuotePage({
   const logo = files.find((file) => file.kind === "logo");
   const itemPhoto = files.find((file) => file.kind === "item");
   const ownItems = quote.garment_source === "customer-supplied";
+  // The website shows its estimate on screen. By text, the customer only has one if it was texted.
+  const sawEstimate = quote.source !== "text" || (quote.transcript ?? []).some((turn) => turn.role === "assistant" && turn.content.includes(PRICE_TEXT_START));
   const fileUrl = (name: string) => `/admin/files/${quote.id}/${name}`;
 
   return (
@@ -436,7 +439,7 @@ export default async function AdminQuotePage({
             </h2>
             <p className="mt-2 text-slate">
               {quote.per_piece_low !== null
-                ? `The customer saw a starting estimate of ${money(quote.per_piece_low)} to ${money(quote.per_piece_high)} each.`
+                ? `${sawEstimate ? "The customer saw a starting estimate of" : "Not sent to the customer yet. The price rules give"} ${money(quote.per_piece_low)} to ${money(quote.per_piece_high)} each${quote.setup_fee ? ` plus ${money(quote.setup_fee)} setup` : ""}.`
                 : ownItems
                   ? "The customer was not shown an estimate, because they are bringing their own items. Price the decoration only."
                   : "The customer was not shown an estimate."}

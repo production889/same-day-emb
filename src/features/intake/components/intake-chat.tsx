@@ -646,15 +646,19 @@ export function IntakeChat() {
           <section aria-label="Starting estimate" className={`${panelClass} bg-ink/60`}>
             <p className="text-xs font-semibold tracking-[0.08em] uppercase">Starting estimate</p>
             <p className="mt-1 text-xl font-semibold">
-              {dollars.format(estimate.perPieceLow)} to {dollars.format(estimate.perPieceHigh)} each
+              {dollars.format(estimate.perPieceLow)}
+              {estimate.perPieceHigh > estimate.perPieceLow ? ` to ${dollars.format(estimate.perPieceHigh)}` : ""} each
             </p>
             <p className="mt-1 text-sm text-slate">
-              About {wholeDollars.format(estimate.totalLow)} to {wholeDollars.format(estimate.totalHigh)} for{" "}
-              {estimate.quantity} pieces, with{" "}
-              {estimate.decorationMethod === "embroidery" ? "embroidery" : "a DTF print"} in one location. Suggested
-              garment: {estimate.suggestedStyle}.
+              About {wholeDollars.format(estimate.totalLow)}
+              {estimate.totalHigh > estimate.totalLow ? ` to ${wholeDollars.format(estimate.totalHigh)}` : ""} for{" "}
+              {estimate.quantity} {estimate.quantity === 1 ? "piece" : "pieces"}, with{" "}
+              {estimate.decorationMethod === "embroidery" ? "embroidery" : "a DTF print"} in one location
+              {estimate.suggestedStyle === null
+                ? " on the items you bring."
+                : `. Suggested garment: ${estimate.suggestedStyle}.`}
               {estimate.setupFee > 0
-                ? ` Includes a one-time ${wholeDollars.format(estimate.setupFee)} digitizing fee.`
+                ? ` Includes a one-time ${wholeDollars.format(estimate.setupFee)} setup fee.`
                 : ""}
               {estimate.rushLabel ? ` ${estimate.rushLabel} pricing (+${estimate.rushPercent}%) is included.` : ""}
             </p>
