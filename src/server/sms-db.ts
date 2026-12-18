@@ -2,11 +2,14 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
+import { dialable } from "@/domain/follow-up";
+import type { TextContact } from "@/domain/text-contacts";
+
 import { pool } from "./db";
 
 /** Storage for texts. Tables are created in db.ts. Phones are stored in +1 form. */
 
-export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "ai-reply" | "assistant" | "inbound";
+export type SmsKind = "follow-up" | "quote-link" | "payment-link" | "invoice-link" | "payment-reminder" | "reply" | "new-text" | "ai-reply" | "assistant" | "inbound";
 
 export interface SmsRow {
   id: string;
@@ -92,6 +95,28 @@ export async function contextForPhone(phone: string): Promise<PhoneContext> {
     quoteId: quote.rows[0]?.id ?? null,
     invoiceId: invoice.rows[0]?.id ?? null,
   };
+}
+
+/** Everyone with a textable number on a request or customer record, by name. The newest request's name wins, as in contextForPhone. */
+export async function listTextContacts(): Promise<TextContact[]> {
+  const database = await pool();
+  const people = await database.query<{ phone: string; name: string | null; company: string | null }>(
+    `SELECT phone, name, company FROM (
+       SELECT customer_phone AS phone, customer_name AS name, NULL AS company, 1 AS source, updated_at FROM quotes
+       UNION ALL
+       SELECT phone, name, company, 2 AS source, updated_at FROM customers
+     ) people WHERE coalesce(phone, '') <> '' AND coalesce(name, company, '') <> '' ORDER BY source, updated_at DESC`,
+  );
+  const stopped = new Set((await database.query<{ phone: string }>("SELECT phone FROM sms_opt_outs")).rows.map((row) => row.phone));
+  const contacts = new Map<string, TextContact>();
+  for (const person of people.rows) {
+    const phone = dialable(person.phone);
+    if (phone === null) continue;
+    const known = contacts.get(phone);
+    if (known) known.company ??= person.company;
+    else contacts.set(phone, { phone, name: person.name, company: person.company, optedOut: stopped.has(phone) });
+  }
+  return [...contacts.values()].sort((a, b) => (a.name ?? a.company ?? "").localeCompare(b.name ?? b.company ?? ""));
 }
 
 export interface ThreadSummary {
