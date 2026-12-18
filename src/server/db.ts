@@ -315,6 +315,31 @@ CREATE TABLE IF NOT EXISTS staff_sessions (
   expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS staff_sessions_staff ON staff_sessions (staff_id);
+-- Internal notes on text conversations and who is tagged in them (team-notes.ts). Never sent to customers.
+-- author, person and done_by are a staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS text_notes (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  phone TEXT NOT NULL,
+  body TEXT NOT NULL,
+  author TEXT NOT NULL,
+  author_name TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS text_notes_phone ON text_notes (phone, created_at);
+CREATE TABLE IF NOT EXISTS text_tags (
+  id BIGSERIAL PRIMARY KEY,
+  phone TEXT NOT NULL,
+  person TEXT NOT NULL,
+  note_id BIGINT NOT NULL REFERENCES text_notes (id) ON DELETE CASCADE,
+  tagged_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  seen_at TIMESTAMPTZ,
+  done_at TIMESTAMPTZ,
+  done_by TEXT,
+  done_by_name TEXT
+);
+-- One open tag per person and conversation. Production staff can open a conversation only while they have one.
+CREATE UNIQUE INDEX IF NOT EXISTS text_tags_open ON text_tags (phone, person) WHERE done_at IS NULL;
+CREATE INDEX IF NOT EXISTS text_tags_person ON text_tags (person, done_at);
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.
 CREATE TABLE IF NOT EXISTS sms_opt_outs (
   phone TEXT PRIMARY KEY,

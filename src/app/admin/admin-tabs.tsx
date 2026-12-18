@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { currentUser } from "@/server/auth";
 import { QUOTE_STATUSES, type QuoteStatus } from "@/server/db";
+import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { STATUS_LABELS } from "./format";
 
@@ -11,10 +12,15 @@ const tabClass = (active: boolean) =>
   }`;
 
 /** The back office tab row: one tab per quote status, then the other sections. API spend and Staff are the owner's. */
-export async function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices" | "texts" | "blanks" | "customers" | "staff"; counts: Record<QuoteStatus, number> }) {
-  const isOwner = (await currentUser())?.role === "owner";
+export async function AdminTabs({ active, counts }: { active: QuoteStatus | "spend" | "invoices" | "texts" | "blanks" | "customers" | "staff" | "inbox"; counts: Record<QuoteStatus, number> }) {
+  const user = await currentUser();
+  const isOwner = user?.role === "owner";
+  const waiting = user ? (await taggedConversations(personKey(user))).length : 0;
   return (
     <nav aria-label="Back office sections" className="mt-8 flex flex-wrap gap-2">
+      <Link href="/admin/inbox" aria-current={active === "inbox" ? "page" : undefined} className={tabClass(active === "inbox")}>
+        For you · {waiting}
+      </Link>
       {QUOTE_STATUSES.map((option) => (
         <Link key={option} href={`/admin?status=${option}`} aria-current={option === active ? "page" : undefined} className={tabClass(option === active)}>
           {STATUS_LABELS[option]} · {counts[option]}

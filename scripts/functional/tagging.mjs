@@ -1,0 +1,102 @@
+// Functional checks for internal notes and tagging. Called by staff.mjs with the owner signed in, plus
+// Jenny (production) and Maria (front office).
+export async function runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns }) {
+  const phone = "+16265550177";
+  const other = "+16265550178";
+  const at = (path, number = phone) => `${path}?phone=${encodeURIComponent(number)}`;
+  const text = (response) => response.text().then((html) => html.replace(/<!-- -->/g, ""));
+  const read = async (person, path) => text(await person.get(path));
+  const alerts = async (person) => (await person.get("/admin/inbox/alerts")).json();
+  const save = async (number, direction, kind, body, sid) =>
+    database.query("INSERT INTO sms_messages (direction, phone, body, kind, twilio_sid, status, media_count) VALUES ($1, $2, $3, $4, $5, 'received', $6)", [direction, number, body, kind, sid, sid.includes("pic") ? 1 : 0]);
+  await save(phone, "in", "inbound", "Can you use the image I sent?", "SMtagpic1");
+  await save(phone, "out", "quote-link", "Your quote is ready: https://shop.test/q/secretquotetoken", "SMtag2");
+  await save(phone, "out", "reply", "Those hats are $350.00 for all of them", "SMtag3");
+  await save(phone, "in", "inbound", "I can't pay here https://shop.test/q/secretquotetoken/pay", "SMtag4");
+  await save(other, "in", "inbound", "A different customer's secret", "SMothpic1");
+  const picture = async (sid) => {
+    const { randomUUID } = await import("node:crypto");
+    const id = randomUUID();
+    await database.query("INSERT INTO sms_media (id, message_sid, media_sid, content_type, bytes) VALUES ($1, $2, $3, 'image/png', $4)", [id, sid, `ME${sid}`, Buffer.from("89504e470d0a1a0a", "hex")]);
+    await database.query("UPDATE sms_messages SET media_saved_at = now() WHERE twilio_sid = $1", [sid]);
+    return `/admin/texts/pictures/${id}`;
+  };
+  const tagPicture = await picture("SMtagpic1");
+  const otherPicture = await picture("SMothpic1");
+  const texts = () => standIns.texts.length;
+  const note = async (person, path, body) => {
+    const form = formOn(await read(person, path), "Save note");
+    form.set("note", body);
+    return person.post(path, form);
+  };
+  const owner = { get: async (path) => new Response(await page(path)), post };
+
+  check("before being tagged, production staff can't open the conversation or its picture", (await jenny.get(at("/admin/inbox"))).headers.get("location") === "/admin/inbox" && (await jenny.get(tagPicture)).status === 404);
+  check("alerts need sign-in, and start empty", (await visitor.get("/admin/inbox/alerts")).status === 401 && (await alerts(jenny)).unread === 0 && (await alerts(jenny)).latest === 0);
+
+  const before = texts();
+  const tagged = await note(maria, at("/admin/texts"), "@Jenny can we print this? They paid $350");
+  const officeView = await read(maria, at("/admin/texts"));
+  check("a note with an @ is saved and tags the person", tagged.headers.get("location")?.includes("note=tagged") && officeView.includes("@Jenny can we print this?") && officeView.includes("not seen yet") && officeView.includes("waiting on Jenny"), String(tagged.headers.get("location")));
+  check("a note is never texted to the customer", texts() === before && (await one("SELECT count(*)::int AS n FROM sms_messages WHERE body LIKE '%can we print this%'")).n === 0);
+  const ping = await alerts(jenny);
+  check("the tagged person is alerted, without the price", ping.unread === 1 && ping.latest > 0 && ping.newest.from === "Maria" && ping.newest.note.includes("[price hidden]") && !JSON.stringify(ping).includes("350"), JSON.stringify(ping));
+  check("nobody else is alerted", (await alerts(maria)).unread === 0);
+  check("the tag shows on their page", (await read(jenny, "/admin/inbox")).includes("can we print this?"));
+
+  const jennyView = await read(jenny, at("/admin/inbox"));
+  check("production staff see the customer's message, the note and the picture", jennyView.includes("Can you use the image I sent?") && jennyView.includes("Internal note") && jennyView.includes(tagPicture) && (await jenny.get(tagPicture)).status === 200);
+  check("nothing about money reaches their browser", !jennyView.includes("secretquotetoken") && !jennyView.includes("350") && jennyView.includes("handled by the front office") && !/\/admin\/(invoices|quotes|customers)/.test(jennyView));
+  check("the office still sees it all", officeView.includes("secretquotetoken") && officeView.includes("$350.00"));
+  check("a tag opens only that conversation", (await jenny.get(at("/admin/inbox", other))).headers.get("location") === "/admin/inbox" && (await jenny.get(otherPicture)).status === 404 && (await jenny.get(at("/admin/texts"))).headers.get("location") === "/admin/inbox");
+  check("opening it counts as seen", (await alerts(jenny)).unread === 0 && /· seen /.test(await read(maria, at("/admin/texts"))));
+
+  // Posting her own forms with another customer's number.
+  const reply = formOn(await read(jenny, at("/admin/inbox")), "Reply to the customer");
+  reply.set("body", "Should not go out");
+  reply.set("phone", other);
+  const strayNote = formOn(await read(jenny, at("/admin/inbox")), "Save note");
+  strayNote.set("note", "@jenny let me in");
+  strayNote.set("phone", other);
+  await jenny.post(at("/admin/inbox"), reply);
+  await jenny.post(at("/admin/inbox"), strayNote);
+  check("they can't text or let themselves into another conversation", texts() === before && (await one("SELECT count(*)::int AS n FROM text_notes WHERE phone = $1", [other])).n === 0 && (await one("SELECT count(*)::int AS n FROM text_tags WHERE phone = $1", [other])).n === 0);
+  const pause = formOn((await page(at("/admin/texts"))), "Let the AI take a new quote");
+  await jenny.post(at("/admin/inbox"), pause);
+  check("they can't turn the AI on", (await one("SELECT count(*)::int AS n FROM sms_agent_sessions WHERE phone = $1", [phone])).n === 0);
+
+  reply.set("phone", phone);
+  reply.set("body", "Hi, Jenny here. Yes, that image works.");
+  const sent = await jenny.post(at("/admin/inbox"), reply);
+  const answer = await one("SELECT sent_by, kind FROM sms_messages WHERE body = 'Hi, Jenny here. Yes, that image works.'");
+  check("they can reply to the customer, and the office sees who answered", sent.headers.get("location")?.includes("text=sent") && sent.headers.get("location")?.startsWith("/admin/inbox") && standIns.texts.at(-1).to === phone && answer?.sent_by === "Jenny" && (await read(maria, at("/admin/texts"))).includes("Reply · Jenny"), String(sent.headers.get("location")));
+
+  const seenAt = (await alerts(jenny)).latest;
+  await save(phone, "in", "inbound", "Great, thank you", "SMtag5");
+  const again = await alerts(jenny);
+  check("a new text from that customer alerts them again", again.unread === 1 && again.latest > seenAt);
+  await save(other, "in", "inbound", "Hello?", "SMtag6");
+  check("a text from another customer doesn't", (await alerts(jenny)).latest === again.latest);
+
+  // Asking back, and finishing.
+  const askBack = await note(jenny, at("/admin/inbox"), "@maria and @owner they want more. @jeny");
+  check("production staff can tag the office back, and a name nobody has is pointed out", askBack.headers.get("location")?.includes("note=unknown") && (await alerts(maria)).newest?.from === "Jenny" && (await page("/admin/inbox")).includes("they want more"));
+  await jenny.post(at("/admin/inbox"), formOn(await read(jenny, at("/admin/inbox")), ">Done<"));
+  check("Done takes it off their list and closes the conversation to them", (await jenny.get(at("/admin/inbox"))).headers.get("location") === "/admin/inbox" && (await jenny.get(tagPicture)).status === 404 && /done [A-Z]/.test(await read(maria, at("/admin/texts"))));
+  const reopened = await jenny.post("/admin/inbox", formOn(await read(jenny, "/admin/inbox"), "Open again"));
+  check("their own Done can be undone", reopened.headers.get("location") === at("/admin/inbox") && (await jenny.get(at("/admin/inbox"))).status === 200);
+
+  const someoneElses = formOn(await read(jenny, at("/admin/inbox")), ">Done<");
+  someoneElses.set("person", "owner");
+  await jenny.post(at("/admin/inbox"), someoneElses);
+  check("production staff can only finish their own tag", (await one("SELECT done_at FROM text_tags WHERE phone = $1 AND person = 'owner'", [phone])).done_at === null);
+  const back = formOn(await read(jenny, "/admin/inbox"), "Open again");
+  await note(owner, at("/admin/texts"), "@jenny one more thing");
+  const { person } = await one("SELECT person FROM text_tags WHERE phone = $1 AND done_at IS NULL AND person NOT IN ('owner', (SELECT id::text FROM staff WHERE username = 'maria'))", [phone]);
+  const take = (await page(at("/admin/texts"))).split("<form").slice(1).map((part) => `<form${part.split("</form>")[0]}</form>`).find((part) => part.includes(`value="${person}"`));
+  await post(at("/admin/texts"), formOn(take, "Done"));
+  await jenny.post("/admin/inbox", back);
+  check("when the office ends a tag, they can't open it again themselves", (await jenny.get(at("/admin/inbox"))).headers.get("location") === "/admin/inbox");
+  const plain = await note(maria, at("/admin/texts"), "Called them, all good");
+  check("a note without an @ is just kept", plain.headers.get("location")?.includes("note=saved"));
+}
