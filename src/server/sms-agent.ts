@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import { estimateQuote } from "@/domain/pricing";
+import { estimateQuote, priceTextToSend } from "@/domain/pricing";
 import type { ProjectBrief } from "@/domain/project";
 
 import { isContactComplete, runIntakeTurn, type ChatTurn } from "./ai/intake-agent";
@@ -15,8 +15,8 @@ import { alertOwnerByText, textCustomer } from "./texting";
 /**
  * The AI quote agent on the shop's text line. A customer texts the shop's number (the website's "Text us
  * for an instant quote" button pre-fills a message), and the same intake agent as the website chat
- * collects the order details by text. It never states a price. The owner watches in the Texts tab, and
- * the AI stops for that customer as soon as the owner replies there.
+ * collects the order details by text. The model never states a price: code adds a starting price from the
+ * price rules. The owner watches in the Texts tab, and the AI stops for that customer as soon as the owner replies there.
  *
  * When the AI answers: a number with no earlier texts, or a text that mentions a quote, starts a new
  * request. It keeps answering that number until the request is finished, the owner pauses it, or a limit
@@ -210,18 +210,22 @@ export async function runAgentForPhone(phone: string): Promise<void> {
       const now = await getAgentSession(phone);
       if (now === null || !now.ai_on || now.quote_id !== session.quote_id) return;
 
+      const estimate = estimateQuote({
+        category: result.productCategory,
+        decorationMethod: result.brief.decorationMethod,
+        quantity: result.brief.quantity,
+        requestedDate: result.brief.requestedDate,
+        ownItems: result.garmentSource === "customer-supplied",
+        ownItemKind: result.ownItemKind,
+        designSpot: result.designSpot,
+        forCompany: result.forCompany,
+        needsPersonPrice: result.needsPersonPrice,
+      });
+      // The model never writes a price. Code adds the starting price from the owner's price rules.
+      const price = priceTextToSend(estimate, result.designSpot, history);
       const firstReply = !messages.some((message) => message.direction === "out");
-      const reply = firstReply ? `${DISCLOSURE} ${result.reply}` : result.reply;
-      const ownItems = result.garmentSource === "customer-supplied";
-      // Kept for the owner's review only. The AI never texts a price.
-      const estimate = ownItems
-        ? null
-        : estimateQuote({
-            category: result.productCategory,
-            decorationMethod: result.brief.decorationMethod,
-            quantity: result.brief.quantity,
-            requestedDate: result.brief.requestedDate,
-          });
+      const answer = firstReply ? `${DISCLOSURE} ${result.reply}` : result.reply;
+      const reply = price === null ? answer : `${answer}\n\n${price}`;
       await saveQuote({
         conversationId: session.quote_id,
         status: result.complete ? "awaiting-approval" : "in-progress",

@@ -87,8 +87,10 @@ checks with the same algorithm as the site. No real text has been sent or receiv
   It keeps answering that number until the request is finished (awaiting approval), the owner pauses it,
   or a limit is hit. After that, texts go to the owner as before.
 - **First reply** says it is the shop's AI assistant, that a person reviews every quote, and how to opt out.
-- **No prices.** The model is told never to state one, and any reply with a dollar amount is replaced in
-  code. The rate-card estimate is saved on the request for the owner only.
+- **Starting prices.** The model is told never to state one, and any reply of its own with a dollar amount is
+  replaced in code. Code then adds a starting price from `src/config/pricing.ts` (`priceTextToSend` in
+  `src/domain/pricing.ts`) once the item, quantity, method and design spot are known, again if it changes, and
+  again if the customer asks. Jobs no rule covers get none: the owner prices them.
 - **Name and email** are asked for in the conversation; the phone is the sender's number.
 - **Pictures** the customer texts are copied from Twilio and put on the request's Files.
 - **The owner takes over** by replying in the Texts tab: the AI pauses for that customer. "Turn AI back on"

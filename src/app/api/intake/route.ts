@@ -112,12 +112,16 @@ export async function POST(request: NextRequest) {
     const { brief, productCategory, garmentColor } = result;
     const ownItems = result.garmentSource === "customer-supplied";
 
-    // The rate card prices include a garment, so it does not apply to a customer's own items.
-    const estimate = ownItems ? null : estimateQuote({
-      category: productCategory,
-      decorationMethod: brief.decorationMethod,
-      quantity: brief.quantity,
-      requestedDate: brief.requestedDate,
+    const estimate = estimateQuote({
+      category: result.productCategory,
+      decorationMethod: result.brief.decorationMethod,
+      quantity: result.brief.quantity,
+      requestedDate: result.brief.requestedDate,
+      ownItems: result.garmentSource === "customer-supplied",
+      ownItemKind: result.ownItemKind,
+      designSpot: result.designSpot,
+      forCompany: result.forCompany,
+      needsPersonPrice: result.needsPersonPrice,
     });
 
     // Enough detail to draw a preview: a garment we know, its color, and where the logo goes.

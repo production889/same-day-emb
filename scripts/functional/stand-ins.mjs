@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
@@ -164,6 +164,11 @@ export async function startStandIns() {
             requestedDate: inTwoWeeks(),
             destinationZip: "92401",
             specialRequirements: null,
+            ownItemKind: null,
+            designSpot: "left-chest",
+            forCompany: null,
+            needsPersonPrice: false,
+            ...settings.brief,
           },
           contact: typedEmail ? { name: "Text Tester", email: typedEmail, phone: null } : { name: null, email: null, phone: null },
         };

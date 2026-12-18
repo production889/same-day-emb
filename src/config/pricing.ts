@@ -58,9 +58,27 @@ export const RATE_CARD: Record<Exclude<ProductCategory, "other">, CategoryRates>
   },
 };
 
-/** One-time embroidery digitizing fee, waived at or above the quantity below. */
-export const DIGITIZING_FEE = 35;
-export const DIGITIZING_WAIVED_AT_QUANTITY = 24;
+/**
+ * One-time embroidery setup, at any quantity. Set by the owner (2026-12-18). A company sees it as its own
+ * line. Anyone else gets one price with the setup already in it.
+ */
+export const SETUP_FEE = 50;
+
+/**
+ * Embroidery on items the customer brings, per piece. Set by the owner (2026-12-18). There is no price here
+ * for anything else they bring (jackets, bags, hats, other spots, DTF): the owner prices those.
+ */
+export const OWN_ITEM_PRICES = {
+  /** A sash or stole: one flat price, never a setup fee. */
+  sash: 40,
+  /** One left-chest logo on a shirt or polo, plus the setup fee. */
+  shirtLeftChest: 15,
+  /** One large back design, about 10 inches wide, on a shirt or sweatshirt, plus the setup fee. */
+  largeBack: 55,
+} as const;
+
+/** Customers' own items needed within this many days get no automatic price: there is no rush rule for them yet. */
+export const OWN_ITEM_RUSH_DAYS = 3;
 
 /**
  * Rush surcharge by days between today and the in-hands date.
