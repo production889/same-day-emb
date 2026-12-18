@@ -12,9 +12,10 @@ import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/tw
 
 import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
-import { pauseAgentAction, replyTextAction, resumeAgentAction, startAgentAction } from "./actions";
+import { pauseAgentAction, resumeAgentAction, startAgentAction } from "./actions";
 import { LiveRefresh } from "./live-refresh";
 import { NewTextForm } from "./new-text-form";
+import { ReplyForm } from "./reply-form";
 import { RESULTS } from "./results";
 
 export const metadata: Metadata = { title: "Texts" };
@@ -198,7 +199,16 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                 {messages.map((message) => (
                   <li key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${message.direction === "out" ? "self-end bg-lime/15" : "self-start bg-raised"}`}>
                     <p className="whitespace-pre-wrap break-words">{message.body}</p>
-                    {message.media_ids.length > 0 ? (
+                    {message.sent_media.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {message.sent_media.map((path) => (
+                          <a key={path} href={path} target="_blank" rel="noreferrer">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={path} alt="Picture sent to the customer" className="max-h-64 w-auto max-w-full rounded-xl bg-white" />
+                          </a>
+                        ))}
+                      </div>
+                    ) : message.media_ids.length > 0 ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {message.media_ids.map((mediaId) => (
                           <a key={mediaId} href={`/admin/texts/pictures/${mediaId}`} target="_blank" rel="noreferrer">
@@ -223,16 +233,10 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
               {optedOut ? (
                 <p className="mt-4 text-sm font-semibold text-notice">This customer replied STOP. They can&apos;t be texted until they reply START.</p>
               ) : isTwilioConfigured() ? (
-                <form action={replyTextAction} className="mt-5 border-t border-line pt-4">
-                  <input type="hidden" name="phone" value={phone} />
-                  <label htmlFor="reply" className="text-sm font-semibold">
-                    Reply
-                  </label>
-                  <textarea id="reply" name="body" maxLength={600} rows={3} className="mt-2 w-full rounded-xl border border-line-strong bg-raised/60 p-3 text-sm text-foreground" />
-                  <Button type="submit" size="md" className="mt-2">
-                    Send
-                  </Button>
-                </form>
+                <>
+                  {/* A sent reply starts a fresh form. A text coming in must not clear one being written. */}
+                  <ReplyForm key={`${phone}-${messages.filter((message) => message.kind === "reply").length}`} phone={phone} />
+                </>
               ) : null}
             </>
           )}

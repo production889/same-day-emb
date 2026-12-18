@@ -1,7 +1,11 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+
 import { dialable } from "@/domain/follow-up";
 
+import { safeFileName, saveUpload, uploadPath } from "./agent-api";
+import { siteUrl } from "./site-url";
 import { isOptedOut, recordOutgoing, saveTextPictures, setOptedOut, type SmsKind } from "./sms-db";
 import { TWILIO_UNSUBSCRIBED, TwilioError, downloadTextPictures, isTwilioConfigured, ownerAlertPhone, sendSms } from "./twilio";
 
@@ -16,16 +20,44 @@ export type TextResult = "sent" | "off" | "no-phone" | "opted-out" | "failed";
 
 const MAX_BODY = 600;
 
-export async function textCustomer(text: { phone: string | null; body: string; kind: SmsKind; quoteId?: string | null; invoiceId?: string | null }): Promise<TextResult> {
+/** A picture to send with a text, already checked. */
+export interface OutgoingPicture {
+  name: string;
+  contentType: "image/png" | "image/jpeg";
+  bytes: Buffer;
+}
+
+export async function textCustomer(text: {
+  phone: string | null;
+  body: string;
+  kind: SmsKind;
+  quoteId?: string | null;
+  invoiceId?: string | null;
+  pictures?: OutgoingPicture[];
+}): Promise<TextResult> {
   if (!isTwilioConfigured()) return "off";
   const phone = dialable(text.phone);
   if (phone === null) return "no-phone";
   if (await isOptedOut(phone)) return "opted-out";
   const body = text.body.replace(/\r/g, "").trim().slice(0, MAX_BODY);
-  if (body === "") return "failed";
-  const record = { phone, body, kind: text.kind, quoteId: text.quoteId ?? null, invoiceId: text.invoiceId ?? null };
+  const pictures = text.pictures ?? [];
+  if (body === "" && pictures.length === 0) return "failed";
+  // Twilio fetches pictures by address, without a login, so they go where the assistant's uploads go:
+  // public, at an address that can't be guessed.
+  const paths: string[] = [];
+  for (const picture of pictures) {
+    const id = randomUUID();
+    const fileName = safeFileName(picture.name, picture.contentType);
+    await saveUpload(id, fileName, picture.contentType, picture.bytes);
+    paths.push(uploadPath(id, fileName));
+  }
+  const record = { phone, body, kind: text.kind, quoteId: text.quoteId ?? null, invoiceId: text.invoiceId ?? null, pictures: paths };
   try {
-    const sent = await sendSms(phone, body);
+    const sent = await sendSms(
+      phone,
+      body,
+      paths.map((path) => `${siteUrl()}${path}`),
+    );
     await recordOutgoing({ ...record, sid: sent.sid, status: sent.status, errorCode: null });
     return "sent";
   } catch (error) {

@@ -45,21 +45,27 @@ export interface SentText {
   status: string;
 }
 
-/** Sends one text. `to` must already be in E.164 form (+1...). */
-export async function sendSms(to: string, body: string): Promise<SentText> {
+/**
+ * Sends one text. `to` must already be in E.164 form (+1...). `mediaUrls` are public addresses of pictures:
+ * Twilio fetches them itself and sends the text as an MMS (up to 10 pictures, 5 MB in all).
+ */
+export async function sendSms(to: string, body: string, mediaUrls: string[] = []): Promise<SentText> {
   const sid = process.env.TWILIO_ACCOUNT_SID ?? "";
   const token = process.env.TWILIO_AUTH_TOKEN ?? "";
   const from = dialable(process.env.TWILIO_FROM_NUMBER ?? null);
   if (!sid || !token || !from) throw new Error("Twilio is not set up");
   if (!/^AC[0-9a-zA-Z]{8,64}$/.test(sid)) throw new Error("TWILIO_ACCOUNT_SID does not look right");
   const base = process.env.TWILIO_BASE_URL ?? "https://api.twilio.com";
+  const form = new URLSearchParams({ To: to, From: from });
+  if (body !== "" || mediaUrls.length === 0) form.set("Body", body);
+  for (const url of mediaUrls) form.append("MediaUrl", url);
   const response = await fetch(`${base}/2010-04-01/Accounts/${sid}/Messages.json`, {
     method: "POST",
     headers: {
       Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString("base64")}`,
       "Content-Type": "application/x-www-form-urlencoded",
     },
-    body: new URLSearchParams({ To: to, From: from, Body: body }),
+    body: form,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok) {

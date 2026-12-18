@@ -970,6 +970,34 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   }
   check("a name, a short number, an empty message or a number that replied STOP sends nothing", refusedTexts.every((refused) => refused.status === 200) && standIns.texts.length === beforeNew + 1, JSON.stringify(refusedTexts.map((refused) => refused.status)));
   check("a text that isn't sent keeps what staff wrote and says why", refusedTexts[3].html.includes("Keep this draft") && refusedTexts[3].html.includes("replied STOP"));
+  // Pictures on a text.
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+  const photo = (bytes = jpeg, name = "hat proof.jpg") => new File([bytes], name, { type: "image/jpeg" });
+  const beforePictures = standIns.texts.length;
+  const pictureOnly = await submit(newPath, "Send text", { to: "(626) 555-0155", body: "", pictures: photo() });
+  const pictureSent = standIns.texts.at(-1);
+  const fetched = pictureSent.media.length === 1 ? await fetch(pictureSent.media[0]) : null;
+  check(
+    "staff can text a picture with no words, and Twilio can fetch it without signing in",
+    pictureOnly.location?.includes("text=sent") && standIns.texts.length === beforePictures + 1 && pictureSent.body === null && pictureSent.media[0].startsWith(`${origin}/api/uploads/`) && fetched?.status === 200 && fetched.headers.get("content-type") === "image/jpeg" && Buffer.from(await fetched.arrayBuffer()).equals(jpeg),
+    JSON.stringify(pictureSent),
+  );
+  const samThread = "/admin/texts?phone=%2B16265550155";
+  check("a sent picture shows in the conversation", (await page(samThread)).includes(new URL(pictureSent.media[0]).pathname));
+  const large = Buffer.concat([jpeg, Buffer.alloc(2 * 1024 * 1024)]);
+  const proofReply = await submit(samThread, 'id="reply"', { body: "Here is the proof", pictures: photo(large) });
+  check("a reply can carry a picture over 1 MB, with words", proofReply.location?.includes("text=sent") && standIns.texts.at(-1).body === "Here is the proof" && standIns.texts.at(-1).media.length === 1, String(proofReply.location));
+  const afterPictures = standIns.texts.length;
+  const notPicture = await submit(samThread, 'id="reply"', { body: "Hi", pictures: photo(Buffer.from("<script>alert(1)</script>")) });
+  const tooMany = new FormData();
+  for (const [name, value] of notPicture.fields) if (name !== "pictures") tooMany.append(name, value);
+  for (let extra = 0; extra < 6; extra += 1) tooMany.append("pictures", photo());
+  const tooManySent = await post(samThread, tooMany);
+  check(
+    "a file that isn't a picture, or more than 5 pictures, sends nothing and says why",
+    notPicture.location?.includes("text=picture") && tooManySent.headers.get("location")?.includes("text=picture") && standIns.texts.length === afterPictures,
+    `${notPicture.location} ${tooManySent.headers.get("location")}`,
+  );
   const signedOutNew = await fetch(`${origin}${newPath}`, { redirect: "manual" });
   check("New text needs sign-in", signedOutNew.status !== 200);
 

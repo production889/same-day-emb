@@ -9,6 +9,7 @@ import { dialable } from "@/domain/follow-up";
 import { matchContacts, type TextContact } from "@/domain/text-contacts";
 
 import { newTextAction } from "./actions";
+import { PicturePicker } from "./picture-picker";
 
 const MAX_LENGTH = 600;
 const fieldClass = "rounded-lg border border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
@@ -21,6 +22,7 @@ export function NewTextForm({ contacts }: { contacts: TextContact[] }) {
   const [state, action, sending] = useActionState(newTextAction, { error: null, to: "", body: "" });
   const [to, setTo] = useState(state.to);
   const [body, setBody] = useState(state.body);
+  const [pictures, setPictures] = useState({ count: 0, preparing: false });
   const phone = /\p{L}/u.test(to) ? null : dialable(to);
   const chosen = phone === null ? undefined : contacts.find((contact) => contact.phone === phone);
   const matches = phone === null ? matchContacts(contacts, to) : [];
@@ -79,13 +81,14 @@ export function NewTextForm({ contacts }: { contacts: TextContact[] }) {
           {body.length} of {MAX_LENGTH} characters
         </p>
       </div>
+      <PicturePicker onChange={setPictures} />
       {state.error && !sending ? (
         <p role="alert" className="text-sm font-semibold text-notice">
           {state.error}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" size="md" disabled={sending || phone === null || body.trim() === "" || chosen?.optedOut === true}>
+        <Button type="submit" size="md" disabled={sending || phone === null || pictures.preparing || (body.trim() === "" && pictures.count === 0) || chosen?.optedOut === true}>
           {sending ? "Sending…" : "Send text"}
         </Button>
         <Link href="/admin/texts" className={buttonVariants({ size: "md", variant: "outline" })}>

@@ -34,6 +34,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // Pictures staff add to a text are posted with the form (src/app/admin/texts). The default is 1 MB.
+  experimental: { serverActions: { bodySizeLimit: "4mb" } },
   // Cache Components / partial prerendering are intentionally off: they are
   // incompatible with a nonce-based CSP. See docs/ARCHITECTURE.md (ADR-003).
   async headers() {

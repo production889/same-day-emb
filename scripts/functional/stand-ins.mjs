@@ -277,7 +277,7 @@ export async function startStandIns() {
           return;
         }
         const sid = `SM${String(texts.length + 1).padStart(32, "0")}`;
-        texts.push({ sid, to: params.get("To"), from: params.get("From"), body: params.get("Body") });
+        texts.push({ sid, to: params.get("To"), from: params.get("From"), body: params.get("Body"), media: params.getAll("MediaUrl") });
         response.statusCode = 201;
         response.end(JSON.stringify({ sid, status: "queued" }));
       } else if (request.method === "GET" && /^\/2010-04-01\/Accounts\/AC\w+\/Messages\/MM\w+\/Media(\.json|\/ME\w+)$/.test(url)) {

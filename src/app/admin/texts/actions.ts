@@ -3,22 +3,38 @@
 import { redirect } from "next/navigation";
 
 import { dialable } from "@/domain/follow-up";
+import { MAX_TEXT_PICTURES } from "@/domain/text-pictures";
+import { imageType } from "@/server/agent-api";
 import { requireAdmin } from "@/server/auth";
 import { agentStatus, runAgentForPhone, setAgentOn, startAgentSession } from "@/server/sms-agent";
 import { contextForPhone } from "@/server/sms-db";
-import { textCustomer, type TextResult } from "@/server/texting";
+import { textCustomer, type OutgoingPicture, type TextResult } from "@/server/texting";
 
 import { RESULTS } from "./results";
 
 /** Sends what staff wrote. They are taking over: if the AI was answering this customer, it stops. */
-async function sendFromStaff(phone: string, body: string, kind: "reply" | "new-text"): Promise<{ result: TextResult; paused: boolean }> {
+async function sendFromStaff(phone: string, body: string, pictures: OutgoingPicture[], kind: "reply" | "new-text"): Promise<{ result: TextResult; paused: boolean }> {
   const paused = (await agentStatus(phone)) === "answering";
   if (paused) await setAgentOn(phone, false, "owner");
   const context = await contextForPhone(phone);
-  return { result: await textCustomer({ phone, body, kind, quoteId: context.quoteId, invoiceId: context.invoiceId }), paused };
+  return { result: await textCustomer({ phone, body, pictures, kind, quoteId: context.quoteId, invoiceId: context.invoiceId }), paused };
 }
 
 const bodyFrom = (formData: FormData) => (formData.get("body") ?? "").toString().replace(/\r/g, "").trim().slice(0, 600);
+
+/** The pictures on the form, or null when one isn't a PNG or JPG (judged by its contents) or there are too many. */
+async function picturesFrom(formData: FormData): Promise<OutgoingPicture[] | null> {
+  const files = formData.getAll("pictures").filter((entry): entry is File => typeof entry !== "string" && entry.size > 0);
+  if (files.length > MAX_TEXT_PICTURES) return null;
+  const pictures: OutgoingPicture[] = [];
+  for (const file of files) {
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const contentType = imageType(bytes);
+    if (contentType !== "image/png" && contentType !== "image/jpeg") return null;
+    pictures.push({ name: file.name, contentType, bytes });
+  }
+  return pictures;
+}
 
 export interface NewTextState {
   error: string | null;
@@ -33,8 +49,10 @@ export async function newTextAction(_previous: NewTextState, formData: FormData)
   const body = bodyFrom(formData);
   const phone = /\p{L}/u.test(to) ? null : dialable(to);
   if (phone === null) return { error: "Pick a customer, or type a mobile number with area code.", to, body };
-  if (body === "") return { error: RESULTS.empty ?? null, to, body };
-  const { result, paused } = await sendFromStaff(phone, body, "new-text");
+  const pictures = await picturesFrom(formData);
+  if (pictures === null) return { error: RESULTS.picture ?? null, to, body };
+  if (body === "" && pictures.length === 0) return { error: RESULTS.empty ?? null, to, body };
+  const { result, paused } = await sendFromStaff(phone, body, pictures, "new-text");
   if (result !== "sent") return { error: RESULTS[result] ?? null, to, body };
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&text=sent${paused ? "&ai=paused" : ""}`);
 }
@@ -46,8 +64,10 @@ export async function replyTextAction(formData: FormData): Promise<void> {
   if (phone === null) redirect("/admin/texts");
   const back = `/admin/texts?phone=${encodeURIComponent(phone)}`;
   const body = bodyFrom(formData);
-  if (body === "") redirect(`${back}&text=empty`);
-  const { result, paused } = await sendFromStaff(phone, body, "reply");
+  const pictures = await picturesFrom(formData);
+  if (pictures === null) redirect(`${back}&text=picture`);
+  if (body === "" && pictures.length === 0) redirect(`${back}&text=empty`);
+  const { result, paused } = await sendFromStaff(phone, body, pictures, "reply");
   redirect(`${back}&text=${result}${paused ? "&ai=paused" : ""}`);
 }
 
