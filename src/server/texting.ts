@@ -6,7 +6,7 @@ import { dialable } from "@/domain/follow-up";
 
 import { safeFileName, saveUpload, uploadPath } from "./agent-api";
 import { siteUrl } from "./site-url";
-import { isOptedOut, recordOutgoing, saveTextPictures, setOptedOut, type SmsKind } from "./sms-db";
+import { isOptedOut, listMessages, recordOutgoing, saveTextPictures, setOptedOut, type SmsKind } from "./sms-db";
 import { TWILIO_UNSUBSCRIBED, TwilioError, downloadTextPictures, isTwilioConfigured, ownerAlertPhone, sendSms } from "./twilio";
 
 /**
@@ -150,4 +150,10 @@ export async function copyTextPictures(messageSid: string): Promise<boolean> {
     console.error("could not copy a text's pictures:", error instanceof Error ? error.message : "unknown error");
     return false;
   }
+}
+
+/** Copies pictures that weren't copied when the text came in (or came in before this existed). A few at a time. */
+export async function copyMissingPictures(phone: string): Promise<void> {
+  const missing = (await listMessages(phone)).filter((message) => message.direction === "in" && message.media_count > 0 && message.media_saved_at === null && message.twilio_sid);
+  for (const message of missing.slice(-5)) await copyTextPictures(message.twilio_sid ?? "");
 }

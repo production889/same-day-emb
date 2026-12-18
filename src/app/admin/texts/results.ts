@@ -8,3 +8,10 @@ export const RESULTS: Record<string, string> = {
   "opted-out": "This customer replied STOP, so they can't be texted until they reply START.",
   failed: "The text didn't go through. Try again in a minute.",
 };
+
+/** What staff are told after saving an internal note. */
+export const NOTE_RESULTS: Record<string, string> = {
+  saved: "Note saved. Nobody was tagged.",
+  tagged: "Note saved, and they've been told.",
+  unknown: "Note saved, but a name after an @ isn't anyone here, so that person wasn't told. Check who is tagged.",
+};

@@ -26,7 +26,7 @@ describe("homeFor", () => {
 describe("every back office page, route and action checks who is asking", () => {
   const root = path.resolve(__dirname, "../app/admin");
   const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map((file) => file.replaceAll("\\", "/"));
-  const GUARD = /await (requireAdmin|requireOwner|requireStaff|isAdmin)\(\)/;
+  const GUARD = /await (requireAdmin|requireOwner|requireStaff|isAdmin)\(\)|const user = await currentUser\(\);\s+if \(user === null\) return/;
   // Open by design: signing in, and choosing a password from a private link.
   const OPEN_FILES = ["sign-in/page.tsx", "welcome/[token]/page.tsx"];
   const OPEN_ACTIONS = ["signInAction", "signOutAction", "choosePasswordAction"];

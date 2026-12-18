@@ -8,7 +8,7 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", "front-office": "Front office", production: "Production" };
 export const ROLE_HELP: Record<StaffRole, string> = {
   "front-office": "Quotes, invoices, customers, texts and blanks. Not API spend, conversation review or staff.",
-  production: "Only their own page, where conversations they are tagged in will show. No quotes, prices, invoices or customer list.",
+  production: "Only the conversations they are tagged in, without prices. They can reply to the customer. No quotes, invoices or customer list.",
 };
 
 export const MIN_STAFF_PASSWORD = 10;

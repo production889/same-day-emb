@@ -8,7 +8,7 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
 | Quotes, invoices, customers, texts, blanks | Yes | Yes | No |
 | API spend, AI cost of a request, conversation review | Yes | No | No |
 | Staff logins | Yes | No | No |
-| For you (`/admin/inbox`) | Yes | Yes | Yes |
+| Conversations they are tagged in | Yes | Yes | Yes, without prices |
 
 - The owner adds people on the **Staff** tab. That gives a private link, shown once, that works once and
   for 7 days. The person chooses their own password there, so nobody else knows it.
@@ -17,6 +17,21 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
 - **Turn off login** signs them out everywhere at once. People are turned off, not deleted.
 - Role and login changes take effect on the person's next click, because each request checks the database.
 - Texts sent from the back office record who wrote them (`sms_messages.sent_by`).
+
+## Notes and tagging
+
+- Every conversation on the Texts tab has an **internal note** box. Notes are kept in `text_notes`, apart from
+  the texts, and are never sent to the customer or shown to the AI.
+- `@jenny` in a note (a username, full name or first name only one person has) tags that person. They get a
+  card on every back office page, and a sound if they turned it on. Pages check every 10 seconds. A browser
+  can slow that to about once a minute for a tab that has been hidden for a while.
+- The tagged person is alerted again when the customer texts or someone else adds a note, until they press **Done**.
+- **An open tag is what lets production staff open a conversation**, including its pictures, and reply in it.
+  Done closes it to them. They can undo their own Done for 7 days. The office can end anyone's tag, which can't
+  be undone by that person.
+- Production staff never get quote, payment or invoice messages, messages with a link to one, or dollar amounts
+  (`src/domain/production-view.ts`). A price written without a dollar sign or the word dollars still shows, and
+  so does one inside a picture.
 
 ## Rules for new code
 
