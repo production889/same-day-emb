@@ -83,7 +83,7 @@ function upToQuarter(value: number): number {
   return Math.ceil(Math.round(value * 400) / 100) / 4;
 }
 
-function tierIndex(quantity: number): number {
+export function tierIndex(quantity: number): number {
   let index = 0;
   QUANTITY_TIERS.forEach((minimum, position) => {
     if (quantity >= minimum) index = position;
