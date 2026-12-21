@@ -317,6 +317,13 @@ CREATE TABLE IF NOT EXISTS staff (
   setup_expires_at TIMESTAMPTZ,
   last_sign_in_at TIMESTAMPTZ
 );
+-- Co-owners were added after the table was made: widen the role check once.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%co-owner%') THEN
+    ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('co-owner', 'front-office', 'production'));
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (
   token_hash TEXT PRIMARY KEY,
   staff_id UUID NOT NULL REFERENCES staff (id) ON DELETE CASCADE,
@@ -380,6 +387,27 @@ CREATE TABLE IF NOT EXISTS stripe_events (
   received_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- One row: when the email intake was first turned on (older mail is never read) and how the last run went.
+-- The one QuickBooks company Same Day OS reads for the Finance tab. Tokens are encrypted (quickbooks.ts).
+CREATE TABLE IF NOT EXISTS quickbooks_connection (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  realm_id TEXT NOT NULL,
+  company_name TEXT,
+  access_token TEXT NOT NULL,
+  access_expires_at TIMESTAMPTZ NOT NULL,
+  refresh_token TEXT NOT NULL,
+  refresh_expires_at TIMESTAMPTZ,
+  connected_by TEXT,
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Finance to-do items marked done. period is which week, month, quarter or year the task was for.
+CREATE TABLE IF NOT EXISTS finance_task_done (
+  task_key TEXT NOT NULL,
+  period TEXT NOT NULL,
+  done_by TEXT NOT NULL,
+  done_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (task_key, period)
+);
 CREATE TABLE IF NOT EXISTS email_intake_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   started_at TIMESTAMPTZ NOT NULL,

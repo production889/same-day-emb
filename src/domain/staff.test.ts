@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { homeFor, staffUsername } from "./staff";
+import { hasOwnerAccess, homeFor, staffUsername } from "./staff";
 
 describe("staffUsername", () => {
   it("tidies a username", () => {
@@ -11,6 +11,15 @@ describe("staffUsername", () => {
   });
   it("refuses what can't be one, and the owner's", () => {
     for (const bad of ["", "j", "jenny p", "jenny@shop", "-jenny", "x".repeat(31), "Owner"]) expect(staffUsername(bad)).toBeNull();
+  });
+});
+
+describe("hasOwnerAccess", () => {
+  it("lets the owner and co-owners into everything, and nobody else", () => {
+    expect(hasOwnerAccess("owner")).toBe(true);
+    expect(hasOwnerAccess("co-owner")).toBe(true);
+    expect(hasOwnerAccess("front-office")).toBe(false);
+    expect(hasOwnerAccess("production")).toBe(false);
   });
 });
 

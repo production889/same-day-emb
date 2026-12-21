@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { SALES_TAX_RATE } from "@/config/pricing";
 import { PRICE_TEXT_START, businessToday } from "@/domain/pricing";
 import { lineName } from "@/domain/quote-lines";
+import { hasOwnerAccess } from "@/domain/staff";
 import { FOLLOW_UP_STAGE_LABELS, dialable, followUpStage, mailtoHref, smsHref, type FollowUpStage } from "@/domain/follow-up";
 import { stockFollowUp } from "@/server/ai/follow-up";
 import { requireAdmin } from "@/server/auth";
@@ -702,7 +703,7 @@ export default async function AdminQuotePage({
 
             <FilesSection ownerType="quote" ownerId={quote.id} files={attached} result={filesResult} />
 
-            {user.role === "owner" ? (
+            {hasOwnerAccess(user.role) ? (
               <section aria-labelledby="spend-heading" className={cardClass}>
                 <StepHeading id="spend-heading" aside={<p className="font-semibold tabular-nums">{apiCost(spend.reduce((sum, line) => sum + line.cost, 0))}</p>}>
                   AI cost of this request

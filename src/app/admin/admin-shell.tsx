@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { BadgeDollarSign, FileText, Inbox, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
+import { BadgeDollarSign, ChartColumn, FileText, Inbox, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
+import { ROLE_LABELS, hasOwnerAccess } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
 import { countQuotesByStatus } from "@/server/db";
 import { personKey, taggedConversations } from "@/server/team-notes";
@@ -11,7 +12,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review";
+export type AdminSection = "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review" | "finance";
 
 interface NavItem {
   section: AdminSection;
@@ -37,8 +38,9 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: null },
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
   ];
-  if (user.role === "owner") {
+  if (hasOwnerAccess(user.role)) {
     items.push(
+      { section: "finance", href: "/admin/finance", label: "Finance", icon: ChartColumn, count: null },
       { section: "spend", href: "/admin/spend", label: "API spend", icon: BadgeDollarSign, count: null },
       { section: "staff", href: "/admin/staff", label: "Staff", icon: UserCog, count: null },
       { section: "review", href: "/admin/review", label: "Conversation review", icon: MessagesSquare, count: null },
@@ -86,7 +88,7 @@ function SignedIn({ user }: { user: CurrentUser }) {
           <span className="sr-only">Signed in as </span>
           {user.name}
         </span>
-        <span className="block text-xs text-slate capitalize">{user.role === "production" ? "Production" : user.role === "owner" ? "Owner" : "Front office"}</span>
+        <span className="block text-xs text-slate">{ROLE_LABELS[user.role]}</span>
       </p>
       <form action={signOutAction}>
         <Button type="submit" variant="ghost" size="sm" className="text-slate">

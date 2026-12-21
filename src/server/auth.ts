@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
-import { homeFor, type Role, type StaffRole } from "@/domain/staff";
+import { hasOwnerAccess, homeFor, type Role, type StaffRole } from "@/domain/staff";
 
 import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession } from "./staff-db";
 
@@ -130,8 +130,9 @@ export async function requireAdmin(): Promise<CurrentUser> {
   return user;
 }
 
+/** The owner or a co-owner. */
 export async function requireOwner(): Promise<CurrentUser> {
   const user = await requireStaff();
-  if (user.role !== "owner") redirect(homeFor(user.role));
+  if (!hasOwnerAccess(user.role)) redirect(homeFor(user.role));
   return user;
 }
