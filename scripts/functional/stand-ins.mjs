@@ -173,6 +173,7 @@ export async function startStandIns() {
             specialRequirements: null,
             ownItemKind: null,
             designSpot: "left-chest",
+            designKind: "logo",
             forCompany: null,
             needsPersonPrice: false,
             mockups: [],

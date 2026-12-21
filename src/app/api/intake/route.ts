@@ -120,6 +120,7 @@ export async function POST(request: NextRequest) {
       ownItems: result.garmentSource === "customer-supplied",
       ownItemKind: result.ownItemKind,
       designSpot: result.designSpot,
+      designKind: result.designKind,
       forCompany: result.forCompany,
       needsPersonPrice: result.needsPersonPrice,
     });

@@ -59,26 +59,49 @@ describe("customers' own items", () => {
     expect(own({ ownItemKind: "sash", quantity: 2, forCompany: true })).toMatchObject({ perPieceLow: 40, perPieceHigh: 40, totalLow: 80, totalHigh: 80, setupFee: 0 });
   });
 
-  it("charges $15 plus $50 setup for a left-chest logo, shown separately only to a company", () => {
-    expect(own({ ownItemKind: "shirt", designSpot: "left-chest" })).toMatchObject({ perPieceLow: 65, setupFee: 0, totalLow: 65 });
-    expect(own({ ownItemKind: "shirt", designSpot: "left-chest", quantity: 10, forCompany: true })).toMatchObject({ perPieceLow: 15, setupFee: 50, totalLow: 200 });
+  it("prices a gift from the gift sheet: text $25 then $20, a logo $50 then $25, never a setup line", () => {
+    expect(own({ ownItemKind: "shirt", designSpot: "left-chest", designKind: "text" })).toMatchObject({ perPieceLow: 25, totalLow: 25, setupFee: 0, firstPiece: null });
+    expect(own({ ownItemKind: "other", designSpot: "left-chest", designKind: "text", quantity: 3 })).toMatchObject({ totalLow: 65, setupFee: 0, firstPiece: 25, eachAfter: 20 });
+    expect(own({ ownItemKind: "sweatshirt", designSpot: "left-chest", designKind: "logo" })).toMatchObject({ perPieceLow: 50, totalLow: 50, setupFee: 0 });
+    expect(own({ ownItemKind: "shirt", designSpot: "other-single", designKind: "logo", quantity: 3 })).toMatchObject({ totalLow: 100, setupFee: 0, firstPiece: 50, eachAfter: 25 });
   });
 
-  it("charges $55 plus $50 setup for a large back: two shirts come to the owner's $160", () => {
-    expect(own({ ownItemKind: "shirt", designSpot: "large-back", quantity: 2 })).toMatchObject({ perPieceLow: 80, setupFee: 0, totalLow: 160 });
+  it("prices an unknown design as a logo", () => {
+    expect(own({ ownItemKind: "shirt", designSpot: "left-chest" })).toMatchObject({ totalLow: 50 });
   });
 
-  it("never spreads the setup so it comes up short", () => {
-    for (let quantity = 1; quantity <= 60; quantity += 1) {
-      const total = own({ ownItemKind: "shirt", designSpot: "left-chest", quantity })?.totalLow ?? 0;
-      expect(total).toBeGreaterThanOrEqual(15 * quantity + 50);
-      expect(total).toBeLessThan(15.25 * quantity + 50);
+  it("prices a business from the business sheet, with the logo setup as its own line and none for text", () => {
+    const biz = (quantity: number, designKind: "text" | "logo") => own({ ownItemKind: "shirt", designSpot: "left-chest", forCompany: true, quantity, designKind });
+    expect(biz(1, "logo")).toMatchObject({ perPieceLow: 35, perPieceHigh: 35, setupFee: 50, totalLow: 85 });
+    expect(biz(3, "logo")).toMatchObject({ perPieceLow: 25, setupFee: 50, totalLow: 125 });
+    expect(biz(8, "text")).toMatchObject({ perPieceLow: 20, setupFee: 0, totalLow: 160 });
+    expect(biz(12, "logo")).toMatchObject({ perPieceLow: 12, totalLow: 194 });
+    expect(biz(30, "logo")).toMatchObject({ perPieceLow: 10, totalLow: 350 });
+    expect(biz(100, "logo")).toMatchObject({ perPieceLow: 8, totalLow: 850 });
+    expect(biz(200, "text")).toMatchObject({ perPieceLow: 7, totalLow: 1400 });
+  });
+
+  it("never charges a gift more than the same job for a business", () => {
+    for (let quantity = 1; quantity <= 200; quantity += 1) {
+      for (const designKind of ["text", "logo"] as const) {
+        const gift = own({ ownItemKind: "shirt", designSpot: "left-chest", designKind, quantity })!;
+        const business = own({ ownItemKind: "shirt", designSpot: "left-chest", designKind, quantity, forCompany: true })!;
+        expect(gift.setupFee).toBe(0);
+        // At most a quarter a piece over, from rounding the setup into the price each.
+        expect(gift.totalLow).toBeLessThan(business.totalLow + 0.25 * quantity);
+      }
     }
+    expect(own({ ownItemKind: "shirt", designSpot: "left-chest", designKind: "logo", quantity: 12 })).toMatchObject({ perPieceLow: 16.25, totalLow: 195, setupFee: 0 });
+  });
+
+  it("charges $55 plus $50 setup for a large back logo: two shirts come to the owner's $160", () => {
+    expect(own({ ownItemKind: "shirt", designSpot: "large-back", quantity: 2 })).toMatchObject({ perPieceLow: 80, setupFee: 0, totalLow: 160 });
+    expect(own({ ownItemKind: "shirt", designSpot: "large-back", quantity: 2, designKind: "text" })).toMatchObject({ perPieceLow: 55, totalLow: 110 });
   });
 
   it("leaves everything else to the owner", () => {
     expect(own({ ownItemKind: "other", designSpot: "large-back" })).toBeNull();
-    expect(own({ ownItemKind: "sweatshirt", designSpot: "left-chest" })).toBeNull();
+    expect(own({ ownItemKind: "shirt", designSpot: null })).toBeNull();
     expect(own({ ownItemKind: "shirt", designSpot: "multiple" })).toBeNull();
     expect(own({ ownItemKind: "shirt", designSpot: "left-chest", decorationMethod: "dtf" })).toBeNull();
     expect(own({ ownItemKind: "shirt", designSpot: "left-chest", decorationMethod: null })).toBeNull();
@@ -103,8 +126,16 @@ describe("the price text", () => {
   const asked = [{ role: "user" as const, content: "one shirt, left chest" }];
 
   it("shows setup to a company and leaves it out for anyone else", () => {
-    expect(priceText(shirt(10, true))).toBe("Starting price: about $15 to $17.25 each plus a one-time $50 setup, so about $200 to $223 for 10, before tax and any shipping. Our team confirms the final price.");
-    expect(priceText(shirt(1, false))).toBe("Starting price: about $65 to $75 for 1, before tax and any shipping. Our team confirms the final price.");
+    expect(priceText(shirt(10, true))).toBe("Starting price: $20 each plus a one-time $50 logo setup (none on reorders), so $250 for 10, before tax and any shipping. Our team confirms the final price.");
+    expect(priceText(shirt(1, true))).toBe("Starting price: $35 plus a one-time $50 logo setup (none on reorders), so $85 for 1, before tax and any shipping. Our team confirms the final price.");
+    expect(priceText(shirt(1, false))).toBe("Starting price: $50 for 1, before tax and any shipping. Our team confirms the final price.");
+    expect(priceText(shirt(3, false))).toBe("Starting price: $50 for the first and $25 for each one after, so $100 for 3, before tax and any shipping. Our team confirms the final price.");
+  });
+
+  it("charges no setup for text on garments we supply", () => {
+    const polos = { category: "polos" as const, decorationMethod: "embroidery" as const, quantity: 50, requestedDate: null, forCompany: true };
+    expect(estimateQuote({ ...polos, designKind: "text" }, TODAY)).toMatchObject({ setupFee: 0, totalLow: 1150 });
+    expect(estimateQuote({ ...polos, designKind: "logo" }, TODAY)).toMatchObject({ setupFee: 50, totalLow: 1200 });
   });
 
   it("is sent once, then again only when the customer asks or the price changes", () => {

@@ -1,6 +1,8 @@
 import {
+  BUSINESS_SHEET,
   BUSINESS_TIME_ZONE,
   ESTIMATE_RANGE_PERCENT,
+  GIFT_SHEET,
   OWN_ITEM_PRICES,
   OWN_ITEM_RUSH_DAYS,
   QUANTITY_TIERS,
@@ -26,6 +28,10 @@ export type OwnItemKind = (typeof OWN_ITEM_KINDS)[number];
 export const DESIGN_SPOTS = ["left-chest", "large-back", "other-single", "multiple"] as const;
 export type DesignSpot = (typeof DESIGN_SPOTS)[number];
 
+/** text: names, words or numbers typed on a computer, no setup. logo: artwork that needs a setup. */
+export const DESIGN_KINDS = ["text", "logo"] as const;
+export type DesignKind = (typeof DESIGN_KINDS)[number];
+
 export interface EstimateInput {
   category: ProductCategory | null;
   decorationMethod: DecorationMethod | null;
@@ -36,6 +42,8 @@ export interface EstimateInput {
   ownItems?: boolean;
   ownItemKind?: OwnItemKind | null;
   designSpot?: DesignSpot | null;
+  /** Text or a logo. Unknown is priced as a logo, so the starting price is never short. */
+  designKind?: DesignKind | null;
   /** The order is for a company, which sees the setup fee as its own line. */
   forCompany?: boolean | null;
   /** Mixed products and other jobs no rule covers. They get no automatic price. */
@@ -53,6 +61,9 @@ export interface PriceEstimate {
   totalHigh: number;
   /** One-time setup shown as its own line and included in the totals; 0 when there is none or it is inside the price each. */
   setupFee: number;
+  /** Gift sheet only: the first piece costs more than the rest. Null when every piece costs the same. */
+  firstPiece: number | null;
+  eachAfter: number | null;
   rushPercent: number;
   rushLabel: string | null;
 }
@@ -106,25 +117,69 @@ function ownItemEstimate(input: EstimateInput, quantity: number, daysOut: number
 
   if (kind === "sash") {
     const each = OWN_ITEM_PRICES.sash;
-    return {
-      quantity,
-      decorationMethod: "embroidery",
-      suggestedStyle: null,
-      perPieceLow: each,
-      perPieceHigh: each,
-      totalLow: each * quantity,
-      totalHigh: each * quantity,
-      setupFee: 0,
-      rushPercent: 0,
-      rushLabel: null,
-    };
+    return exactEstimate(quantity, each, each * quantity, 0, null);
   }
   if (input.decorationMethod !== "embroidery") return null;
+  if (kind === null || kind === undefined || spot === null || spot === undefined || spot === "multiple") return null;
 
-  let base: number | null = null;
-  if (kind === "shirt" && spot === "left-chest") base = OWN_ITEM_PRICES.shirtLeftChest;
-  if ((kind === "shirt" || kind === "sweatshirt") && spot === "large-back") base = OWN_ITEM_PRICES.largeBack;
-  return base === null ? null : withSetup(base, quantity, "embroidery", input.forCompany === true, null, undefined);
+  const forCompany = input.forCompany === true;
+  const logo = input.designKind !== "text";
+  if (spot === "large-back") {
+    if (kind !== "shirt" && kind !== "sweatshirt") return null;
+    return withSetup(OWN_ITEM_PRICES.largeBack, quantity, "embroidery", forCompany, logo, null, undefined);
+  }
+  return sheetEstimate(quantity, forCompany, logo);
+}
+
+/** Embroidery per piece on the small-business sheet. */
+export function businessEach(quantity: number): number {
+  let each = BUSINESS_SHEET[0]?.each ?? 0;
+  for (const step of BUSINESS_SHEET) if (quantity >= step.minQuantity) each = step.each;
+  return each;
+}
+
+/**
+ * One small design on items the customer brings. A company gets the business sheet with setup as its own
+ * line. Anyone else gets the gift sheet, or the business sheet with the setup inside the price when that
+ * comes to less, so a gift never costs more than the same job for a business.
+ */
+function sheetEstimate(quantity: number, forCompany: boolean, logo: boolean): PriceEstimate {
+  const each = businessEach(quantity);
+  const setup = logo ? SETUP_FEE : 0;
+  if (forCompany) return exactEstimate(quantity, each, each * quantity + setup, setup, null);
+
+  const gift = logo ? GIFT_SHEET.logo : GIFT_SHEET.text;
+  const giftTotal = gift.first + gift.eachAfter * (quantity - 1);
+  if (giftTotal <= each * quantity + setup) {
+    const split = quantity > 1 && gift.first !== gift.eachAfter ? gift : null;
+    return exactEstimate(quantity, quantity === 1 ? gift.first : upToQuarter(giftTotal / quantity), giftTotal, 0, split);
+  }
+  const perPiece = upToQuarter(each + setup / quantity);
+  return exactEstimate(quantity, perPiece, perPiece * quantity, 0, null);
+}
+
+/** A sheet price: one number, not a range. */
+function exactEstimate(
+  quantity: number,
+  perPiece: number,
+  total: number,
+  setupFee: number,
+  split: { first: number; eachAfter: number } | null,
+): PriceEstimate {
+  return {
+    quantity,
+    decorationMethod: "embroidery",
+    suggestedStyle: null,
+    perPieceLow: perPiece,
+    perPieceHigh: perPiece,
+    totalLow: total,
+    totalHigh: total,
+    setupFee,
+    firstPiece: split?.first ?? null,
+    eachAfter: split?.eachAfter ?? null,
+    rushPercent: 0,
+    rushLabel: null,
+  };
 }
 
 function garmentEstimate(input: EstimateInput, quantity: number, daysOut: number | null): PriceEstimate | null {
@@ -142,20 +197,21 @@ function garmentEstimate(input: EstimateInput, quantity: number, daysOut: number
   if (base === undefined) return null;
 
   const rush = daysOut === null || daysOut < 0 ? undefined : RUSH_SURCHARGES.find((tier) => daysOut <= tier.maxDaysOut);
-  return withSetup(base, quantity, method, input.forCompany === true, rates.suggestedStyle, rush);
+  return withSetup(base, quantity, method, input.forCompany === true, input.designKind !== "text", rates.suggestedStyle, rush);
 }
 
-/** Adds rush and setup: setup as its own line for a company, inside the price each for anyone else. */
+/** Adds rush and, for a logo, setup: as its own line for a company, inside the price each for anyone else. */
 function withSetup(
   base: number,
   quantity: number,
   method: DecorationMethod,
   forCompany: boolean,
+  logo: boolean,
   suggestedStyle: string | null,
   rush: { percent: number; label: string } | undefined,
 ): PriceEstimate {
   const rushPercent = rush?.percent ?? 0;
-  const setup = method === "embroidery" ? SETUP_FEE : 0;
+  const setup = method === "embroidery" && logo ? SETUP_FEE : 0;
   const setupFee = forCompany ? setup : 0;
   const decorated = roundToQuarter(base * (1 + rushPercent / 100));
   const perPieceLow = forCompany ? decorated : upToQuarter(decorated + setup / quantity);
@@ -169,6 +225,8 @@ function withSetup(
     totalLow: perPieceLow * quantity + setupFee,
     totalHigh: perPieceHigh * quantity + setupFee,
     setupFee,
+    firstPiece: null,
+    eachAfter: null,
     rushPercent,
     rushLabel: rush?.label ?? null,
   };
@@ -192,10 +250,15 @@ export function priceText(estimate: PriceEstimate): string {
   const totalHigh = Math.round(estimate.totalHigh);
   const each = range(estimate.perPieceLow, estimate.perPieceHigh);
   const total = range(totalLow, totalHigh);
+  const setup = `a one-time ${dollars(estimate.setupFee)} logo setup (none on reorders)`;
   const price =
     estimate.setupFee > 0
-      ? `${each} each plus a one-time ${dollars(estimate.setupFee)} setup, so ${total} for ${quantity}`
-      : quantity === 1
+      ? quantity === 1
+        ? `${each} plus ${setup}, so ${total} for 1`
+        : `${each} each plus ${setup}, so ${total} for ${quantity}`
+      : estimate.firstPiece !== null && estimate.eachAfter !== null
+        ? `${dollars(estimate.firstPiece)} for the first and ${dollars(estimate.eachAfter)} for each one after, so ${total} for ${quantity}`
+        : quantity === 1
         ? `${total} for 1`
         : `${each} each, so ${total} for ${quantity}`;
   const garment = estimate.suggestedStyle === null ? "" : `, using the ${estimate.suggestedStyle}`;

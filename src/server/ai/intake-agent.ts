@@ -5,7 +5,7 @@ import { z } from "zod";
 import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
 import { PRODUCTS, PRODUCT_KEYS } from "@/config/products";
 import { readTextUsage } from "@/domain/api-cost";
-import { DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignSpot, type OwnItemKind } from "@/domain/pricing";
+import { DESIGN_KINDS, DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignKind, type DesignSpot, type OwnItemKind } from "@/domain/pricing";
 import { MAX_MOCKUP_ITEMS, type MockupItem } from "@/domain/text-mockups";
 import {
   ARTWORK_STATUSES,
@@ -72,6 +72,7 @@ export interface IntakeTurnResult {
   /** The next four only choose a price rule. Code in src/domain/pricing.ts does the pricing. */
   ownItemKind: OwnItemKind | null;
   designSpot: DesignSpot | null;
+  designKind: DesignKind | null;
   forCompany: boolean | null;
   needsPersonPrice: boolean;
   /** The items in the order, for product pictures and mockups by text. */
@@ -104,9 +105,10 @@ function smsRules(context: IntakeContext): string[] {
 
 /** How to fill the fields that choose a price rule. The same for the website and texts. */
 const PRICE_RULE_FIELDS = [
-  "Fill these four from what the customer said; they are for the shop only, so never mention them.",
+  "Fill these from what the customer said; they are for the shop only, so never mention them.",
   "ownItemKind, only when the customer brings their own items: sash for a sash or stole; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; other for anything else, including jackets, bags, hats, aprons, blankets and jeans.",
   "designSpot: left-chest for one small logo or name on the chest; large-back for one large design on the back; other-single for one design anywhere else, such as the front of a hat; multiple for more than one spot on the same item. Null until they say where it goes.",
+  "designKind: text when the design is only names, words, initials or numbers; logo for a logo, picture, drawing or any other artwork. Null until you know.",
   "forCompany: true when the order is for a business, team or organization, false when it is personal or a gift, null when you can't tell. Do not ask just to fill this in.",
   "needsPersonPrice: true when the order mixes different kinds of products (such as shirts and hats), mixes their own items with ones we supply, is for crewneck sweatshirts we supply, or uses a famous brand, team or character's artwork. Otherwise false.",
 ].join(" ");
@@ -183,6 +185,7 @@ const BRIEF_KEYS = [
   "specialRequirements",
   "ownItemKind",
   "designSpot",
+  "designKind",
   "forCompany",
   "needsPersonPrice",
   "mockups",
@@ -215,6 +218,7 @@ const JSON_SCHEMA = {
         specialRequirements: nullableString,
         ownItemKind: { anyOf: [{ type: "string", enum: [...OWN_ITEM_KINDS] }, { type: "null" }] },
         designSpot: { anyOf: [{ type: "string", enum: [...DESIGN_SPOTS] }, { type: "null" }] },
+        designKind: { anyOf: [{ type: "string", enum: [...DESIGN_KINDS] }, { type: "null" }] },
         forCompany: { anyOf: [{ type: "boolean" }, { type: "null" }] },
         needsPersonPrice: { type: "boolean" },
         mockups: {
@@ -264,6 +268,8 @@ const responseSchema = z.object({
     specialRequirements: z.string().nullable(),
     ownItemKind: z.string().nullable(),
     designSpot: z.string().nullable(),
+    // Optional, so a reply without it still works: the price is then worked out as for a logo.
+    designKind: z.string().nullish(),
     forCompany: z.boolean().nullable(),
     needsPersonPrice: z.boolean(),
     mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), product: z.string().nullable(), changed: z.boolean() })),
@@ -440,6 +446,7 @@ export async function runIntakeTurn(
     sizeBreakdown: cleanText(parsed.data.brief.sizeBreakdown, 200),
     ownItemKind: oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS),
     designSpot: oneOf(parsed.data.brief.designSpot, DESIGN_SPOTS),
+    designKind: oneOf(parsed.data.brief.designKind ?? null, DESIGN_KINDS),
     forCompany: parsed.data.brief.forCompany,
     needsPersonPrice: parsed.data.brief.needsPersonPrice,
     mockupItems: parsed.data.brief.mockups.flatMap((item) => {

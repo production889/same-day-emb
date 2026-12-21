@@ -59,10 +59,36 @@ export const RATE_CARD: Record<Exclude<ProductCategory, "other">, CategoryRates>
 };
 
 /**
- * One-time embroidery setup, at any quantity. Set by the owner (2026-12-18). A company sees it as its own
- * line. Anyone else gets one price with the setup already in it.
+ * One-time embroidery setup, at any quantity. Set by the owner (2026-12-18). Charged only for a logo or
+ * artwork that has to be digitized; names, words and numbers typed on a computer have no setup (owner,
+ * 2026-12-21). A company sees it as its own line. Anyone else gets one price with the setup already in it.
  */
 export const SETUP_FEE = 50;
+
+/**
+ * The two embroidery-only price sheets for items the customer brings, one small design (up to left-chest
+ * size). Set by the owner (2026-12-21), worked out from what the shop charged in person 2024 to 2026.
+ *
+ * Personalized gift: one all-in price, never a setup line. A logo's first piece carries the setup.
+ */
+export const GIFT_SHEET = {
+  text: { first: 25, eachAfter: 20 },
+  logo: { first: 50, eachAfter: 25 },
+} as const;
+
+/**
+ * Small business: embroidery per piece by quantity, plus SETUP_FEE once for a logo (none for text).
+ * Each step applies from its minimum quantity up.
+ */
+export const BUSINESS_SHEET: ReadonlyArray<{ minQuantity: number; each: number }> = [
+  { minQuantity: 1, each: 35 },
+  { minQuantity: 2, each: 25 },
+  { minQuantity: 5, each: 20 },
+  { minQuantity: 12, each: 12 },
+  { minQuantity: 24, each: 10 },
+  { minQuantity: 48, each: 8 },
+  { minQuantity: 144, each: 7 },
+];
 
 /**
  * Embroidery on items the customer brings, per piece. Set by the owner (2026-12-18). There is no price here
@@ -71,7 +97,7 @@ export const SETUP_FEE = 50;
 export const OWN_ITEM_PRICES = {
   /** A sash or stole: one flat price, never a setup fee. */
   sash: 40,
-  /** One left-chest logo on a shirt or polo, plus the setup fee. */
+  /** One left-chest logo on a shirt or polo, plus the setup fee. Used by order-pricing; the chat uses the sheets above. */
   shirtLeftChest: 15,
   /** One large back design, about 10 inches wide, on a shirt or sweatshirt, plus the setup fee. */
   largeBack: 55,

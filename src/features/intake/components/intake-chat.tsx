@@ -646,8 +646,9 @@ export function IntakeChat() {
           <section aria-label="Starting estimate" className={`${panelClass} bg-ink/60`}>
             <p className="text-xs font-semibold tracking-[0.08em] uppercase">Starting estimate</p>
             <p className="mt-1 text-xl font-semibold">
-              {dollars.format(estimate.perPieceLow)}
-              {estimate.perPieceHigh > estimate.perPieceLow ? ` to ${dollars.format(estimate.perPieceHigh)}` : ""} each
+              {estimate.firstPiece !== null && estimate.eachAfter !== null
+                ? `${dollars.format(estimate.firstPiece)} for the first, ${dollars.format(estimate.eachAfter)} each after`
+                : `${dollars.format(estimate.perPieceLow)}${estimate.perPieceHigh > estimate.perPieceLow ? ` to ${dollars.format(estimate.perPieceHigh)}` : ""} each`}
             </p>
             <p className="mt-1 text-sm text-slate">
               About {wholeDollars.format(estimate.totalLow)}
@@ -658,7 +659,7 @@ export function IntakeChat() {
                 ? " on the items you bring."
                 : `. Suggested garment: ${estimate.suggestedStyle}.`}
               {estimate.setupFee > 0
-                ? ` Includes a one-time ${wholeDollars.format(estimate.setupFee)} setup fee.`
+                ? ` Includes a one-time ${wholeDollars.format(estimate.setupFee)} logo setup fee, not charged again on reorders.`
                 : ""}
               {estimate.rushLabel ? ` ${estimate.rushLabel} pricing (+${estimate.rushPercent}%) is included.` : ""}
             </p>
