@@ -161,6 +161,11 @@ describe("items we supply", () => {
     expect(polos(3, "logo")).toMatchObject({ perPieceLow: 46.75, totalLow: 140.25, firstPiece: null });
   });
 
+  it("texts the starting price the functional test expects for 50 supplied polos", () => {
+    const estimate = estimateQuote({ category: "polos", decorationMethod: "embroidery", quantity: 50, requestedDate: null, designKind: "logo" }, TODAY)!;
+    expect(priceText(estimate)).toContain("Starting price: about $24.50 to $28.25 each, so about $1,225 to $1,413 for 50");
+  });
+
   it("keeps the rate card for DTF", () => {
     expect(estimateQuote({ category: "tshirts", decorationMethod: "dtf", quantity: 13, requestedDate: null }, TODAY)?.perPieceLow).toBe(18);
   });
