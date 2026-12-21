@@ -59,6 +59,35 @@ export const RATE_CARD: Record<Exclude<ProductCategory, "other">, CategoryRates>
 };
 
 /**
+ * Embroidery on garments we supply: the garment's cost plus GARMENT_MARKUP_PERCENT, plus a flat amount per
+ * piece by quantity, for one left-chest or hat-front logo. From 12 pieces up the flat amounts are what the
+ * owner charged above cost in 2025-2026 (DecoNetwork export, 608 orders); the 1, 2-4 and 5-11 steps and the
+ * markup were raised at the owner's choice (2026-12-21). Logo setup works as for every order (SETUP_FEE).
+ */
+export const GARMENT_MARKUP_PERCENT = 15;
+export const SUPPLIED_EMBROIDERY_SHEET: ReadonlyArray<{ minQuantity: number; each: number }> = [
+  { minQuantity: 1, each: 20 },
+  { minQuantity: 2, each: 16 },
+  { minQuantity: 5, each: 14 },
+  { minQuantity: 12, each: 12 },
+  { minQuantity: 24, each: 10.5 },
+  { minQuantity: 48, each: 9.5 },
+  { minQuantity: 144, each: 7.75 },
+];
+
+/**
+ * What the suggested style in RATE_CARD costs the shop from SanMar or S&S, per piece, as the owner last paid
+ * (DecoNetwork export, 2026). UPDATE when supplier prices change. A category without a cost keeps the rate card.
+ */
+export const GARMENT_COSTS: Partial<Record<Exclude<ProductCategory, "other">, number>> = {
+  tshirts: 3.74, // Gildan 5000
+  "performance-tees": 5.13, // Sport-Tek ST350
+  polos: 12.04, // Port Authority K500
+  hats: 6.75, // Richardson 112
+  hoodies: 14.76, // Gildan 18500
+};
+
+/**
  * One-time embroidery setup, at any quantity. Set by the owner (2026-12-18). Charged only for a logo or
  * artwork that has to be digitized; names, words and numbers typed on a computer have no setup (owner,
  * 2026-12-21). A company sees it as its own line. Anyone else gets one price with the setup already in it.

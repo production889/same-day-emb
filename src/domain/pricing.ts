@@ -2,6 +2,8 @@ import {
   BUSINESS_SHEET,
   BUSINESS_TIME_ZONE,
   ESTIMATE_RANGE_PERCENT,
+  GARMENT_COSTS,
+  GARMENT_MARKUP_PERCENT,
   GIFT_SHEET,
   OWN_ITEM_PRICES,
   JACKET_BACK_SHEET,
@@ -10,6 +12,7 @@ import {
   RATE_CARD,
   RUSH_SURCHARGES,
   SETUP_FEE,
+  SUPPLIED_EMBROIDERY_SHEET,
   type ProductCategory,
 } from "@/config/pricing";
 import type { DecorationMethod } from "@/domain/project";
@@ -160,6 +163,13 @@ function ownItemEstimate(input: EstimateInput, quantity: number, rushPercent: nu
   return sheetEstimate(quantity, forCompany, setup, rushed, rushPercent);
 }
 
+/** Price each for a garment we supply with one logo: cost plus markup, plus the flat amount for the quantity. */
+export function suppliedEach(category: Exclude<ProductCategory, "other">, quantity: number): number | null {
+  const cost = GARMENT_COSTS[category];
+  if (cost === undefined) return null;
+  return Math.ceil((cost * (1 + GARMENT_MARKUP_PERCENT / 100) + stepPrice(SUPPLIED_EMBROIDERY_SHEET, quantity)) * 2 - 1e-9) / 2;
+}
+
 /** Embroidery per piece on the small-business sheet. */
 export function businessEach(quantity: number): number {
   return stepPrice(BUSINESS_SHEET, quantity);
@@ -233,8 +243,8 @@ function garmentEstimate(input: EstimateInput, quantity: number, daysOut: number
   const method = input.decorationMethod ?? (category === "hats" ? "embroidery" : null);
   if (method === null) return null;
 
-  const base = rates[method]?.[tierIndex(quantity)];
-  if (base === undefined) return null;
+  const base = method === "embroidery" ? (suppliedEach(category, quantity) ?? rates.embroidery?.[tierIndex(quantity)]) : rates[method]?.[tierIndex(quantity)];
+  if (base === undefined || base === null) return null;
 
   const rush = daysOut === null || daysOut < 0 ? undefined : RUSH_SURCHARGES.find((tier) => daysOut <= tier.maxDaysOut);
   return withSetup(base, quantity, method, input.forCompany === true, input.designKind !== "text", rates.suggestedStyle, rush);
