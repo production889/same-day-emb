@@ -3,7 +3,19 @@ import { describe, expect, it } from "vitest";
 import type { QuoteRow } from "@/server/db";
 import { ownChrome } from "@/components/layout/hide-on-home";
 
-import { applyQueue, dueState, isFiltered, matchesSearch, missingDetails, nextStep, quoteChecklist, quoteKeys, readQueueQuery } from "./quote-queue";
+import {
+  applyQueue,
+  dueState,
+  isFiltered,
+  listPrice,
+  listPriceValue,
+  matchesSearch,
+  missingDetails,
+  nextStep,
+  quoteChecklist,
+  quoteKeys,
+  readQueueQuery,
+} from "./quote-queue";
 
 const TODAY = "2026-12-21";
 
@@ -134,6 +146,35 @@ describe("search, filter and sort", () => {
   it("ignores unknown options and trims the search", () => {
     expect(readQueueQuery({ q: "  x  ", sort: "drop table", due: "?" })).toEqual({ q: "x", sort: "updated", due: "any" });
     expect(isFiltered(readQueueQuery({}))).toBe(false);
+  });
+});
+
+describe("list price", () => {
+  it("shows the approved price first, then Jr's draft while awaiting approval, then the starting estimate", () => {
+    expect(listPrice(quote({ final_total: 380, total_low: 300, total_high: 350 }), 500)).toEqual({ kind: "approved", total: 380 });
+    expect(listPrice(quote({ total_low: 674, total_high: 770 }), 508)).toEqual({ kind: "draft", total: 508 });
+    expect(listPrice(quote({ status: "approved", final_total: null, total_low: 674, total_high: 770 }), 508)).toEqual({ kind: "estimate", low: 674, high: 770 });
+    // A draft is only shown while the quote waits for the owner.
+    expect(listPrice(quote({ status: "in-progress" }), 200)).toEqual({ kind: "none" });
+    expect(listPrice(quote({ total_low: null, total_high: null }), null)).toEqual({ kind: "none" });
+  });
+
+  it("sorts by the same number it shows", () => {
+    expect(listPriceValue({ kind: "draft", total: 508 })).toBe(508);
+    expect(listPriceValue({ kind: "estimate", low: 674, high: 770 })).toBe(770);
+    expect(listPriceValue({ kind: "estimate", low: 674, high: null })).toBe(674);
+    expect(listPriceValue({ kind: "none" })).toBeNull();
+
+    const rows = [
+      quote({ id: "d0000000-0000-4000-8000-000000000000", customer_name: "Draft Only", total_low: null, total_high: null }),
+      quote({ id: "e0000000-0000-4000-8000-000000000000", customer_name: "Estimate", total_low: 674, total_high: 770 }),
+      quote({ id: "f0000000-0000-4000-8000-000000000000", customer_name: "Nothing", total_low: null, total_high: null }),
+    ];
+    const drafts: Record<string, number> = { "Draft Only": 1200 };
+    const keys = (row: QuoteRow) => quoteKeys(row, drafts[row.customer_name ?? ""] ?? null);
+    expect(applyQueue(rows, keys, readQueueQuery({ sort: "value" }), TODAY).map((row) => row.customer_name)).toEqual(["Draft Only", "Estimate", "Nothing"]);
+    // Without the draft, the same quote has no value and sorts last, as it would show "No estimate".
+    expect(applyQueue(rows, (row) => quoteKeys(row), readQueueQuery({ sort: "value" }), TODAY).map((row) => row.customer_name)).toEqual(["Estimate", "Draft Only", "Nothing"]);
   });
 });
 

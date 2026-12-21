@@ -8,6 +8,7 @@ import { countQuotesByStatus } from "@/server/db";
 import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { signOutAction } from "./actions";
+import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
 export type AdminSection = "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review";
@@ -121,30 +122,34 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
         </div>
       </aside>
 
-      {/* Narrow screens: a bar with a menu that opens over the page. */}
-      <div className="sticky top-0 z-30 border-b border-line bg-ink/95 backdrop-blur print:hidden lg:hidden">
-        <details className="group">
-          <summary className="flex h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 [&::-webkit-details-marker]:hidden">
-            <span className="flex items-center gap-2.5">
-              <LogoMark className="h-6" />
-              <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
-            </span>
-            <span className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-medium">
-              <Menu aria-hidden="true" className="size-4" />
-              <span className="group-open:hidden">Menu</span>
-              <span className="hidden group-open:inline">Close</span>
-            </span>
-          </summary>
-          <div className="flex flex-col gap-4 border-t border-line px-3 pt-3 pb-4">
+      {/* Narrow screens: a bar with a menu that opens over the page, above the floating sound button (z-40). */}
+      <div className="sticky top-0 z-[45] border-b border-line bg-ink/95 backdrop-blur print:hidden lg:hidden">
+        <MobileMenu
+          summary={
+            <>
+              <span className="flex items-center gap-2.5">
+                <LogoMark className="h-6" />
+                <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
+              </span>
+              <span className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-medium">
+                <Menu aria-hidden="true" className="size-4" />
+                <span className="group-open:hidden">Menu</span>
+                <span className="hidden group-open:inline">Close</span>
+              </span>
+            </>
+          }
+        >
+          <div className="flex flex-col gap-4 px-3 pt-3 pb-4">
             <nav aria-label="Back office sections">
               <NavList items={items} active={active} />
             </nav>
             {user ? <SignedIn user={user} /> : null}
           </div>
-        </details>
+        </MobileMenu>
       </div>
 
-      <div id="admin-content" className="min-w-0 pb-20 print:pb-0">
+      {/* tabIndex -1 so the skip link moves focus here, not only the scroll position. */}
+      <div id="admin-content" tabIndex={-1} className="min-w-0 pb-20 outline-none print:pb-0">
         {children}
       </div>
     </div>

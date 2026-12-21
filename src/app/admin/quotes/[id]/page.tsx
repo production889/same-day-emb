@@ -210,18 +210,17 @@ export default async function AdminQuotePage({
             <h2 id="next-heading" className="text-sm font-semibold">
               Next {checklist.length === 1 ? "step" : "steps"}
             </h2>
-            <ol className="mt-2 flex flex-col gap-1.5 text-sm">
-              {checklist.map((item, index) => (
-                <li key={item.text} className="flex gap-2.5">
-                  <span aria-hidden="true" className="text-slate tabular-nums">
-                    {index + 1}.
-                  </span>
+            {/* A plain list, so its order isn't confused with the numbered sections below. */}
+            <ul className="mt-2 flex flex-col gap-1.5 text-sm">
+              {checklist.map((item) => (
+                <li key={item.text} className="flex items-start gap-2.5">
+                  <span aria-hidden="true" className="mt-[0.45rem] size-1.5 shrink-0 rounded-full bg-slate" />
                   <a href={`#${item.anchor}`} className="underline decoration-line-strong underline-offset-4 hover:decoration-foreground">
                     {item.text}
                   </a>
                 </li>
               ))}
-            </ol>
+            </ul>
           </section>
         ) : null}
 

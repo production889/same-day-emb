@@ -5,6 +5,7 @@ import { QUOTE_STATUSES, type QuoteStatus } from "@/server/db";
 import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { STATUS_LABELS } from "./format";
+import { ScrollTabs } from "./scroll-tabs";
 
 /**
  * The status filters of the Quotes queue, with counts. "For you" is the conversations the signed-in person
@@ -18,7 +19,7 @@ export async function QuoteStatusTabs({ active, counts }: { active: QuoteStatus 
     ...QUOTE_STATUSES.map((status) => ({ key: status, href: `/admin?status=${status}`, label: STATUS_LABELS[status], count: counts[status] })),
   ];
   return (
-    <nav aria-label="Quote status" className="-mx-5 mt-6 overflow-x-auto border-b border-line px-5 md:mx-0 md:px-0">
+    <ScrollTabs label="Quote status">
       <ul className="flex min-w-max gap-1">
         {tabs.map((tab) => {
           const current = tab.key === active;
@@ -40,6 +41,6 @@ export async function QuoteStatusTabs({ active, counts }: { active: QuoteStatus 
           );
         })}
       </ul>
-    </nav>
+    </ScrollTabs>
   );
 }

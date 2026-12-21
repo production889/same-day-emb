@@ -205,8 +205,39 @@ export function applyQueue<T>(entries: readonly T[], keysOf: (entry: T) => Queue
   return [...kept].sort(compare);
 }
 
-/** The queue keys of a quote row. */
-export function quoteKeys(quote: QuoteRow): QueueKeys {
+/** The price a queue row shows, and sorts by. */
+export type ListPrice =
+  | { kind: "approved"; total: number }
+  | { kind: "draft"; total: number }
+  | { kind: "estimate"; low: number; high: number | null }
+  | { kind: "none" };
+
+/**
+ * The approved price when there is one. Before approval, the assistant's draft total (it only fills in the
+ * approval form; nothing reaches the customer), else the starting estimate the customer saw.
+ */
+export function listPrice(quote: Pick<QuoteRow, "status" | "final_total" | "total_low" | "total_high">, draftTotal: number | null): ListPrice {
+  if (quote.final_total !== null) return { kind: "approved", total: quote.final_total };
+  if (quote.status === "awaiting-approval" && draftTotal !== null) return { kind: "draft", total: draftTotal };
+  if (quote.total_low !== null) return { kind: "estimate", low: quote.total_low, high: quote.total_high };
+  return { kind: "none" };
+}
+
+/** The number "Highest value" sorts by: the shown total, or the top of the shown estimate. */
+export function listPriceValue(price: ListPrice): number | null {
+  switch (price.kind) {
+    case "approved":
+    case "draft":
+      return price.total;
+    case "estimate":
+      return price.high ?? price.low;
+    default:
+      return null;
+  }
+}
+
+/** The queue keys of a quote row. `draftTotal` is the assistant's draft total, if it priced the quote. */
+export function quoteKeys(quote: QuoteRow, draftTotal: number | null = null): QueueKeys {
   return {
     searchText: [
       quote.customer_name,
@@ -223,7 +254,7 @@ export function quoteKeys(quote: QuoteRow): QueueKeys {
     updatedAt: quote.updated_at,
     createdAt: quote.created_at,
     due: quote.requested_date,
-    value: quote.final_total ?? quote.total_high ?? quote.total_low,
+    value: listPriceValue(listPrice(quote, draftTotal)),
   };
 }
 

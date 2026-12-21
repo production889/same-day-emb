@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Bell, BellOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { Alerts } from "./inbox/alerts/route";
@@ -115,12 +116,14 @@ export function TagAlerts() {
           </Link>
         ) : null}
       </div>
+      {/* Below lg (where the phone menu bar is) it is a small round icon, so it covers less of the page; the words stay for screen readers. */}
       <button
         type="button"
         onClick={() => void toggleSound()}
-        className={`rounded-full border bg-raised font-semibold ${sound === "on" ? "h-9 border-line-strong px-3.5 text-xs text-slate hover:text-foreground" : "h-11 border-notice px-5 text-sm text-notice"}`}
+        className={`flex items-center justify-center gap-2 rounded-full border bg-raised font-semibold max-lg:size-11 max-lg:p-0 ${sound === "on" ? "h-9 border-line-strong px-3.5 text-xs text-slate hover:text-foreground" : "h-11 border-notice px-5 text-sm text-notice"}`}
       >
-        {sound === "on" ? "Sound is on" : sound === "waiting" ? "Click to turn the sound back on" : "Turn on sound"}
+        {sound === "on" ? <Bell aria-hidden="true" className="size-4 lg:hidden" /> : <BellOff aria-hidden="true" className="size-4 lg:hidden" />}
+        <span className="max-lg:sr-only">{sound === "on" ? "Sound is on" : sound === "waiting" ? "Click to turn the sound back on" : "Turn on sound"}</span>
       </button>
     </aside>
   );

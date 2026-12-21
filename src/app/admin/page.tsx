@@ -27,6 +27,7 @@ import {
   applyQueue,
   isFiltered,
   nextStep,
+  listPrice,
   quoteKeys,
   readQueueQuery,
   type QueueKeys,
@@ -98,7 +99,10 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
     ...quotes.map((quote) => ({ kind: "quote" as const, quote, at: status === "paid" ? (quote.paid_at ?? quote.updated_at) : quote.updated_at })),
     ...paidInvoices.map((invoice) => ({ kind: "invoice" as const, invoice, at: invoice.paid_at ?? invoice.updated_at })),
   ];
-  const keysOf = (entry: Entry): QueueKeys => (entry.kind === "quote" ? { ...quoteKeys(entry.quote), updatedAt: entry.at } : invoiceKeys(entry.invoice, entry.at));
+  // Jr's draft total only fills in the approval form. The list shows it, and sorts by it, so the owner sees what to check.
+  const draftTotals = new Map(quotes.map((quote) => [quote.id, agentPrice(quote)?.total ?? null]));
+  const draftOf = (quote: QuoteRow) => draftTotals.get(quote.id) ?? null;
+  const keysOf = (entry: Entry): QueueKeys => (entry.kind === "quote" ? { ...quoteKeys(entry.quote, draftOf(entry.quote)), updatedAt: entry.at } : invoiceKeys(entry.invoice, entry.at));
   const shown = applyQueue(entries, keysOf, query, today);
   const filtered = isFiltered(query);
   const statusLabel = STATUS_LABELS[status].toLowerCase();
@@ -108,9 +112,9 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
     <>
         <QuoteStatusTabs active={status} counts={counts} />
 
-        <form method="get" action="/admin" role="search" aria-label="Search and sort quotes" className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        <form method="get" action="/admin" role="search" aria-label="Search and sort quotes" className="mt-5 grid grid-cols-2 gap-3 sm:flex sm:flex-row sm:flex-wrap sm:items-end">
           <input type="hidden" name="status" value={status} />
-          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm text-slate sm:min-w-[16rem]">
+          <label className="col-span-2 flex min-w-0 flex-1 flex-col gap-1.5 text-sm text-slate sm:min-w-[16rem]">
             Search
             <span className="relative">
               <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate" />
@@ -125,7 +129,7 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
               />
             </span>
           </label>
-          <label className="flex flex-col gap-1.5 text-sm text-slate">
+          <label className="flex min-w-0 flex-col gap-1.5 text-sm text-slate">
             Due date
             <select name="due" defaultValue={query.due} className={selectClass}>
               {DUE_FILTERS.map((due) => (
@@ -135,7 +139,7 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1.5 text-sm text-slate">
+          <label className="flex min-w-0 flex-col gap-1.5 text-sm text-slate">
             Sort by
             <select name="sort" defaultValue={query.sort} className={selectClass}>
               {SORTS.map((sort) => (
@@ -145,7 +149,7 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
               ))}
             </select>
           </label>
-          <div className="flex gap-2">
+          <div className="col-span-2 flex gap-2">
             <button type="submit" className={buttonVariants({ variant: "secondary", size: "md" })}>
               Apply
             </button>
@@ -177,7 +181,7 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
               entry.kind === "invoice" ? (
                 <InvoiceItem key={`invoice-${entry.invoice.id}`} invoice={entry.invoice} today={today} />
               ) : (
-                <QuoteItem key={entry.quote.id} quote={entry.quote} today={today} paymentLinks={paymentLinks} />
+                <QuoteItem key={entry.quote.id} quote={entry.quote} draftTotal={draftOf(entry.quote)} today={today} paymentLinks={paymentLinks} />
               ),
             )}
           </ul>
@@ -188,12 +192,11 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
 
 const ROW = "grid gap-x-6 gap-y-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_9.5rem_9rem] xl:grid-cols-[minmax(0,1fr)_10rem_10rem_13rem] md:items-start";
 
-function QuoteItem({ quote, today, paymentLinks }: { quote: QuoteRow; today: string; paymentLinks: boolean }) {
+function QuoteItem({ quote, draftTotal, today, paymentLinks }: { quote: QuoteRow; draftTotal: number | null; today: string; paymentLinks: boolean }) {
   const href = `/admin/quotes/${quote.id}`;
   const step = nextStep(quote, paymentLinks);
   const contact = [quote.customer_email, quote.customer_phone].filter(Boolean).join(" · ");
-  // Jr's price only fills in the approval form; it is shown here so the owner can see what to check.
-  const assistantTotal = quote.status === "awaiting-approval" ? (agentPrice(quote)?.total ?? null) : null;
+  const price = listPrice(quote, draftTotal);
   return (
     <li className={ROW}>
       <div className="min-w-0">
@@ -214,20 +217,15 @@ function QuoteItem({ quote, today, paymentLinks }: { quote: QuoteRow; today: str
       </div>
       <div className="text-sm">
         <p className="text-xs text-slate md:sr-only">Price</p>
-        {quote.final_total !== null ? (
+        {price.kind === "approved" || price.kind === "draft" ? (
           <>
-            <p className="font-medium tabular-nums">{money(quote.final_total)}</p>
-            <p className="text-xs text-slate">Approved price</p>
+            <p className="font-medium tabular-nums">{money(price.total)}</p>
+            <p className="text-xs text-slate">{price.kind === "approved" ? "Approved price" : "Jr's draft, before tax"}</p>
           </>
-        ) : assistantTotal !== null ? (
-          <>
-            <p className="font-medium tabular-nums">{money(assistantTotal)}</p>
-            <p className="text-xs text-slate">Jr&apos;s draft, before tax</p>
-          </>
-        ) : quote.total_low !== null ? (
+        ) : price.kind === "estimate" ? (
           <>
             <p className="font-medium tabular-nums">
-              {money(quote.total_low)}–{money(quote.total_high)}
+              {money(price.low)}–{money(price.high)}
             </p>
             <p className="text-xs text-slate">Starting estimate</p>
           </>
@@ -244,7 +242,8 @@ function QuoteItem({ quote, today, paymentLinks }: { quote: QuoteRow; today: str
         ) : (
           <span />
         )}
-        <Link href={href} className={buttonVariants({ variant: "outline", size: "sm" })} aria-label={`${quote.status === "awaiting-approval" ? "Review" : "Open"} ${jobTitle(quote)}`}>
+        {/* The title above is the same link, so this one is for the mouse and touch only: one keyboard stop per row. */}
+        <Link href={href} tabIndex={-1} aria-hidden="true" className={buttonVariants({ variant: "outline", size: "sm" })}>
           {quote.status === "awaiting-approval" ? "Review" : "Open"}
         </Link>
       </div>
