@@ -5,6 +5,7 @@ import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { currentUser, type CurrentUser } from "@/server/auth";
 import { countQuotesByStatus } from "@/server/db";
+import { countUnansweredTexts } from "@/server/sms-db";
 import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { signOutAction } from "./actions";
@@ -29,12 +30,12 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
   if (user.role === "production") {
     return [{ section: "inbox", href: "/admin/inbox", label: "For you", icon: Inbox, count: waiting, countLabel: "conversations waiting" }];
   }
-  const counts = await countQuotesByStatus();
+  const [counts, unanswered] = await Promise.all([countQuotesByStatus(), countUnansweredTexts()]);
   const items: NavItem[] = [
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
-    { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: null },
+    { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
     { section: "pricing", href: "/admin/pricing", label: "Pricing", icon: Tags, count: null },
   ];

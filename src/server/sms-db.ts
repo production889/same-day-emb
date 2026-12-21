@@ -240,6 +240,26 @@ export async function markThreadRead(phone: string): Promise<void> {
   await (await pool()).query("UPDATE sms_messages SET read_at = now() WHERE phone = $1 AND direction = 'in' AND read_at IS NULL", [phone]);
 }
 
+/**
+ * Conversations where the customer wrote last and nobody has answered. A text that failed to send is not an
+ * answer. Left out: numbers that replied STOP, and texts the AI is handling. The AI gets ten minutes: after
+ * that something went wrong, and the customer is waiting on a person.
+ */
+export async function countUnansweredTexts(): Promise<number> {
+  const result = await (await pool()).query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM (
+       SELECT DISTINCT ON (phone) phone, direction, created_at FROM sms_messages
+        WHERE direction = 'in' OR status IS DISTINCT FROM 'failed' ORDER BY phone, created_at DESC, id DESC
+     ) newest
+      WHERE direction = 'in'
+        AND NOT EXISTS (SELECT 1 FROM sms_opt_outs o WHERE o.phone = newest.phone)
+        AND NOT (created_at > now() - interval '10 minutes' AND EXISTS (
+          SELECT 1 FROM sms_agent_sessions s JOIN quotes q ON q.id = s.quote_id
+           WHERE s.phone = newest.phone AND s.ai_on AND q.status = 'in-progress'))`,
+  );
+  return result.rows[0]?.total ?? 0;
+}
+
 export async function countUnreadTexts(): Promise<number> {
   const result = await (await pool()).query<{ total: number }>("SELECT count(*)::int AS total FROM sms_messages WHERE direction = 'in' AND read_at IS NULL");
   return result.rows[0]?.total ?? 0;
