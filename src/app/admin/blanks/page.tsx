@@ -6,10 +6,9 @@ import { Input } from "@/components/ui/input";
 import { formatCents } from "@/domain/invoice";
 import { blankImageUrl, toGrid, type BlankGrid } from "@/domain/blanks";
 import { requireAdmin } from "@/server/auth";
-import { countQuotesByStatus } from "@/server/db";
 import { SsError, getStyle, isSsConfigured, searchStyles, styleSkus, type SsFailure, type SsStyle } from "@/server/ssactivewear";
+import { AdminShell } from "../admin-shell";
 
-import { AdminTabs } from "../admin-tabs";
 
 export const metadata: Metadata = { title: "Blanks" };
 export const dynamic = "force-dynamic";
@@ -36,7 +35,6 @@ export default async function BlanksPage({ searchParams }: { searchParams: Promi
   const { q = "", style = "" } = await searchParams;
   const query = q.trim().slice(0, 80);
   const styleID = /^\d{1,9}$/.test(style) ? Number(style) : null;
-  const counts = await countQuotesByStatus();
   const connected = isSsConfigured();
 
   const results = connected && query !== "" && styleID === null ? await attempt(() => searchStyles(query)) : null;
@@ -49,11 +47,11 @@ export default async function BlanksPage({ searchParams }: { searchParams: Promi
       : null;
 
   return (
+    <AdminShell active="blanks">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <h1 className="display-type text-title">Blanks</h1>
       <p className="mt-2 max-w-2xl text-slate">S&amp;S Activewear stock and your cost. Costs are for you only; customers never see them. Orders are still placed by hand.</p>
 
-      <AdminTabs active="blanks" counts={counts} />
 
       {!connected ? (
         <section className="mt-5 rounded-2xl border border-line bg-charcoal p-6">
@@ -80,6 +78,7 @@ export default async function BlanksPage({ searchParams }: { searchParams: Promi
         </>
       )}
     </div>
+    </AdminShell>
   );
 }
 

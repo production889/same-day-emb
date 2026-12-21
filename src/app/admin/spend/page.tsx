@@ -3,10 +3,10 @@ import Link from "next/link";
 
 import { RATES_CHECKED_ON } from "@/config/api-rates";
 import { requireOwner } from "@/server/auth";
-import { QUOTE_STATUSES, countQuotesByStatus, getSpendSummary, type ApiUsageKind, type QuoteStatus, type SpendLine } from "@/server/db";
+import { QUOTE_STATUSES, getSpendSummary, type ApiUsageKind, type QuoteStatus, type SpendLine } from "@/server/db";
 
-import { AdminTabs } from "../admin-tabs";
 import { STATUS_LABELS, apiCost, timestamp } from "../format";
+import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "API spend" };
 
@@ -26,13 +26,14 @@ const statusLabel = (status: string | null) =>
 
 export default async function SpendPage() {
   await requireOwner();
-  const [summary, counts] = await Promise.all([getSpendSummary(), countQuotesByStatus()]);
+  const summary = await getSpendSummary();
   const month = summary.periods.find((period) => period.label === "Last 30 days")?.lines ?? [];
   const monthTotal = total(month);
   const everything = summary.periods.find((period) => period.label === "All time")?.lines ?? [];
   const missingPrices = unpriced(everything);
 
   return (
+    <AdminShell active="spend">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <h1 className="display-type text-title">API spend</h1>
       <p className="mt-2 max-w-2xl text-slate">
@@ -41,7 +42,6 @@ export default async function SpendPage() {
         is on OpenAI&apos;s usage page.
       </p>
 
-      <AdminTabs active="spend" counts={counts} />
 
       {missingPrices > 0 ? (
         <p role="alert" className="mt-6 rounded-xl border border-notice px-5 py-4 text-notice">
@@ -149,5 +149,6 @@ export default async function SpendPage() {
         )}
       </section>
     </div>
+    </AdminShell>
   );
 }

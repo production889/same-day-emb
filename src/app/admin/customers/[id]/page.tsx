@@ -16,6 +16,7 @@ import { AddressFields } from "../../address-fields";
 import { FilesSection } from "../../attachments/files-section";
 import { CustomerLinks } from "../../texts/customer-links";
 import { saveCustomerAction } from "../actions";
+import { AdminShell } from "../../admin-shell";
 
 export const metadata: Metadata = { title: "Customer" };
 export const dynamic = "force-dynamic";
@@ -44,6 +45,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const invoiceId = z.uuid().safeParse(invoice);
 
   return (
+    <AdminShell active="customers">
     <div className="mx-auto max-w-3xl px-5 py-12 md:px-8">
       <Link href={invoiceId.success ? `/admin/invoices/${invoiceId.data}` : from ? `/admin/texts?phone=${encodeURIComponent(from)}` : "/admin/customers"} className="text-sm font-semibold text-slate hover:text-lime">
         ← {invoiceId.success ? "Back to the invoice" : from ? "Back to the conversation" : "All customers"}
@@ -122,5 +124,6 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         <FilesSection ownerType="customer" ownerId={customer.id} files={files} result={filesResult} />
       </div>
     </div>
+    </AdminShell>
   );
 }
