@@ -35,6 +35,8 @@ function chime(context: AudioContext) {
 export function TagAlerts() {
   const path = usePathname();
   const signedOutPage = path.startsWith("/admin/sign-in") || path.startsWith("/admin/welcome");
+  // On phones the Texts page puts the reply box at the bottom right, where the bell would cover it.
+  const onTexts = path.startsWith("/admin/texts");
   const [alerts, setAlerts] = useState<Alerts | null>(null);
   const [sound, setSound] = useState<"off" | "waiting" | "on">("off");
   const audio = useRef<AudioContext | null>(null);
@@ -120,7 +122,7 @@ export function TagAlerts() {
       <button
         type="button"
         onClick={() => void toggleSound()}
-        className={`flex items-center justify-center gap-2 rounded-full border bg-raised font-semibold max-lg:size-11 max-lg:p-0 ${sound === "on" ? "h-9 border-line-strong px-3.5 text-xs text-slate hover:text-foreground" : "h-11 border-notice px-5 text-sm text-notice"}`}
+        className={`flex items-center justify-center gap-2 rounded-full border bg-raised font-semibold max-lg:size-11 max-lg:p-0 ${onTexts ? "max-lg:hidden" : ""} ${sound === "on" ? "h-9 border-line-strong px-3.5 text-xs text-slate hover:text-foreground" : "h-11 border-notice px-5 text-sm text-notice"}`}
       >
         {sound === "on" ? <Bell aria-hidden="true" className="size-4 lg:hidden" /> : <BellOff aria-hidden="true" className="size-4 lg:hidden" />}
         <span className="max-lg:sr-only">{sound === "on" ? "Sound is on" : sound === "waiting" ? "Click to turn the sound back on" : "Turn on sound"}</span>
