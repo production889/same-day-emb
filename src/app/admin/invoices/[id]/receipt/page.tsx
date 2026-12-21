@@ -11,6 +11,7 @@ import { syncInvoice } from "@/server/invoicing";
 
 import { timestamp } from "../../../format";
 import { PrintButton } from "../slip/print-button";
+import { AdminShell } from "../../../admin-shell";
 
 export const metadata: Metadata = { title: "Receipt" };
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   const method = invoice.paid_note ?? "Paid online through Stripe";
 
   return (
+    <AdminShell active="invoices">
     <div className="mx-auto max-w-3xl px-5 py-10 md:px-8 print:max-w-none print:p-0">
       <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
         <Link href={`/admin/invoices/${invoice.id}`} className="text-sm font-semibold text-slate hover:text-lime">
@@ -143,5 +145,6 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
         </article>
       )}
     </div>
+    </AdminShell>
   );
 }

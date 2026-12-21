@@ -6,16 +6,15 @@ import Link from "next/link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { formatCents, totals } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
-import { countQuotesByStatus } from "@/server/db";
 import { intakeReadiness } from "@/server/email-intake";
 import { intakeAddress, intakeLabel } from "@/server/gmail";
 import { getIntakeState, listInvoices, toDraft } from "@/server/invoice-db";
 import { syncInvoice } from "@/server/invoicing";
 
-import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
 import { checkEmailAction, createInvoiceAction } from "./actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "./labels";
+import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Invoices" };
 export const dynamic = "force-dynamic";
@@ -36,10 +35,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   // Ask Stripe about the most recent unpaid invoices, so Paid shows here without opening each one.
   const before = await listInvoices();
   await Promise.all(before.filter((invoice) => invoice.status === "open").slice(0, 8).map((invoice) => syncInvoice(invoice)));
-  const [invoices, counts, intakeState] = await Promise.all([listInvoices(), countQuotesByStatus(), getIntakeState()]);
+  const [invoices, intakeState] = await Promise.all([listInvoices(), getIntakeState()]);
   const intake = intakeReadiness();
 
   return (
+    <AdminShell active="invoices">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -61,7 +61,6 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
         </form>
       </div>
 
-      <AdminTabs active="invoices" counts={counts} />
 
       <section aria-labelledby="intake-heading" className="mt-5 rounded-2xl border border-line bg-charcoal p-6">
         <h2 id="intake-heading" className="font-semibold">
@@ -143,5 +142,6 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
         </div>
       </div>
     </div>
+    </AdminShell>
   );
 }

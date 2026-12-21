@@ -3,13 +3,12 @@ import type { Metadata } from "next";
 import { Button } from "@/components/ui/button";
 import { ROLE_LABELS, STAFF_ROLES } from "@/domain/staff";
 import { requireOwner } from "@/server/auth";
-import { countQuotesByStatus } from "@/server/db";
 import { listStaff } from "@/server/staff-db";
 
-import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
 import { setActiveAction, setRoleAction } from "./actions";
 import { AddStaffForm, NewLinkForm } from "./staff-forms";
+import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Staff" };
 export const dynamic = "force-dynamic";
@@ -21,13 +20,13 @@ const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 export default async function StaffPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   await requireOwner();
   const { notice } = await searchParams;
-  const [staff, counts] = await Promise.all([listStaff(), countQuotesByStatus()]);
+  const staff = await listStaff();
 
   return (
+    <AdminShell active="staff">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <h1 className="display-type text-title">Staff</h1>
       <p className="mt-2 max-w-2xl text-slate">Give each person their own login. Your own password keeps working and is only for you.</p>
-      <AdminTabs active="staff" counts={counts} />
       {notice && NOTICES[notice] ? (
         <p role="status" className="mt-5 font-semibold text-lime">
           {NOTICES[notice]}
@@ -90,5 +89,6 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
         )}
       </section>
     </div>
+    </AdminShell>
   );
 }

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { dialable } from "@/domain/follow-up";
@@ -10,13 +11,12 @@ import { listCustomers } from "@/server/invoice-db";
 import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { listNotes, listTaggable, listTags, markTagSeen, openTagNames, personKey } from "@/server/team-notes";
 import { copyMissingPictures } from "@/server/texting";
-import { countQuotesByStatus } from "@/server/db";
 import { contextForPhone, listMessages, listTextContacts, listThreads, markThreadRead } from "@/server/sms-db";
 import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
 
-import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
 import { pauseAgentAction, resumeAgentAction, startAgentAction, unlinkCustomerAction } from "./actions";
+import { ChatScroll } from "./chat-scroll";
 import { Conversation } from "./conversation";
 import { CustomerLinks } from "./customer-links";
 import { LinkCustomerForm } from "./link-customer-form";
@@ -26,6 +26,7 @@ import { NoteForm } from "./note-form";
 import { ReplyForm } from "./reply-form";
 import { NOTE_RESULTS, RESULTS } from "./results";
 import { TagList } from "./tag-list";
+import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Texts" };
 export const dynamic = "force-dynamic";
@@ -33,6 +34,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
+/** On phones, the customer details, AI controls, tags and notes come after the messages and reply box. */
+const DETAILS = "max-lg:order-2";
 
 /** Every text with customers on the shop's number, one conversation per number. */
 export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string; link?: string; profile?: string; note?: string }> }) {
@@ -42,14 +45,15 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   const composing = startNew !== undefined && isTwilioConfigured();
   const phone = requested && !composing ? dialable(requested) : null;
   const linking = phone !== null && link !== undefined;
+  /** A chat (or a new text) is open: on phones it takes the whole page and the list steps aside. */
+  const open = composing || phone !== null;
   if (phone !== null) await markThreadRead(phone);
   if (phone !== null) {
     await markTagSeen(phone, me);
     await copyMissingPictures(phone);
   }
-  const [threads, counts, messages, context, contacts, owner, customers, notes, tags, people, taggedNames] = await Promise.all([
+  const [threads, messages, context, contacts, owner, customers, notes, tags, people, taggedNames] = await Promise.all([
     listThreads(),
-    countQuotesByStatus(),
     phone ? listMessages(phone) : Promise.resolve([]),
     phone ? contextForPhone(phone) : Promise.resolve(null),
     composing ? listTextContacts() : Promise.resolve([]),
@@ -68,18 +72,21 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   const aiSession = phone ? await getAgentSession(phone) : null;
   const names = new Map(await Promise.all(threads.slice(0, 50).map(async (thread) => [thread.phone, (await contextForPhone(thread.phone)).name] as const)));
 
+  const heading = context?.name ?? customer?.name ?? customer?.company ?? phone;
+
   return (
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <h1 className="display-type text-title">Texts</h1>
-      <p className="mt-2 max-w-2xl text-slate">
+    <AdminShell active="texts">
+    <div className={`mx-auto max-w-6xl px-5 md:px-8 ${open ? "py-4 lg:py-12" : "py-12"}`}>
+      {/* With a chat open on a phone, the chat itself is the top of the page. */}
+      <h1 className={`display-type text-title ${open ? "max-lg:sr-only" : ""}`}>Texts</h1>
+      <p className={`mt-2 max-w-2xl text-slate ${open ? "max-lg:hidden" : ""}`}>
         {isTwilioConfigured()
           ? `Texts with customers on the shop's number, ${shopTextNumber()}. ${ownerAlertPhone() ? "New replies are also texted to your phone." : ""}`
           : "Texting isn't set up yet. Once the Twilio settings are added, customer texts show up here."}
       </p>
-      <AdminTabs active="texts" counts={counts} />
 
-      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-        <section aria-labelledby="threads-heading" className={cardClass}>
+      <div className={`grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] ${open ? "lg:mt-5" : "mt-5"}`}>
+        <section aria-labelledby="threads-heading" className={`${cardClass} ${open ? "max-lg:hidden" : ""}`}>
           <div className="flex items-center justify-between gap-3">
             <h2 id="threads-heading" className="font-semibold">
               Conversations
@@ -122,7 +129,16 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
           )}
         </section>
 
-        <section aria-labelledby={composing || phone !== null ? "thread-heading" : undefined} className={`${cardClass} ${composing ? "order-first lg:order-none" : ""}`}>
+        <section
+          aria-labelledby={open ? "thread-heading" : undefined}
+          className={`${cardClass} ${open ? "max-lg:flex max-lg:flex-col max-lg:p-4" : ""}`}
+        >
+          {open ? (
+            <Link href="/admin/texts" className="mb-3 inline-flex min-h-10 items-center gap-1.5 self-start text-sm font-semibold text-slate hover:text-foreground lg:hidden">
+              <ArrowLeft aria-hidden="true" className="size-4" />
+              All texts
+            </Link>
+          ) : null}
           {composing ? (
             <>
               <h2 id="thread-heading" className="text-lg font-semibold">
@@ -161,10 +177,11 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
           ) : (
             <>
               <h2 id="thread-heading" className="text-lg font-semibold">
-                {context?.name ?? customer?.name ?? customer?.company ?? phone}
+                {heading}
               </h2>
               <p className="text-sm break-words text-slate">
-                {[customer?.name && customer.company, phone, customerEmail].filter(Boolean).join(" · ")}
+                {/* The number is only repeated here when the heading shows a name. */}
+                {[customer?.name && customer.company, heading === phone ? null : phone, customerEmail].filter(Boolean).join(" · ")}
                 {context?.quoteId ? (
                   <>
                     {" · "}
@@ -182,7 +199,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   </>
                 ) : null}
               </p>
-              <div className="mt-3 flex flex-wrap items-center gap-3">
+              <div className={`mt-3 flex flex-wrap items-center gap-3 ${DETAILS}`}>
                 <CustomerLinks email={customerEmail} instagram={customer?.instagram ?? null} mailbox={intakeAddress()} />
                 {customer ? (
                   <>
@@ -194,12 +211,12 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                     </Link>
                   </>
                 ) : (
-                  <Link href={`/admin/texts?phone=${encodeURIComponent(phone)}&link=1`} className={buttonVariants({ size: "md" })}>
+                  <Link href={`/admin/texts?phone=${encodeURIComponent(phone)}&link=1`} className={buttonVariants({ size: "md", variant: "outline" })}>
                     Link to customer
                   </Link>
                 )}
               </div>
-              {customer && customerEmail === null ? <p className="mt-2 text-sm text-slate">Add their email to the customer profile to open their emails from here.</p> : null}
+              {customer && customerEmail === null ? <p className={`mt-2 text-sm text-slate ${DETAILS}`}>Add their email to the customer profile to open their emails from here.</p> : null}
               {profile === "linked" || profile === "unlinked" ? (
                 <p role="status" className="mt-3 font-semibold text-lime">
                   {profile === "linked" ? "Customer linked." : "Link removed."}
@@ -216,7 +233,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                 </p>
               ) : null}
               <LiveRefresh />
-              <div className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${aiState === "answering" ? "border-lime" : "border-line"}`}>
+              <div className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${DETAILS} ${aiState === "answering" ? "border-lime" : "border-line"}`}>
                 <p>
                   {aiState === "answering" ? (
                     <span className="font-semibold text-lime">AI is answering this customer.</span>
@@ -259,9 +276,13 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   </form>
                 ) : null}
               </div>
-              {ai === "paused" ? <p className="mt-2 text-sm text-slate">AI paused for this customer.</p> : ai === "started" ? <p className="mt-2 text-sm text-slate">The AI will answer this customer&apos;s next text as a new quote.</p> : null}
-              <TagList phone={phone} tags={tags} me={me} />
-              <Conversation messages={messages} notes={notes} showMoney />
+              {ai === "paused" ? <p className={`mt-2 text-sm text-slate ${DETAILS}`}>AI paused for this customer.</p> : ai === "started" ? <p className={`mt-2 text-sm text-slate ${DETAILS}`}>The AI will answer this customer&apos;s next text as a new quote.</p> : null}
+              <div className={DETAILS}>
+                <TagList phone={phone} tags={tags} me={me} />
+              </div>
+              <ChatScroll count={messages.length + notes.length}>
+                <Conversation messages={messages} notes={notes} showMoney />
+              </ChatScroll>
               {optedOut ? (
                 <p className="mt-4 text-sm font-semibold text-notice">This customer replied STOP. They can&apos;t be texted until they reply START.</p>
               ) : isTwilioConfigured() ? (
@@ -270,11 +291,14 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   <ReplyForm key={`${phone}-${messages.filter((message) => message.kind === "reply" && message.sent_by === user.name).length}`} phone={phone} people={others} />
                 </>
               ) : null}
-              <NoteForm key={`note-${phone}-${notes.filter((row) => row.author === me).length}`} phone={phone} people={others} />
+              <div className={DETAILS}>
+                <NoteForm key={`note-${phone}-${notes.filter((row) => row.author === me).length}`} phone={phone} people={others} />
+              </div>
             </>
           )}
         </section>
       </div>
     </div>
+    </AdminShell>
   );
 }

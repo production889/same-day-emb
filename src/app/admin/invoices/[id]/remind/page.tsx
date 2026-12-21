@@ -12,6 +12,7 @@ import { isTwilioConfigured } from "@/server/twilio";
 
 import { calendarDay } from "../../../format";
 import { ReminderComposer } from "./composer";
+import { AdminShell } from "../../../admin-shell";
 
 export const metadata: Metadata = { title: "Payment reminder" };
 export const dynamic = "force-dynamic";
@@ -37,6 +38,7 @@ export default async function PaymentReminderPage({ params, searchParams }: { pa
   const { text } = await searchParams;
 
   return (
+    <AdminShell active="invoices">
     <div className="mx-auto max-w-2xl px-5 py-12 md:px-8">
       <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
         ← All invoices
@@ -75,5 +77,6 @@ export default async function PaymentReminderPage({ params, searchParams }: { pa
         </>
       )}
     </div>
+    </AdminShell>
   );
 }
