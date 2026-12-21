@@ -387,6 +387,19 @@ CREATE TABLE IF NOT EXISTS stripe_events (
   received_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- One row: when the email intake was first turned on (older mail is never read) and how the last run went.
+-- The one QuickBooks company Same Day OS reads for the Finance tab. Tokens are encrypted (quickbooks.ts).
+CREATE TABLE IF NOT EXISTS quickbooks_connection (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  realm_id TEXT NOT NULL,
+  company_name TEXT,
+  access_token TEXT NOT NULL,
+  access_expires_at TIMESTAMPTZ NOT NULL,
+  refresh_token TEXT NOT NULL,
+  refresh_expires_at TIMESTAMPTZ,
+  connected_by TEXT,
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS email_intake_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   started_at TIMESTAMPTZ NOT NULL,
