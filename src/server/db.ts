@@ -400,6 +400,14 @@ CREATE TABLE IF NOT EXISTS quickbooks_connection (
   connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Finance to-do items marked done. period is which week, month, quarter or year the task was for.
+CREATE TABLE IF NOT EXISTS finance_task_done (
+  task_key TEXT NOT NULL,
+  period TEXT NOT NULL,
+  done_by TEXT NOT NULL,
+  done_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (task_key, period)
+);
 CREATE TABLE IF NOT EXISTS email_intake_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   started_at TIMESTAMPTZ NOT NULL,

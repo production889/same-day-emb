@@ -578,3 +578,19 @@ export async function recordEmailOnly(email: IncomingEmail, kind: EmailKind): Pr
 export async function setPaidNote(id: string, note: string): Promise<void> {
   await (await pool()).query("UPDATE invoices SET paid_note = $2, updated_at = now() WHERE id = $1 AND status = 'paid'", [id, note]);
 }
+
+/** Invoices sent and not yet paid in full, oldest first, for the Finance tab. */
+export async function listOpenInvoices(): Promise<InvoiceRow[]> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.status = 'open' ORDER BY i.sent_at ASC NULLS LAST, i.created_at ASC LIMIT 200`);
+  return result.rows;
+}
+
+/** Money Stripe recorded as paid on invoices in the last `days` days, in cents. */
+export async function invoicePaymentsSince(days: number): Promise<{ count: number; cents: number }> {
+  const result = await (await pool()).query<{ count: number; cents: number }>(
+    `SELECT count(*)::int AS count, COALESCE(sum(amount_paid_cents), 0)::float8 AS cents
+       FROM invoices WHERE status = 'paid' AND paid_at >= now() - make_interval(days => $1)`,
+    [days],
+  );
+  return result.rows[0] ?? { count: 0, cents: 0 };
+}

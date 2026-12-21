@@ -48,7 +48,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const quote = await one("SELECT id FROM quotes ORDER BY created_at LIMIT 1");
   const invoice = await one("SELECT id, customer_id FROM invoices WHERE customer_id IS NOT NULL LIMIT 1");
   const media = await one("SELECT id FROM sms_media LIMIT 1");
-  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/spend", "/admin/review", "/admin/staff"];
+  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/spend", "/admin/review", "/admin/staff", "/admin/finance"];
   const opened = [];
   for (const path of pages) {
     const response = await jenny.get(path);
@@ -82,13 +82,31 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const maria = as((await choose(await addPerson("Maria", "maria", "front-office"), "boxes of blank hats")).cookie);
   const mariaQuotes = await (await maria.get("/admin")).text();
   check("the front office sees quotes, invoices, customers and texts", mariaQuotes.includes("Back office sections") && (await Promise.all(["/admin/invoices", "/admin/customers", "/admin/texts", `/admin/quotes/${quote.id}`].map(async (path) => (await maria.get(path)).status))).every((status) => status === 200));
-  check("the front office isn't offered spend, review or staff, and can't open them", !/\/admin\/(spend|review|staff)"/.test(mariaQuotes) && !(await (await maria.get(`/admin/quotes/${quote.id}`)).text()).includes("AI cost of this request") && (await Promise.all(["/admin/spend", "/admin/review", "/admin/staff"].map(async (path) => (await maria.get(path)).headers.get("location")))).every((location) => location === "/admin"));
+  check("the front office isn't offered spend, review, staff or finance, and can't open them", !/\/admin\/(spend|review|staff|finance)"/.test(mariaQuotes) && !(await (await maria.get(`/admin/quotes/${quote.id}`)).text()).includes("AI cost of this request") && (await Promise.all(["/admin/spend", "/admin/review", "/admin/staff", "/admin/finance"].map(async (path) => (await maria.get(path)).headers.get("location")))).every((location) => location === "/admin"));
   const mariaText = formOn(await (await maria.get("/admin/texts?new=1")).text(), "Send text");
   mariaText.set("to", "626 555 0155");
   mariaText.set("body", "Maria here, your hats are ready.");
   const mariaSent = await maria.post("/admin/texts?new=1", mariaText);
   const signed = await one("SELECT sent_by FROM sms_messages WHERE body = 'Maria here, your hats are ready.'");
   check("a text records who wrote it, and only staff see that", mariaSent.headers.get("location")?.includes("text=sent") && signed?.sent_by === "Maria" && standIns.texts.at(-1).body === "Maria here, your hats are ready." && (await page("/admin/texts?phone=%2B16265550155")).replace(/<!-- -->/g, "").includes("New text · Maria"));
+
+  // Co-owner: everything the owner sees, including Finance.
+  const ana = as((await choose(await addPerson("Ana", "ana", "co-owner"), "stitches and spreadsheets")).cookie);
+  const anaHome = await (await ana.get("/admin")).text();
+  check("a co-owner is offered finance, spend, review and staff, and can open them", ["finance", "spend", "review", "staff"].every((section) => anaHome.includes(`href="/admin/${section}"`)) && (await Promise.all(["/admin/finance", "/admin/spend", "/admin/review", "/admin/staff"].map(async (path) => (await ana.get(path)).status))).every((status) => status === 200));
+  check("a co-owner sees what a request cost and is labelled Co-owner", (await (await ana.get(`/admin/quotes/${quote.id}`)).text()).includes("AI cost of this request") && anaHome.includes("Co-owner"));
+  const financePage = await (await ana.get("/admin/finance")).text();
+  check("finance without QuickBooks keys says so, and still lists money owed and the to-do list", financePage.includes("QuickBooks isn") && financePage.includes("Money owed to us") && financePage.includes("To-do and deadlines") && !financePage.includes("Connect QuickBooks</a>"));
+  const tick = formOn(financePage, "Mark done");
+  const ticked = await ana.post("/admin/finance", tick);
+  const doneRow = await one("SELECT task_key, period, done_by FROM finance_task_done WHERE task_key = $1 AND period = $2", [tick.get("key"), tick.get("period")]);
+  check("a co-owner can tick a to-do item, and it records who", ticked.status < 400 && doneRow?.done_by === "Ana", `${ticked.status} ${JSON.stringify(doneRow)}`);
+  const fake = new FormData();
+  for (const [name, value] of tick) fake.append(name, name === "key" ? "made-up" : value);
+  await ana.post("/admin/finance", fake);
+  check("a made-up to-do item isn't saved", (await one("SELECT count(*)::int AS n FROM finance_task_done WHERE task_key = 'made-up'")).n === 0);
+  check("QuickBooks Connect is owner-level only", (await maria.get("/admin/finance/quickbooks/connect")).headers.get("location") === "/admin" && (await jenny.get("/admin/finance/quickbooks/callback?code=x&state=y&realmId=1")).headers.get("location") === "/admin/inbox");
+  await database.query("DELETE FROM finance_task_done");
 
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
 
