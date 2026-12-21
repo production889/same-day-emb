@@ -6,6 +6,11 @@ export const RESULTS: Record<string, string> = {
   off: "Texting isn't set up yet, so nothing was sent.",
   "no-phone": "That number can't be texted.",
   "opted-out": "This customer replied STOP, so they can't be texted until they reply START.",
+  "invoice-unread": "The conversation couldn't be read, so no invoice was made. To try again, send @invoice by itself. That texts the customer nothing.",
+  "sent-invoice-unread": "Text sent, but the conversation couldn't be read, so no invoice was made. To try again, send @invoice by itself. That texts the customer nothing.",
+  "invoice-none": "No order was found in this conversation, so no invoice was made.",
+  "sent-invoice-none": "Text sent, but no order was found in this conversation, so no invoice was made.",
+  "invoice-office": "Only the owner and front office can make invoices. Nothing was sent. Take out @invoice and send again.",
   failed: "The text didn't go through. Try again in a minute.",
 };
 
