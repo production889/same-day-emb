@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { MAX_STAFF_PASSWORD, MIN_STAFF_PASSWORD, STAFF_ROLES, homeFor, staffUsername } from "@/domain/staff";
+import { MAX_STAFF_PASSWORD, MIN_STAFF_PASSWORD, STAFF_ROLES, landingFor, staffUsername } from "@/domain/staff";
 import { requireOwner, signInStaff } from "@/server/auth";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 import { siteUrl } from "@/server/site-url";
@@ -67,5 +67,5 @@ export async function choosePasswordAction(formData: FormData): Promise<void> {
   const person = await choosePassword(token, password);
   if (person === null) redirect(back);
   await signInStaff(person.id);
-  redirect(homeFor(person.role));
+  redirect(landingFor(person.role));
 }

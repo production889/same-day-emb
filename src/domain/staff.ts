@@ -17,6 +17,9 @@ export const MAX_STAFF_PASSWORD = 200;
 /** Where each role lands after signing in, and is sent back to from a page it can't open. */
 export const homeFor = (role: Role): string => (role === "production" ? "/admin/inbox" : "/admin");
 
+/** Where each role lands right after signing in: the office starts on Today. */
+export const landingFor = (role: Role): string => (role === "production" ? "/admin/inbox" : "/admin/today");
+
 /** " Jenny.P " to "jenny.p". Null when it can't be a username. "owner" is kept for the owner. */
 export function staffUsername(typed: string): string | null {
   const username = typed.trim().toLowerCase();

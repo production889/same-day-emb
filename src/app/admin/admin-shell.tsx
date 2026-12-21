@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeDollarSign, FileText, Inbox, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
+import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review";
+export type AdminSection = "today" | "floor" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review";
 
 interface NavItem {
   section: AdminSection;
@@ -27,11 +27,16 @@ interface NavItem {
 async function navItems(user: CurrentUser): Promise<NavItem[]> {
   const waiting = (await taggedConversations(personKey(user))).length;
   if (user.role === "production") {
-    return [{ section: "inbox", href: "/admin/inbox", label: "For you", icon: Inbox, count: waiting, countLabel: "conversations waiting" }];
+    return [
+      { section: "inbox", href: "/admin/inbox", label: "For you", icon: Inbox, count: waiting, countLabel: "conversations waiting" },
+      { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
+    ];
   }
   const counts = await countQuotesByStatus();
   const items: NavItem[] = [
+    { section: "today", href: "/admin/today", label: "Today", icon: LayoutDashboard, count: null },
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
+    { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: null },
@@ -110,7 +115,7 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
       {/* Wide screens: a fixed sidebar. */}
       <aside className="hidden border-r border-line bg-charcoal/60 print:hidden lg:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-3 py-6">
-          <Link href={user?.role === "production" ? "/admin/inbox" : "/admin"} className="flex items-center gap-2.5 rounded-md px-3">
+          <Link href={user?.role === "production" ? "/admin/inbox" : "/admin/today"} className="flex items-center gap-2.5 rounded-md px-3">
             <LogoMark className="h-6" />
             <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
             <span className="sr-only">back office home</span>

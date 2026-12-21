@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { homeFor, staffUsername } from "./staff";
+import { homeFor, landingFor, staffUsername } from "./staff";
 
 describe("staffUsername", () => {
   it("tidies a username", () => {
@@ -19,6 +19,14 @@ describe("homeFor", () => {
     expect(homeFor("production")).toBe("/admin/inbox");
     expect(homeFor("front-office")).toBe("/admin");
     expect(homeFor("owner")).toBe("/admin");
+  });
+});
+
+describe("landingFor", () => {
+  it("starts the office on Today and production staff on their conversations", () => {
+    expect(landingFor("owner")).toBe("/admin/today");
+    expect(landingFor("front-office")).toBe("/admin/today");
+    expect(landingFor("production")).toBe("/admin/inbox");
   });
 });
 
