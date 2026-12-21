@@ -167,7 +167,7 @@ function ownItemEstimate(input: EstimateInput, quantity: number, rushPercent: nu
 export function suppliedEach(category: Exclude<ProductCategory, "other">, quantity: number): number | null {
   const cost = GARMENT_COSTS[category];
   if (cost === undefined) return null;
-  return Math.ceil((cost * (1 + GARMENT_MARKUP_PERCENT / 100) + stepPrice(SUPPLIED_EMBROIDERY_SHEET, quantity)) * 2 - 1e-9) / 2;
+  return upToHalf(cost * (1 + GARMENT_MARKUP_PERCENT / 100) + stepPrice(SUPPLIED_EMBROIDERY_SHEET, quantity));
 }
 
 /** Embroidery per piece on the small-business sheet. */
@@ -247,7 +247,51 @@ function garmentEstimate(input: EstimateInput, quantity: number, daysOut: number
   if (base === undefined || base === null) return null;
 
   const rush = daysOut === null || daysOut < 0 ? undefined : RUSH_SURCHARGES.find((tier) => daysOut <= tier.maxDaysOut);
-  return withSetup(base, quantity, method, input.forCompany === true, input.designKind !== "text", rates.suggestedStyle, rush);
+  const forCompany = input.forCompany === true;
+  const logo = input.designKind !== "text";
+  const business = withSetup(base, quantity, method, forCompany, logo, rates.suggestedStyle, rush);
+  if (forCompany || method !== "embroidery") return business;
+  const gift = suppliedGiftEstimate(category, quantity, logo, rates.suggestedStyle, rush);
+  return gift !== null && gift.totalLow <= business.totalLow ? gift : business;
+}
+
+/**
+ * A personal order on a garment we supply: the garment at cost plus markup, plus the gift sheet, so one gift
+ * with a logo never shows a separate setup. Null when the style has no stored cost.
+ */
+function suppliedGiftEstimate(
+  category: Exclude<ProductCategory, "other">,
+  quantity: number,
+  logo: boolean,
+  suggestedStyle: string,
+  rush: { percent: number; label: string } | undefined,
+): PriceEstimate | null {
+  const cost = GARMENT_COSTS[category];
+  if (cost === undefined) return null;
+  const sheet = logo ? GIFT_SHEET.logo : GIFT_SHEET.text;
+  const rushed = (price: number) => upToHalf(price * (1 + (rush?.percent ?? 0) / 100));
+  const garment = cost * (1 + GARMENT_MARKUP_PERCENT / 100);
+  const first = rushed(garment + sheet.first);
+  const eachAfter = rushed(garment + sheet.eachAfter);
+  const total = first + eachAfter * (quantity - 1);
+  return {
+    quantity,
+    decorationMethod: "embroidery",
+    suggestedStyle,
+    perPieceLow: quantity === 1 ? first : upToQuarter(total / quantity),
+    perPieceHigh: quantity === 1 ? first : upToQuarter(total / quantity),
+    totalLow: total,
+    totalHigh: total,
+    setupFee: 0,
+    firstPiece: quantity > 1 ? first : null,
+    eachAfter: quantity > 1 ? eachAfter : null,
+    rushPercent: rush?.percent ?? 0,
+    rushLabel: rush?.label ?? null,
+  };
+}
+
+function upToHalf(value: number): number {
+  return Math.ceil(value * 2 - 1e-9) / 2;
 }
 
 /** Adds rush and, for a logo, setup: as its own line for a company, inside the price each for anyone else. */

@@ -152,6 +152,15 @@ describe("items we supply", () => {
     expect(polos(200)?.perPieceLow).toBe(22);
   });
 
+  it("prices a personal gift on a supplied garment with the gift sheet: one K500 polo with a logo is $64, not $84", () => {
+    const polos = (quantity: number, designKind: "text" | "logo") => estimateQuote({ category: "polos", decorationMethod: "embroidery", quantity, requestedDate: null, designKind }, TODAY)!;
+    expect(polos(1, "logo")).toMatchObject({ perPieceLow: 64, totalLow: 64, setupFee: 0 });
+    expect(polos(1, "text")).toMatchObject({ totalLow: 34, setupFee: 0 }); // the business price is lower for text
+    expect(polos(2, "logo")).toMatchObject({ firstPiece: 64, eachAfter: 39, totalLow: 103 });
+    // From 3 pieces the business price with setup inside is lower, so the gift gets that.
+    expect(polos(3, "logo")).toMatchObject({ perPieceLow: 46.75, totalLow: 140.25, firstPiece: null });
+  });
+
   it("keeps the rate card for DTF", () => {
     expect(estimateQuote({ category: "tshirts", decorationMethod: "dtf", quantity: 13, requestedDate: null }, TODAY)?.perPieceLow).toBe(18);
   });
