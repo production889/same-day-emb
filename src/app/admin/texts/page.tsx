@@ -12,7 +12,7 @@ import { listCustomers } from "@/server/invoice-db";
 import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { listNotes, listTaggable, listTags, markTagSeen, openTagNames, personKey } from "@/server/team-notes";
 import { copyMissingPictures } from "@/server/texting";
-import { contextForPhone, isOptedOut, listMessages, listTextContacts, listThreads, markThreadRead, SEARCH_LIMIT, searchThreads, type FoundThread } from "@/server/sms-db";
+import { contextForPhone, isOptedOut, latestPictures, listMessages, listTextContacts, listThreads, markThreadRead, SEARCH_LIMIT, searchThreads, type FoundThread } from "@/server/sms-db";
 import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
 
 import { timestamp } from "../format";
@@ -85,6 +85,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   const customerEmail = customer?.email ?? context?.quoteEmail ?? null;
   const aiState = phone ? await agentStatus(phone) : "none";
   const aiSession = phone ? await getAgentSession(phone) : null;
+  const pictures = await latestPictures(threads.map((thread) => thread.phone));
   const names = new Map(await Promise.all(threads.slice(0, 50).map(async ({ phone: number }) => [number, (await contextForPhone(number)).name ?? (await customerName(number))] as const)));
 
   const heading = context?.name ?? customer?.name ?? customer?.company ?? phone;
@@ -131,22 +132,29 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   <Link
                     href={listPath(thread.phone)}
                     aria-current={thread.phone === phone ? "page" : undefined}
-                    className={`block rounded-lg px-3 py-3 hover:bg-raised ${thread.phone === phone ? "bg-raised" : ""}`}
+                    className={`flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-raised ${thread.phone === phone ? "bg-raised" : ""}`}
                   >
-                    <span className="flex items-center justify-between gap-3">
-                      <span className="font-semibold">{names.get(thread.phone) ?? thread.phone}</span>
-                      {thread.unread > 0 ? (
-                        <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{thread.unread} new</span>
-                      ) : null}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-3">
+                        <span className="font-semibold">{names.get(thread.phone) ?? thread.phone}</span>
+                        {thread.unread > 0 ? (
+                          <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{thread.unread} new</span>
+                        ) : null}
+                      </span>
+                      <span className="mt-0.5 block truncate text-sm text-slate">
+                        {(thread.match?.direction ?? thread.last_direction) === "out" ? "You: " : ""}
+                        {search && thread.match ? matchSnippet(thread.match.body, search.words) : thread.last_body || "(picture)"}
+                      </span>
+                      <span className="block text-xs text-slate">
+                        {timestamp(thread.match?.at ?? thread.last_at)}
+                        {taggedNames.has(thread.phone) ? <span className="font-semibold text-notice"> · waiting on {taggedNames.get(thread.phone)?.join(", ")}</span> : null}
+                      </span>
                     </span>
-                    <span className="mt-0.5 block truncate text-sm text-slate">
-                      {(thread.match?.direction ?? thread.last_direction) === "out" ? "You: " : ""}
-                      {search && thread.match ? matchSnippet(thread.match.body, search.words) : thread.last_body || "(picture)"}
-                    </span>
-                    <span className="block text-xs text-slate">
-                      {timestamp(thread.match?.at ?? thread.last_at)}
-                      {taggedNames.has(thread.phone) ? <span className="font-semibold text-notice"> · waiting on {taggedNames.get(thread.phone)?.join(", ")}</span> : null}
-                    </span>
+                    {pictures.has(thread.phone) ? (
+                      // Served by this site; next/image sets an inline style the CSP blocks.
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={pictures.get(thread.phone)} alt="" loading="lazy" decoding="async" className="size-14 shrink-0 rounded-lg bg-white object-cover" />
+                    ) : null}
                   </Link>
                 </li>
               ))}

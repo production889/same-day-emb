@@ -31,6 +31,20 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   };
   const owner = { get: async (path) => new Response(await page(path)), post };
 
+  // The newest picture beside each conversation.
+  const preview = async (number) => (await read(maria, "/admin/texts")).split("<li").find((row) => row.includes(`/admin/texts?phone=${encodeURIComponent(number)}"`))?.match(/<img[^>]* src="([^"]+)"/)?.[1] ?? null;
+  const blank = "+16265550180";
+  await save(blank, "in", "inbound", "No pictures here", "SMprev1");
+  check("the list shows each conversation's own picture, and none where there isn't one", (await preview(phone)) === tagPicture && (await preview(other)) === otherPicture && (await preview(blank)) === null);
+  await database.query("INSERT INTO sms_messages (direction, phone, body, kind, status, media_count, sent_media) VALUES ('out', $1, 'Two proofs', 'reply', 'sent', 2, $2)", [blank, ["/api/uploads/a/first.jpg", "/api/uploads/a/last.jpg"]]);
+  check("a picture the shop sent is shown too", (await preview(blank)) === "/api/uploads/a/last.jpg");
+  await save(blank, "in", "inbound", "", "SMprevpic2");
+  const newestPicture = await picture("SMprevpic2");
+  await save(blank, "in", "inbound", "Like this one", "SMprev3");
+  check("a newer picture replaces the older one, and stays after a text without one", (await preview(blank)) === newestPicture);
+  await database.query("DELETE FROM sms_media WHERE message_sid = 'SMprevpic2'");
+  await database.query("DELETE FROM sms_messages WHERE phone = $1", [blank]);
+
   // The number beside Texts in the menu.
   const waiting = async (path = "/admin") => Number((await read(maria, path)).match(/>(\d+)<span class="sr-only"> waiting for a reply/)?.[1] ?? 0);
   const third = "+16265550179";
