@@ -386,6 +386,32 @@ CREATE TABLE IF NOT EXISTS email_intake_state (
   last_run_at TIMESTAMPTZ,
   last_result TEXT
 );
+-- Production (production-db.ts): an approved or paid quote becomes one job. department and assignee_id
+-- start as suggestions; confirmed_at is set when staff confirm them. The check columns are marked by hand
+-- until purchasing and proofs are in the system.
+CREATE TABLE IF NOT EXISTS jobs (
+  id UUID PRIMARY KEY,
+  quote_id UUID NOT NULL UNIQUE REFERENCES quotes (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  department TEXT CHECK (department IN ('embroidery', 'dtf', 'screen-print')),
+  assignee_id UUID REFERENCES staff (id) ON DELETE SET NULL,
+  confirmed_at TIMESTAMPTZ,
+  confirmed_by TEXT,
+  garments_ordered_at TIMESTAMPTZ,
+  garments_received_at TIMESTAMPTZ,
+  proof_approved_at TIMESTAMPTZ,
+  started_at TIMESTAMPTZ,
+  done_at TIMESTAMPTZ,
+  done_by TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_open ON jobs (done_at, department);
+-- Production choices the owner hasn't settled, one row per setting (see src/domain/production.ts).
+CREATE TABLE IF NOT EXISTS production_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
