@@ -50,6 +50,8 @@ export interface InvoiceRow {
   customer_id: string | null;
   quote_id: string | null;
   email_thread_id: string | null;
+  /** The number whose text conversation this draft was read from. */
+  text_phone: string | null;
   email_kind: EmailKind | null;
   needs_review: boolean;
   reviewed_at: string | null;
@@ -104,7 +106,7 @@ export interface InvoiceEmailRow {
 
 const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
-         i.email_thread_id, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
+         i.email_thread_id, i.text_phone, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
          i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_attempt, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
@@ -286,6 +288,26 @@ export async function createInvoiceFromQuote(quote: QuoteRow, items: InvoiceItem
     if ((error as { code?: string }).code !== "23505") throw error;
   }
   return getInvoiceForQuote(quote.id);
+}
+
+/** The unfinished draft read from this number's texts, if there is one. */
+export async function getTextDraft(phone: string): Promise<InvoiceRow | null> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.text_phone = $1 AND i.status = 'draft'`, [phone]);
+  return result.rows[0] ?? null;
+}
+
+/** Saves a draft read from a text conversation, for staff to review. False when that number already has one. */
+export async function createTextDraft(
+  id: string,
+  draft: Pick<InvoiceRow, "customer_id" | "items" | "fulfillment" | "deadline" | "decoration"> & { phone: string },
+): Promise<boolean> {
+  const result = await (await pool()).query(
+    `INSERT INTO invoices (id, source, text_phone, needs_review, customer_id, items, fulfillment, deadline, decoration)
+     VALUES ($1, 'text', $2, true, $3, $4::jsonb, $5, $6, $7)
+     ON CONFLICT (text_phone) WHERE text_phone IS NOT NULL AND status = 'draft' DO NOTHING`,
+    [id, draft.phone, draft.customer_id, JSON.stringify(draft.items), draft.fulfillment, draft.deadline, draft.decoration],
+  );
+  return result.rowCount === 1;
 }
 
 export interface DraftFields {

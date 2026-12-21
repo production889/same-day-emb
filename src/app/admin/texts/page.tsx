@@ -321,7 +321,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
               ) : isTwilioConfigured() ? (
                 <>
                   {/* Their own sent reply starts a fresh form. A text coming in, or a colleague's reply, must not clear one being written. */}
-                  <ReplyForm key={`${phone}-${messages.filter((message) => message.kind === "reply" && message.sent_by === user.name).length}`} phone={phone} people={others} />
+                  <ReplyForm key={`${phone}-${messages.filter((message) => message.kind === "reply" && message.sent_by === user.name).length}`} phone={phone} people={others} canInvoice />
                 </>
               ) : null}
               <div className={DETAILS}>

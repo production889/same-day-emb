@@ -231,6 +231,15 @@ export async function listMessages(phone: string): Promise<SmsRow[]> {
   return result.rows;
 }
 
+/** The newest texts with this number, oldest first. */
+export async function listRecentMessages(phone: string): Promise<Array<Pick<SmsRow, "created_at" | "direction" | "body" | "kind" | "status" | "media_count">>> {
+  const result = await (await pool()).query<Pick<SmsRow, "created_at" | "direction" | "body" | "kind" | "status" | "media_count">>(
+    "SELECT created_at, direction, body, kind, status, media_count FROM sms_messages WHERE phone = $1 ORDER BY created_at DESC, id DESC LIMIT 300",
+    [phone],
+  );
+  return result.rows.reverse();
+}
+
 export interface QuoteText {
   id: string;
   created_at: string;

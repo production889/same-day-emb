@@ -18,7 +18,8 @@ here is off until the Twilio settings below exist.
 | A customer texts the shop | "Text from ..." + link to answer it | Owner |
 
 Customer texts land in the **Texts** tab, one conversation per number, matched to the customer's newest
-request and invoice by phone. Staff reply there.
+request and invoice by phone. Staff reply there. `@invoice` in a reply makes a draft invoice from the
+conversation and is never sent to the customer (`docs/INVOICING.md`).
 
 The search box above the conversations looks through customers' names, companies, emails and numbers, and
 every message sent or received. When a message matches, the list shows that message and its date.

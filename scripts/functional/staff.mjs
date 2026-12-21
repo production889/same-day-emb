@@ -1,6 +1,7 @@
 // Functional checks for staff logins: setting a password from the private link, and what each role can
 // reach. Called by invoicing.mjs, signed in as the owner, with that run's customers, quotes and invoices.
 import { runTaggingChecks } from "./tagging.mjs";
+import { runTextInvoiceChecks } from "./text-invoice.mjs";
 
 export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
   await database.query("DELETE FROM staff; DELETE FROM text_notes");
@@ -91,6 +92,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   check("a text records who wrote it, and only staff see that", mariaSent.headers.get("location")?.includes("text=sent") && signed?.sent_by === "Maria" && standIns.texts.at(-1).body === "Maria here, your hats are ready." && (await page("/admin/texts?phone=%2B16265550155")).replace(/<!-- -->/g, "").includes("New text · Maria"));
 
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
+  await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {
