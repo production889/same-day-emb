@@ -58,9 +58,110 @@ export const RATE_CARD: Record<Exclude<ProductCategory, "other">, CategoryRates>
   },
 };
 
-/** One-time embroidery digitizing fee, waived at or above the quantity below. */
-export const DIGITIZING_FEE = 35;
-export const DIGITIZING_WAIVED_AT_QUANTITY = 24;
+/**
+ * Embroidery on garments we supply: the garment's cost plus GARMENT_MARKUP_PERCENT, plus a flat amount per
+ * piece by quantity, for one left-chest or hat-front logo. From 12 pieces up the flat amounts are what the
+ * owner charged above cost in 2025-2026 (DecoNetwork export, 608 orders); the 1, 2-4 and 5-11 steps and the
+ * markup were raised at the owner's choice (2026-12-21). Logo setup works as for every order (SETUP_FEE).
+ */
+export const GARMENT_MARKUP_PERCENT = 15;
+export const SUPPLIED_EMBROIDERY_SHEET: ReadonlyArray<{ minQuantity: number; each: number }> = [
+  { minQuantity: 1, each: 20 },
+  { minQuantity: 2, each: 16 },
+  { minQuantity: 5, each: 14 },
+  { minQuantity: 12, each: 12 },
+  { minQuantity: 24, each: 10.5 },
+  { minQuantity: 48, each: 9.5 },
+  { minQuantity: 144, each: 7.75 },
+];
+
+/**
+ * What the suggested style in RATE_CARD costs the shop from SanMar or S&S, per piece, as the owner last paid
+ * (DecoNetwork export, 2026). UPDATE when supplier prices change. A category without a cost keeps the rate card.
+ */
+export const GARMENT_COSTS: Partial<Record<Exclude<ProductCategory, "other">, number>> = {
+  tshirts: 3.74, // Gildan 5000
+  "performance-tees": 5.13, // Sport-Tek ST350
+  polos: 12.04, // Port Authority K500
+  hats: 6.75, // Richardson 112
+  hoodies: 14.76, // Gildan 18500
+};
+
+/**
+ * One-time embroidery setup, at any quantity. Set by the owner (2026-12-18). Charged only for a logo or
+ * artwork that has to be digitized; names, words and numbers typed on a computer have no setup (owner,
+ * 2026-12-21). A company sees it as its own line. Anyone else gets one price with the setup already in it.
+ */
+export const SETUP_FEE = 50;
+
+/**
+ * The two embroidery-only price sheets for items the customer brings, one small design (up to left-chest
+ * size). Set by the owner (2026-12-21), worked out from what the shop charged in person 2024 to 2026.
+ *
+ * Personalized gift: one all-in price, never a setup line. A logo's first piece carries the setup.
+ */
+export const GIFT_SHEET = {
+  text: { first: 25, eachAfter: 20 },
+  logo: { first: 50, eachAfter: 25 },
+} as const;
+
+/**
+ * Small business: embroidery per piece by quantity, plus SETUP_FEE once for a logo (none for text).
+ * Each step applies from its minimum quantity up.
+ */
+export const BUSINESS_SHEET: ReadonlyArray<{ minQuantity: number; each: number }> = [
+  { minQuantity: 1, each: 35 },
+  { minQuantity: 2, each: 25 },
+  { minQuantity: 5, each: 20 },
+  { minQuantity: 12, each: 12 },
+  { minQuantity: 24, each: 10 },
+  { minQuantity: 48, each: 8 },
+  { minQuantity: 144, each: 7 },
+];
+
+/**
+ * Embroidery on items the customer brings, per piece. Set by the owner (2026-12-18). There is no price here
+ * for anything else they bring (jackets, bags, hats, other spots, DTF): the owner prices those.
+ */
+export const OWN_ITEM_PRICES = {
+  /** A sash or stole: one flat price, never a setup fee. */
+  sash: 40,
+  /** One left-chest logo on a shirt or polo, plus the setup fee. Used by order-pricing; the chat uses the sheets above. */
+  shirtLeftChest: 15,
+  /** One large back design, about 10 inches wide, on a shirt or sweatshirt, plus the setup fee. */
+  largeBack: 55,
+} as const;
+
+/** Used by order-pricing only. The chat prices rush on customers' own items with OWN_ITEM_RUSH below. */
+export const OWN_ITEM_RUSH_DAYS = 3;
+
+/**
+ * One large design on the back of a jacket the customer brings, per piece by quantity, plus SETUP_FEE once
+ * for a logo. The owner set $100 for one (about $150 with setup, 2026-12-21). The steps below one piece
+ * are a DRAFT for the owner to confirm. Stitch count can move the final price; the owner approves it.
+ */
+export const JACKET_BACK_SHEET: ReadonlyArray<{ minQuantity: number; each: number }> = [
+  { minQuantity: 1, each: 100 },
+  { minQuantity: 2, each: 85 },
+  { minQuantity: 5, each: 70 },
+  { minQuantity: 12, each: 55 },
+  { minQuantity: 24, each: 45 },
+  { minQuantity: 48, each: 40 },
+];
+
+/**
+ * Rush on items the customer brings, by business days (Monday to Friday) from today to the in-hands date.
+ * The owner set 50% for same day, stepping down to 5 business days (2026-12-21); the steps between are a
+ * DRAFT. It is built into the price and never shown or named to the customer. Setup is not rushed.
+ */
+export const OWN_ITEM_RUSH: ReadonlyArray<{ maxBusinessDays: number; percent: number }> = [
+  { maxBusinessDays: 0, percent: 50 },
+  { maxBusinessDays: 1, percent: 40 },
+  { maxBusinessDays: 2, percent: 30 },
+  { maxBusinessDays: 3, percent: 20 },
+  { maxBusinessDays: 4, percent: 15 },
+  { maxBusinessDays: 5, percent: 10 },
+];
 
 /**
  * Rush surcharge by days between today and the in-hands date.

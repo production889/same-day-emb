@@ -12,8 +12,8 @@ import { listNotes, listTaggable, markTagSeen, mayOpenConversation, personKey, r
 import { copyMissingPictures } from "@/server/texting";
 import { isTwilioConfigured } from "@/server/twilio";
 
-import { signOutAction } from "../actions";
-import { AdminTabs } from "../admin-tabs";
+import { AdminShell } from "../admin-shell";
+import { QuoteStatusTabs } from "../quote-status-tabs";
 import { timestamp } from "../format";
 import { finishTagAction, reopenTagAction } from "../texts/actions";
 import { Conversation } from "../texts/conversation";
@@ -42,20 +42,14 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const showMoney = user.role !== "production";
 
   return (
-    <div className={`mx-auto px-5 py-12 md:px-8 ${showMoney ? "max-w-6xl" : "max-w-4xl"}`}>
+    <AdminShell active={showMoney ? "quotes" : "inbox"}>
+    <div className={`mx-auto px-5 py-8 md:px-8 lg:py-10 ${showMoney ? "max-w-6xl" : "max-w-4xl"}`}>
       <LiveRefresh seconds={10} />
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="display-type text-title">For you</h1>
-          <p className="mt-2 text-slate">Signed in as {user.name}. Conversations you&apos;re tagged in show up here.</p>
-        </div>
-        <form action={signOutAction}>
-          <Button type="submit" variant="outline" size="md">
-            Sign out
-          </Button>
-        </form>
-      </div>
-      {showMoney ? <AdminTabs active="inbox" counts={await countQuotesByStatus()} /> : null}
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{showMoney ? "Quotes" : "For you"}</h1>
+        <p className="mt-1 text-sm text-slate">Conversations you&apos;re tagged in show up here.</p>
+      </header>
+      {showMoney ? <QuoteStatusTabs active="inbox" counts={await countQuotesByStatus()} /> : null}
       {notice === "done" ? (
         <p role="status" className="mt-5 font-semibold text-lime">
           Marked done.
@@ -104,6 +98,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         </section>
       ) : null}
     </div>
+    </AdminShell>
   );
 }
 
@@ -116,6 +111,7 @@ async function TaggedConversation({ user, phone, text, note }: { user: CurrentUs
   const others = people.filter((person) => person.key !== me);
 
   return (
+    <AdminShell active="inbox">
     <div className="mx-auto max-w-3xl px-5 py-10 md:px-8">
       <LiveRefresh />
       <Link href="/admin/inbox" className={buttonVariants({ size: "md", variant: "outline" })}>
@@ -139,6 +135,7 @@ async function TaggedConversation({ user, phone, text, note }: { user: CurrentUs
       ) : null}
       <NoteForm key={`note-${phone}-${notes.filter((row) => row.author === me).length}`} phone={phone} people={others} />
     </div>
+    </AdminShell>
   );
 }
 

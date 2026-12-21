@@ -4,13 +4,14 @@ import { dialable } from "@/domain/follow-up";
 import { siteUrl } from "@/server/site-url";
 import { agentTakesText, attachTextPicturesToQuote, getAgentSession, runAgentForPhone, setAgentOn } from "@/server/sms-agent";
 import { contextForPhone, recordIncoming, setOptedOut } from "@/server/sms-db";
+import { drawWantedMockups, readTextPictures } from "@/server/text-mockups";
 import { alertOwnerByText, copyTextPictures } from "@/server/texting";
 import { isTwilioConfigured, isValidTwilioSignature } from "@/server/twilio";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-/** Room for the AI's reply, written after Twilio has its answer. */
-export const maxDuration = 60;
+/** Room for the AI's reply and a mockup, both made after Twilio has its answer. */
+export const maxDuration = 300;
 
 const MAX_BODY_BYTES = 64_000;
 const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "OPTOUT", "REVOKE"]);
@@ -60,11 +61,13 @@ export async function POST(request: NextRequest) {
   if (fresh && !stopped && !started && (await agentTakesText(phone, sid, body))) {
     // Twilio gets its answer now; the reply is written and texted right after.
     after(async () => {
-      if (mediaCount > 0 && (await copyTextPictures(sid))) {
+      if (mediaCount > 0) {
         const session = await getAgentSession(phone);
-        if (session) await attachTextPicturesToQuote(sid, session.quote_id).catch(() => undefined);
+        if ((await copyTextPictures(sid)) && session) await attachTextPicturesToQuote(sid, session.quote_id).catch(() => undefined);
+        await readTextPictures(sid, session?.quote_id ?? null);
       }
       await runAgentForPhone(phone);
+      await drawWantedMockups(phone);
     });
     return twiml();
   }

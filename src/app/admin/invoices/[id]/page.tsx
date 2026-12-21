@@ -42,6 +42,7 @@ import {
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
 import { DeadlineField } from "./deadline-field";
 import { LineItems } from "./line-items";
+import { AdminShell } from "../../admin-shell";
 
 export const metadata: Metadata = { title: "Invoice" };
 export const dynamic = "force-dynamic";
@@ -140,6 +141,7 @@ export default async function InvoicePage({
   const rows: Array<InvoiceItem | null> = isDraft && !fromQuote ? [...goods, ...Array.from({ length: BLANK_ROWS }, () => null)] : goods;
 
   return (
+    <AdminShell active="invoices">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
         ← All invoices
@@ -685,6 +687,7 @@ export default async function InvoicePage({
         </div>
       </div>
     </div>
+    </AdminShell>
   );
 }
 

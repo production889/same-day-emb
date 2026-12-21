@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
-import { estimateQuote } from "@/domain/pricing";
+import { customerEstimate, estimateQuote } from "@/domain/pricing";
 import { runIntakeTurn, isContactComplete } from "@/server/ai/intake-agent";
 import type { MockupSpec } from "@/server/ai/mockup";
 import { getQuote, listActiveGuidance, saveQuote } from "@/server/db";
@@ -112,12 +112,17 @@ export async function POST(request: NextRequest) {
     const { brief, productCategory, garmentColor } = result;
     const ownItems = result.garmentSource === "customer-supplied";
 
-    // The rate card prices include a garment, so it does not apply to a customer's own items.
-    const estimate = ownItems ? null : estimateQuote({
-      category: productCategory,
-      decorationMethod: brief.decorationMethod,
-      quantity: brief.quantity,
-      requestedDate: brief.requestedDate,
+    const estimate = estimateQuote({
+      category: result.productCategory,
+      decorationMethod: result.brief.decorationMethod,
+      quantity: result.brief.quantity,
+      requestedDate: result.brief.requestedDate,
+      ownItems: result.garmentSource === "customer-supplied",
+      ownItemKind: result.ownItemKind,
+      designSpot: result.designSpot,
+      designKind: result.designKind,
+      forCompany: result.forCompany,
+      needsPersonPrice: result.needsPersonPrice,
     });
 
     // Enough detail to draw a preview: a garment we know, its color, and where the logo goes.
@@ -162,7 +167,7 @@ export async function POST(request: NextRequest) {
       missingContact: result.needsContact
         ? (["email", "phone"] as const).filter((field) => result.contact[field] === null)
         : [],
-      estimate,
+      estimate: customerEstimate(estimate),
       mockupSpec,
     });
   } catch (error) {

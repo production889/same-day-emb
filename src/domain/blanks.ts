@@ -11,13 +11,15 @@ export interface BlankSku {
   costCents: number | null;
   /** S&S's own path for the color's front photo ("Images/Color/..."), or null. Shown through /admin/blanks/image. */
   frontImage: string | null;
+  /** S&S's path for the color's back photo, or null. */
+  backImage?: string | null;
   /** S&S's path for the color swatch, or null. */
   swatchImage: string | null;
 }
 
 export interface BlankGrid {
   sizes: string[];
-  colors: Array<{ name: string; cells: Array<BlankSku | null>; totalQty: number; frontImage: string | null; swatchImage: string | null }>;
+  colors: Array<{ name: string; cells: Array<BlankSku | null>; totalQty: number; frontImage: string | null; backImage: string | null; swatchImage: string | null }>;
 }
 
 /** Turns a dollar amount from S&S (a number like 3.12) into whole cents. */
@@ -40,6 +42,7 @@ export function toGrid(skus: BlankSku[]): BlankGrid {
       cells: sizes.map((size) => list.find((sku) => sku.sizeName === size) ?? null),
       totalQty: list.reduce((sum, sku) => sum + sku.qty, 0),
       frontImage: list.find((sku) => sku.frontImage)?.frontImage ?? null,
+      backImage: list.find((sku) => sku.backImage)?.backImage ?? null,
       swatchImage: list.find((sku) => sku.swatchImage)?.swatchImage ?? null,
     }));
   return { sizes, colors };

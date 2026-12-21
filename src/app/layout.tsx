@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { connection } from "next/server";
 
-import { HideOnHome } from "@/components/layout/hide-on-home";
+import { HideOnHome, SkipLink } from "@/components/layout/hide-on-home";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { site } from "@/config/site";
@@ -42,12 +42,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${archivo.variable} dark h-full antialiased`}>
       <body className="flex min-h-full flex-col">
-        <a
-          href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-lime focus:px-4 focus:py-2.5 focus:font-semibold focus:text-ink"
-        >
-          Skip to main content
-        </a>
+        <SkipLink className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-lime focus:px-4 focus:py-2.5 focus:font-semibold focus:text-ink" />
         <HideOnHome>
           <SiteHeader />
         </HideOnHome>

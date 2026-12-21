@@ -9,6 +9,7 @@ import { listActiveGuidance, listReviews } from "@/server/db";
 import { timestamp } from "../format";
 import { approveAllAction, decideSuggestionAction, runReviewAction } from "./actions";
 import { RunReviewButton } from "./run-review-button";
+import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Conversation review" };
 // A review reads up to 40 chats in one AI request, which can take a minute.
@@ -29,6 +30,7 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
   const [guidance, reviews] = await Promise.all([listActiveGuidance(), listReviews(8)]);
 
   return (
+    <AdminShell active="review">
     <div className="mx-auto max-w-4xl px-5 py-12 md:px-8">
       <Link href="/admin" className="text-sm font-semibold text-lime hover:underline">
         Back to quotes
@@ -162,5 +164,6 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
         ))
       )}
     </div>
+    </AdminShell>
   );
 }

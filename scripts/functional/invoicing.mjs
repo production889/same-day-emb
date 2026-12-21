@@ -451,7 +451,8 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const expectedPaid = (await one(
     "SELECT (SELECT count(*) FROM quotes WHERE status = 'paid') + (SELECT count(*) FROM invoices i WHERE i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid'))::int AS n",
   )).n;
-  check("the Paid tab count includes paid invoices", paidTab.includes(`Paid · ${expectedPaid}`), String(expectedPaid));
+  // The status tab shows its label, then its count in a badge.
+  check("the Paid tab count includes paid invoices", new RegExp(`>Paid</span><span[^>]*>${expectedPaid}</span>`).test(paidTab), String(expectedPaid));
 
   // --- Customer details and billing address ------------------------------------------------------
   const walkInPage = await page(walkInPath);
@@ -1119,11 +1120,15 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const leadQuote = await one("SELECT id, status, source, customer_phone FROM quotes WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 1", [lead]);
   check("the text conversation becomes a request in Quotes, marked as from text", leadQuote?.source === "text" && leadQuote.status === "in-progress", JSON.stringify(leadQuote));
   check("once the order details are in, the AI asks for name and email by text", textsTo(lead).at(-1)?.body.includes("what's your name and the best email for your quote?"));
+  // 50 supplied K500 polos at $23.50 (cost plus 15% plus $9.50), with the $50 setup inside the price because nobody said it is for a company.
+  const startingPrice = "Starting price: about $24.50 to $28.25 each, so about $1,225 to $1,413 for 50";
+  check("the starting price from the price rules is texted", textsTo(lead)[0].body.includes(startingPrice) && !/setup/i.test(textsTo(lead)[0].body), textsTo(lead)[0].body);
   check("the AI's texts are saved as AI replies", (await one("SELECT count(*)::int AS n FROM sms_messages WHERE phone = $1 AND kind = 'ai-reply'", [lead])).n === 1);
 
   // A picture texted during the request goes on the request's files.
   await incoming({ MessageSid: "MM00000000000000000000000000000202", From: lead, To: "+18005550100", Body: "here's our logo", NumMedia: "1" });
   await waitFor(() => textsTo(lead).length >= 2);
+  check("the starting price is not repeated on every text", !textsTo(lead)[1].body.includes("Starting price"), textsTo(lead)[1].body);
   check("a logo texted to the AI is put on the request's files", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'quote' AND owner_id = $1 AND file_name LIKE 'texted-%'", [leadQuote.id])).n === 1);
 
   // The owner replies: the AI stops.
@@ -1144,7 +1149,149 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   await incoming({ MessageSid: "SM00000000000000000000000000000204", From: lead, To: "+18005550100", Body: "how much will it be?", NumMedia: "0" });
   await waitFor(() => textsTo(lead).length >= leadTextsBefore + 2);
   standIns.settings.smsReplyWithPrice = false;
-  check("a reply with a price in it is never texted", textsTo(lead).length === leadTextsBefore + 2 && !/\$\s?\d/.test(textsTo(lead).at(-1)?.body ?? "$1"), textsTo(lead).at(-1)?.body);
+  check(
+    "a price the model made up is never texted; asking gets the price from the rules",
+    textsTo(lead).length === leadTextsBefore + 2 && !textsTo(lead).at(-1)?.body.includes("$300") && textsTo(lead).at(-1)?.body.includes(startingPrice),
+    textsTo(lead).at(-1)?.body,
+  );
+
+  // A customer's own sash is $40 flat; a job no rule covers gets no price at all.
+  const sashLead = "+19095550186";
+  standIns.settings.brief = { product: "graduation sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", designSpot: null };
+  await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
+  await waitFor(() => textsTo(sashLead).length >= 1);
+  check("a customer's own sashes get the flat price by text", textsTo(sashLead)[0]?.body.includes("Starting price: $40 each, so $80 for 2, before tax"), textsTo(sashLead)[0]?.body);
+  const mixedLead = "+19095550187";
+  standIns.settings.brief = { needsPersonPrice: true };
+  await incoming({ MessageSid: "SM00000000000000000000000000000287", From: mixedLead, To: "+18005550100", Body: "How much for 10 shirts and 3 hats? Quote please", NumMedia: "0" });
+  await waitFor(() => textsTo(mixedLead).length >= 1);
+  standIns.settings.brief = {};
+  const mixedQuote = await one("SELECT id, per_piece_low FROM quotes WHERE customer_phone = $1", [mixedLead]);
+  check("a mixed order gets an answer with no price, and none is saved", textsTo(mixedLead).length === 1 && !textsTo(mixedLead)[0].body.includes("$") && mixedQuote?.per_piece_low === null, textsTo(mixedLead)[0]?.body);
+
+  // Product pictures by text: what we can get from S&S, in the customer's color.
+  const shopper = "+19095550190";
+  const shopItem = (category, color, product = null) => ({ category, color, placement: null, method: null, product, changed: false });
+  const shopText = async (number, Body) => {
+    const before = textsTo(shopper).length;
+    await incoming({ MessageSid: `SM000000000000000000000000000003${number}`, From: shopper, To: "+18005550100", Body, NumMedia: "0" });
+    await waitFor(() => textsTo(shopper).length > before);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return textsTo(shopper).slice(before);
+  };
+  standIns.settings.brief = { product: "t-shirts", productCategory: "tshirts", quantity: 12, decorationMethod: "dtf", garmentSource: null, mockups: [shopItem("tshirts", "white")] };
+  const shopFirst = await shopText("01", "Quote for 12 white shirts");
+  check("no products are shown before we know the customer wants us to supply them", shopFirst.length === 1 && shopFirst[0].media.length === 0, JSON.stringify(shopFirst));
+  standIns.settings.ssDown = true;
+  standIns.settings.brief = { ...standIns.settings.brief, garmentSource: "we-supply" };
+  const shopDown = await shopText("02", "You supply them");
+  check("when S&S can't be reached, the customer still gets an answer", shopDown.length === 1 && shopDown[0].media.length === 0 && !shopDown[0].body.includes("Gildan 5000 ("), JSON.stringify(shopDown));
+  standIns.settings.ssDown = false;
+  const shopShown = await shopText("03", "What do you have?");
+  check(
+    "the AI's text shows the products we can get, with a picture of each",
+    shopShown.length === 1 && shopShown[0].media.length === 2 && shopShown[0].body.includes("1. Gildan 5000 (Heavy Cotton T-Shirt) in White\n2. Comfort Colors 1717 (Garment-Dyed Heavyweight T-Shirt) in White\nWhich one do you like?"),
+    JSON.stringify(shopShown),
+  );
+  const shopPicture = await fetch((shopShown[0]?.media[0] ?? "").replace(/^https?:\/\/[^/]+/, origin));
+  check("the product picture opens at the address Twilio is given", shopPicture.status === 200 && (shopPicture.headers.get("content-type") ?? "").startsWith("image/jpeg"), String(shopPicture.status));
+  check("our cost from S&S is never texted", textsTo(shopper).every((text) => !/3\.12|2\.68|\$6\b/.test(text.body)));
+  const shopAgain = await shopText("04", "ok");
+  check("the same products are not sent twice", shopAgain.length === 1 && shopAgain[0].media.length === 0, JSON.stringify(shopAgain));
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [shopItem("tshirts", "navy", "gildan-5000")] };
+  const shopNavy = await shopText("05", "The first one, but in navy. How much?");
+  check("a picked product in another color is shown on its own, with the price for it", shopNavy.length === 1 && shopNavy[0].media.length === 1 && shopNavy[0].body.includes("Here's the Gildan 5000 (Heavy Cotton T-Shirt) in Navy.") && shopNavy[0].body.includes("using the Gildan 5000"), JSON.stringify(shopNavy));
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [shopItem("tshirts", "white", "comfort-colors-1717")] };
+  const shopOther = await shopText("06", "Actually the second one in white. How much?");
+  const shopQuote = await one("SELECT per_piece_low, product FROM quotes WHERE customer_phone = $1", [shopper]);
+  check(
+    "a pick the price rules don't cover gets no automatic price, and the request names it",
+    shopOther.length === 1 && !shopOther[0].body.includes("Starting price") && shopQuote.per_piece_low === null && shopQuote.product === "t-shirts (Comfort Colors 1717)",
+    JSON.stringify([shopOther, shopQuote]),
+  );
+  standIns.settings.brief = {};
+
+  // Mockups by text: a logo for white shirts and black hats comes back as two pictures.
+  const art = "+19095550188";
+  const artItem = (category, color, placement, method, changed = false, product = null) => ({ category, color, placement, method, product, changed });
+  standIns.settings.mockupDelay = 1500;
+  standIns.settings.brief = { productCategory: "tshirts", quantity: 13, needsPersonPrice: true, mockups: [artItem("tshirts", "white", "left chest and center back", "dtf"), artItem("hats", "black", "center front", "embroidery")] };
+  const drawnBefore = standIns.mockupRequests.length;
+  await incoming({ MessageSid: "MM00000000000000000000000000000288", From: art, To: "+18005550100", Body: "Quote for 10 white shirts and 3 black hats, here's our logo", NumMedia: "1" });
+  await waitFor(() => textsTo(art).length >= 1);
+  check("a texted logo is answered right away, saying a mockup is coming", textsTo(art).length === 1 && textsTo(art)[0].body.includes("I'm making a mockup with your logo now.") && textsTo(art)[0].media.length === 3, textsTo(art)[0]?.body);
+  await waitFor(() => textsTo(art).length >= 2);
+  const artMockup = textsTo(art)[1];
+  check("the shirt and hat mockups follow as pictures", artMockup?.body.startsWith("Here are your mockups!") && artMockup.media.length === 2, JSON.stringify(artMockup));
+  const artPicture = await fetch((artMockup?.media[0] ?? "").replace(/^https?:\/\/[^/]+/, origin));
+  check("the mockup picture opens at the address Twilio is given", artPicture.status === 200 && (artPicture.headers.get("content-type") ?? "").startsWith("image/jpeg"), String(artPicture.status));
+  const artDrawn = standIns.mockupRequests.slice(drawnBefore);
+  check(
+    "each mockup is drawn from the customer's logo and the S&S photos, with front and back for the shirt",
+    artDrawn.length === 2 &&
+      artDrawn.every((request) => request.images.every((image) => image.image_url.startsWith("data:image/jpeg;base64,"))) &&
+      artDrawn.some((request) => request.images.length === 3 && request.prompt.includes("same garment in white, shown twice side by side")) &&
+      artDrawn.some((request) => request.images.length === 2 && request.prompt.includes("same garment in black, front view")) &&
+      artMockup.body.includes("Shown on the Gildan 5000 in White and the Richardson 112 in Black."),
+    JSON.stringify(artDrawn.map((request) => request.prompt)).slice(0, 600),
+  );
+  const artQuote = await one("SELECT id FROM quotes WHERE customer_phone = $1", [art]);
+  check("the mockups are saved on the request and the AI was told the picture is a logo", (await one("SELECT count(*)::int AS n FROM quote_files WHERE quote_id = $1 AND kind = 'mockup'", [artQuote.id])).n === 2 && JSON.stringify((await one("SELECT transcript FROM quotes WHERE id = $1", [artQuote.id])).transcript).includes("texted their logo"));
+  await incoming({ MessageSid: "SM00000000000000000000000000000289", From: art, To: "+18005550100", Body: "Looks great", NumMedia: "0" });
+  await waitFor(() => textsTo(art).length >= 3);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  check("the same mockup is not drawn twice", textsTo(art).length === 3 && standIns.mockupRequests.length === drawnBefore + 2, String(standIns.mockupRequests.length - drawnBefore));
+
+  // A text that arrives while a mockup is being drawn still gets its answer.
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [artItem("tshirts", "navy", "left chest", "dtf", true)] };
+  await incoming({ MessageSid: "SM00000000000000000000000000000290", From: art, To: "+18005550100", Body: "Can the shirts be navy?", NumMedia: "0" });
+  await waitFor(() => textsTo(art).length >= 4);
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [artItem("tshirts", "navy", "left chest", "dtf")] };
+  await incoming({ MessageSid: "SM00000000000000000000000000000291", From: art, To: "+18005550100", Body: "And when would it be ready?", NumMedia: "0" });
+  await waitFor(() => textsTo(art).length >= 6);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const artLater = textsTo(art).slice(3);
+  check(
+    "a color change is redrawn once, and a question asked meanwhile is answered",
+    artLater.length === 3 && artLater.filter((text) => text.body.startsWith("Here's your mockup!") && text.media.length === 1).length === 1 && standIns.mockupRequests.length === drawnBefore + 3 && standIns.mockupRequests.at(-1).prompt.includes("same garment in navy"),
+    JSON.stringify(artLater),
+  );
+
+  // When the picture can't be drawn, the customer is told and the owner is texted.
+  standIns.settings.mockupFails = true;
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [artItem("tshirts", "red", "left chest", "dtf", true)] };
+  await incoming({ MessageSid: "SM00000000000000000000000000000292", From: art, To: "+18005550100", Body: "Try red", NumMedia: "0" });
+  await waitFor(() => textsTo(art).length >= 8);
+  check("a mockup that can't be drawn is owned up to, and the owner is texted", textsTo(art).at(-1).body.startsWith("I couldn't make your mockup just now.") && textsTo(OWNER).some((text) => text.body.startsWith(`A mockup for ${art} couldn't be drawn`)), textsTo(art).at(-1)?.body);
+  standIns.settings.mockupFails = false;
+
+  // Someone takes over while it is being drawn: the mockup is saved but not sent.
+  standIns.settings.mockupDelay = 5000;
+  standIns.settings.brief = { ...standIns.settings.brief, mockups: [artItem("tshirts", "green", "left chest", "dtf", true)] };
+  await incoming({ MessageSid: "SM00000000000000000000000000000293", From: art, To: "+18005550100", Body: "Or green", NumMedia: "0" });
+  await waitFor(() => textsTo(art).length >= 9);
+  await submit(`/admin/texts?phone=${encodeURIComponent(art)}`, "Send", { body: "Hi, Junior here. I'll finish this with you." });
+  await waitFor(async () => (await one("SELECT count(*)::int AS n FROM quote_files WHERE quote_id = $1 AND kind = 'mockup'", [artQuote.id])).n === 4);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  check("a mockup finished after staff take over is saved, not sent", textsTo(art).length === 10 && textsTo(art).at(-1).body.startsWith("Hi, Junior here") && (await one("SELECT count(*)::int AS n FROM quote_files WHERE quote_id = $1 AND kind = 'mockup'", [artQuote.id])).n === 4);
+  standIns.settings.mockupDelay = 0;
+
+  // A photo of the customer's own item alone is not drawn on.
+  const ownArt = "+19095550189";
+  standIns.settings.pictureKind = "item";
+  standIns.settings.brief = { garmentSource: "customer-supplied", ownItemKind: "other", mockups: [artItem("other", "black", "back", "embroidery")] };
+  const ownDrawnBefore = standIns.mockupRequests.length;
+  await incoming({ MessageSid: "MM00000000000000000000000000000294", From: ownArt, To: "+18005550100", Body: "Quote for this jacket", NumMedia: "1" });
+  await waitFor(() => textsTo(ownArt).length >= 1);
+  standIns.settings.pictureKind = "logo";
+  await incoming({ MessageSid: "MM00000000000000000000000000000295", From: ownArt, To: "+18005550100", Body: "and our logo", NumMedia: "1" });
+  await waitFor(() => textsTo(ownArt).length >= 3);
+  standIns.settings.brief = {};
+  check(
+    "a customer's own item is drawn on once both its photo and the logo are in",
+    !textsTo(ownArt)[0].body.includes("mockup") && textsTo(ownArt)[2]?.media.length === 1 && standIns.mockupRequests.length === ownDrawnBefore + 1 && standIns.mockupRequests.at(-1).images.length === 2,
+    JSON.stringify(textsTo(ownArt)),
+  );
 
   // Name and email by text finish the request.
   await incoming({ MessageSid: "SM00000000000000000000000000000205", From: lead, To: "+18005550100", Body: "I'm Text Tester, tester@example.test", NumMedia: "0" });

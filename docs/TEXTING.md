@@ -87,10 +87,26 @@ checks with the same algorithm as the site. No real text has been sent or receiv
   It keeps answering that number until the request is finished (awaiting approval), the owner pauses it,
   or a limit is hit. After that, texts go to the owner as before.
 - **First reply** says it is the shop's AI assistant, that a person reviews every quote, and how to opt out.
-- **No prices.** The model is told never to state one, and any reply with a dollar amount is replaced in
-  code. The rate-card estimate is saved on the request for the owner only.
+- **Starting prices.** The model is told never to state one, and any reply of its own with a dollar amount is
+  replaced in code. Code then adds a starting price from `src/config/pricing.ts` (`priceTextToSend` in
+  `src/domain/pricing.ts`) once the item, quantity, method and design spot are known, again if it changes, and
+  again if the customer asks. Jobs no rule covers get none: the owner prices them.
 - **Name and email** are asked for in the conversation; the phone is the sender's number.
 - **Pictures** the customer texts are copied from Twilio and put on the request's Files.
+- **Product pictures.** Once the customer wants us to supply the garments, the AI's reply carries pictures of
+  the S&S products we offer of that kind, in their color, with a numbered list (`src/server/products.ts`). The
+  products are in `src/config/products.ts`: the owner picks them, and S&S supplies the photo, name, colors and
+  stock. Nothing is shown twice, at most 10 pictures go out per request, and our cost is never texted. If S&S
+  can't be reached the reply goes out without pictures. The rate card prices one style of each kind, so when
+  the customer picks another one the owner prices it. The pick is added to the product on the request.
+- **Mockups.** The model looks at each picture and says whether it is a logo or the customer's item
+  (`src/server/ai/picture-reader.ts`). Once there is a logo and a known item, the AI's reply says a mockup is
+  coming, and the picture is drawn and texted a minute or two later (`src/server/text-mockups.ts`). Shirts and
+  hats in one order each get one. Without a color yet it uses white, or black for hats, and says so. A customer's own item needs a
+  photo of it and a spot for the logo. Items we supply are drawn on the S&S photo of the product they picked,
+  or of the first one listed for that kind. It is redrawn when the customer changes something or sends another
+  logo, up to 6 per request. If it can't be drawn, the customer is told a proof will come from the team and
+  the owner is texted. It is not sent if someone has taken over, but it is still saved on the request.
 - **The owner takes over** by replying in the Texts tab: the AI pauses for that customer. "Turn AI back on"
   resumes and answers a waiting text. "Let the AI take a new quote" starts a fresh request for a number.
   The open conversation refreshes every few seconds.

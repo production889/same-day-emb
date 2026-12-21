@@ -51,12 +51,12 @@ const bodySchema = z.object({
 });
 
 /** Decodes an image sent as a data URL and checks its type from the bytes themselves, not from what the browser claims. */
-function decodeImage(dataUrl: string, prefix: string, magic: Buffer, maxBytes: number): { base64: string; bytes: Buffer } | null {
+function decodeImage(dataUrl: string, prefix: string, magic: Buffer, maxBytes: number): { bytes: Buffer } | null {
   const base64 = dataUrl.slice(prefix.length);
   if (!/^[A-Za-z0-9+/]+=*$/.test(base64)) return null;
   const bytes = Buffer.from(base64, "base64");
   if (bytes.length > maxBytes || !bytes.subarray(0, magic.length).equals(magic)) return null;
-  return { base64, bytes };
+  return { bytes };
 }
 
 function fail(message: string, status: number) {
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
   const logoImage = decodeImage(logo, PNG_DATA_URL_PREFIX, PNG_MAGIC, MAX_LOGO_BYTES);
   if (logoImage === null) return fail("We couldn't read that logo. Please try another file.", 400);
 
-  let itemImage: { base64: string; bytes: Buffer } | null = null;
+  let itemImage: { bytes: Buffer } | null = null;
   if (spec.kind === "customer-item") {
     itemImage = itemPhoto ? decodeImage(itemPhoto, JPEG_DATA_URL_PREFIX, JPEG_MAGIC, MAX_ITEM_PHOTO_BYTES) : null;
     if (itemImage === null) return fail("We couldn't read the photo of your item. Please try another photo.", 400);
@@ -96,7 +96,12 @@ export async function POST(request: NextRequest) {
     if ((await countMockups(conversationId)) >= MAX_MOCKUPS_PER_CHAT) {
       return fail("That's the limit for previews in one chat. Our team will send a final proof with your quote.", 429);
     }
-    const mockupBase64 = await generateMockup(logoImage.base64, spec, itemImage?.base64, conversationId);
+    const mockupBase64 = await generateMockup(
+      { contentType: "image/png", bytes: logoImage.bytes },
+      spec,
+      itemImage ? [{ contentType: "image/jpeg", bytes: itemImage.bytes }] : [],
+      conversationId,
+    );
     await saveMockupFiles(conversationId, logoImage.bytes, Buffer.from(mockupBase64, "base64"), itemImage?.bytes ?? null);
     return NextResponse.json({ image: `data:image/jpeg;base64,${mockupBase64}` });
   } catch (error) {

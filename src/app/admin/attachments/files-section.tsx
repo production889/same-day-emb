@@ -69,7 +69,7 @@ export function FilesSection({
             name="files"
             multiple
             accept={ACCEPT_ATTRIBUTE}
-            className="rounded-lg border border-line-strong bg-raised/60 p-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-lime file:px-3 file:py-1.5 file:font-semibold file:text-ink"
+            className="rounded-lg border border-line-strong bg-raised/60 p-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-line-strong file:px-3 file:py-1.5 file:font-semibold file:text-foreground"
           />
         </label>
         {ownerType === "quote" ? (
@@ -77,7 +77,7 @@ export function FilesSection({
             <input type="checkbox" name="customerCanSee" value="yes" /> Show images on the customer&apos;s quote page
           </label>
         ) : null}
-        <Button type="submit" size="md" className="self-start">
+        <Button type="submit" size="md" variant="secondary" className="self-start">
           Upload
         </Button>
       </form>
