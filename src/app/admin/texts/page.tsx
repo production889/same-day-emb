@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { dialable } from "@/domain/follow-up";
+import { matchSnippet, readTextSearch } from "@/domain/text-search";
 import { requireAdmin } from "@/server/auth";
 import { customerForPhone } from "@/server/customer-links";
 import { intakeAddress } from "@/server/gmail";
@@ -11,7 +12,7 @@ import { listCustomers } from "@/server/invoice-db";
 import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { listNotes, listTaggable, listTags, markTagSeen, openTagNames, personKey } from "@/server/team-notes";
 import { copyMissingPictures } from "@/server/texting";
-import { contextForPhone, listMessages, listTextContacts, listThreads, markThreadRead } from "@/server/sms-db";
+import { contextForPhone, isOptedOut, listMessages, listTextContacts, listThreads, markThreadRead, SEARCH_LIMIT, searchThreads, type FoundThread } from "@/server/sms-db";
 import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
 
 import { timestamp } from "../format";
@@ -26,6 +27,7 @@ import { NoteForm } from "./note-form";
 import { ReplyForm } from "./reply-form";
 import { NOTE_RESULTS, RESULTS } from "./results";
 import { TagList } from "./tag-list";
+import { ThreadSearch } from "./thread-search";
 import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Texts" };
@@ -37,11 +39,24 @@ const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 /** On phones, the customer details, AI controls, tags and notes come after the messages and reply box. */
 const DETAILS = "max-lg:order-2";
 
+/** The name on the customer record with this number, as the open chat's heading shows it. */
+async function customerName(phone: string): Promise<string | null> {
+  const { customer } = await customerForPhone(phone);
+  return customer?.name ?? customer?.company ?? null;
+}
+
 /** Every text with customers on the shop's number, one conversation per number. */
-export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string; link?: string; profile?: string; note?: string }> }) {
+export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string; link?: string; profile?: string; note?: string; q?: string }> }) {
   const user = await requireAdmin();
   const me = personKey(user);
-  const { phone: requested, text, ai, new: startNew, link, profile, note } = await searchParams;
+  const { phone: requested, text, ai, new: startNew, link, profile, note, q = "" } = await searchParams;
+  const query = String(q).trim().slice(0, 80);
+  const search = readTextSearch(query);
+  /** Opening or closing a chat keeps the search. */
+  const listPath = (number?: string) => {
+    const params = new URLSearchParams({ ...(number ? { phone: number } : {}), ...(search ? { q: query } : {}) });
+    return params.size > 0 ? `/admin/texts?${params}` : "/admin/texts";
+  };
   const composing = startNew !== undefined && isTwilioConfigured();
   const phone = requested && !composing ? dialable(requested) : null;
   const linking = phone !== null && link !== undefined;
@@ -52,8 +67,8 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     await markTagSeen(phone, me);
     await copyMissingPictures(phone);
   }
-  const [threads, messages, context, contacts, owner, customers, notes, tags, people, taggedNames] = await Promise.all([
-    listThreads(),
+  const [threads, messages, context, contacts, owner, customers, notes, tags, people, taggedNames, optedOut] = await Promise.all([
+    search ? searchThreads(search) : listThreads().then((rows): FoundThread[] => rows.map((row) => ({ ...row, match: null }))),
     phone ? listMessages(phone) : Promise.resolve([]),
     phone ? contextForPhone(phone) : Promise.resolve(null),
     composing ? listTextContacts() : Promise.resolve([]),
@@ -63,14 +78,14 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     phone ? listTags(phone) : Promise.resolve([]),
     phone ? listTaggable() : Promise.resolve([]),
     openTagNames(),
+    phone ? isOptedOut(phone) : Promise.resolve(false),
   ]);
   const others = people.filter((person) => person.key !== me);
   const customer = owner?.customer ?? null;
   const customerEmail = customer?.email ?? context?.quoteEmail ?? null;
-  const optedOut = phone ? (threads.find((thread) => thread.phone === phone)?.opted_out ?? false) : false;
   const aiState = phone ? await agentStatus(phone) : "none";
   const aiSession = phone ? await getAgentSession(phone) : null;
-  const names = new Map(await Promise.all(threads.slice(0, 50).map(async (thread) => [thread.phone, (await contextForPhone(thread.phone)).name] as const)));
+  const names = new Map(await Promise.all(threads.slice(0, 50).map(async ({ phone: number }) => [number, (await contextForPhone(number)).name ?? (await customerName(number))] as const)));
 
   const heading = context?.name ?? customer?.name ?? customer?.company ?? phone;
 
@@ -97,14 +112,24 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
               </Link>
             ) : null}
           </div>
+          <ThreadSearch query={query} phone={phone} />
+          <p role="status" className={search ? "mt-3 text-sm text-slate" : "sr-only"}>
+            {!search
+              ? ""
+              : threads.length === 0
+                ? `Nothing matches “${query}”.`
+                : threads.length === SEARCH_LIMIT
+                  ? `The newest ${SEARCH_LIMIT} matches. Add a word to narrow it down.`
+                  : `${threads.length} ${threads.length === 1 ? "conversation" : "conversations"} found`}
+          </p>
           {threads.length === 0 ? (
-            <p className="mt-3 text-sm text-slate">No texts yet.</p>
+            search ? null : <p className="mt-3 text-sm text-slate">No texts yet.</p>
           ) : (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {threads.map((thread) => (
                 <li key={thread.phone}>
                   <Link
-                    href={`/admin/texts?phone=${encodeURIComponent(thread.phone)}`}
+                    href={listPath(thread.phone)}
                     aria-current={thread.phone === phone ? "page" : undefined}
                     className={`block rounded-lg px-3 py-3 hover:bg-raised ${thread.phone === phone ? "bg-raised" : ""}`}
                   >
@@ -115,11 +140,11 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                       ) : null}
                     </span>
                     <span className="mt-0.5 block truncate text-sm text-slate">
-                      {thread.last_direction === "out" ? "You: " : ""}
-                      {thread.last_body || "(picture)"}
+                      {(thread.match?.direction ?? thread.last_direction) === "out" ? "You: " : ""}
+                      {search && thread.match ? matchSnippet(thread.match.body, search.words) : thread.last_body || "(picture)"}
                     </span>
                     <span className="block text-xs text-slate">
-                      {timestamp(thread.last_at)}
+                      {timestamp(thread.match?.at ?? thread.last_at)}
                       {taggedNames.has(thread.phone) ? <span className="font-semibold text-notice"> · waiting on {taggedNames.get(thread.phone)?.join(", ")}</span> : null}
                     </span>
                   </Link>
@@ -134,7 +159,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
           className={`${cardClass} ${open ? "max-lg:flex max-lg:flex-col max-lg:p-4" : ""}`}
         >
           {open ? (
-            <Link href="/admin/texts" className="mb-3 inline-flex min-h-10 items-center gap-1.5 self-start text-sm font-semibold text-slate hover:text-foreground lg:hidden">
+            <Link href={listPath()} className="mb-3 inline-flex min-h-10 items-center gap-1.5 self-start text-sm font-semibold text-slate hover:text-foreground lg:hidden">
               <ArrowLeft aria-hidden="true" className="size-4" />
               All texts
             </Link>

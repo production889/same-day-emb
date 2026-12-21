@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { dialable } from "@/domain/follow-up";
 import type { TextContact } from "@/domain/text-contacts";
+import type { TextSearch } from "@/domain/text-search";
 
 import { pool } from "./db";
 
@@ -159,6 +160,51 @@ export async function listThreads(): Promise<ThreadSummary[]> {
        FROM sms_messages m ORDER BY m.phone, m.created_at DESC, m.id DESC`,
   );
   return result.rows.sort((a, b) => new Date(b.last_at).getTime() - new Date(a.last_at).getTime()).slice(0, 200);
+}
+
+export interface FoundThread extends ThreadSummary {
+  /** The newest message with every word searched for. Null when only the customer or number matched. */
+  match: { at: string; body: string; direction: "out" | "in" } | null;
+}
+
+/** Most conversations a search shows. */
+export const SEARCH_LIMIT = 50;
+
+/**
+ * Conversations where the customer's name, company or email, the number, or one of the messages matches,
+ * newest first. A number staff linked to a customer is not matched to other customer records with that phone.
+ */
+export async function searchThreads({ words, digits }: TextSearch): Promise<FoundThread[]> {
+  const hasEveryWord = (value: string) =>
+    `NOT EXISTS (SELECT 1 FROM unnest($1::text[]) word WHERE strpos(translate(lower(${value}), '‘’“”', '''''""'), word) = 0)`;
+  const result = await (await pool()).query<ThreadSummary & { match_at: string | null; match_body: string; match_direction: "out" | "in" }>(
+    `WITH threads AS (
+       SELECT DISTINCT ON (phone) phone, created_at, body, direction FROM sms_messages ORDER BY phone, created_at DESC, id DESC
+     ), found AS (
+       SELECT DISTINCT ON (phone) phone, created_at, body, direction FROM sms_messages WHERE ${hasEveryWord("body")} ORDER BY phone, created_at DESC, id DESC
+     ), people AS (
+       SELECT ${lastTen("p.phone")} AS number, concat_ws(' ', c.name, c.company, c.email) AS label FROM customer_phones p JOIN customers c ON c.id = p.customer_id
+       UNION ALL
+       SELECT ${lastTen("customer_phone")}, concat_ws(' ', customer_name, customer_email) FROM quotes
+       UNION ALL
+       SELECT ${lastTen("c.phone")}, concat_ws(' ', c.name, c.company, c.email) FROM customers c
+        WHERE NOT EXISTS (SELECT 1 FROM customer_phones p WHERE ${lastTen("p.phone")} = ${lastTen("c.phone")})
+     )
+     SELECT t.phone, t.created_at AS last_at, t.body AS last_body, t.direction AS last_direction,
+            f.created_at AS match_at, f.body AS match_body, f.direction AS match_direction,
+            (SELECT count(*)::int FROM sms_messages u WHERE u.phone = t.phone AND u.direction = 'in' AND u.read_at IS NULL) AS unread,
+            EXISTS (SELECT 1 FROM sms_opt_outs o WHERE o.phone = t.phone) AS opted_out
+       FROM threads t LEFT JOIN found f ON f.phone = t.phone
+      WHERE f.phone IS NOT NULL
+         OR strpos(t.phone, $2) > 0
+         OR ${lastTen("t.phone")} IN (SELECT number FROM people WHERE ${hasEveryWord("label")})
+      ORDER BY t.created_at DESC LIMIT ${SEARCH_LIMIT}`,
+    [words, digits],
+  );
+  return result.rows.map(({ match_at, match_body, match_direction, ...thread }) => ({
+    ...thread,
+    match: match_at === null ? null : { at: match_at, body: match_body, direction: match_direction },
+  }));
 }
 
 export async function listMessages(phone: string): Promise<SmsRow[]> {

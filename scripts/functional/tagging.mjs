@@ -31,6 +31,27 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   };
   const owner = { get: async (path) => new Response(await page(path)), post };
 
+  // Searching the conversations.
+  const { randomUUID: newId } = await import("node:crypto");
+  const linkedTo = newId();
+  await database.query("INSERT INTO customers (id, name, company, email) VALUES ($1, 'Zelda Quill', 'Quill Bakery', $2)", [linkedTo, `${linkedTo}@quill.test`]);
+  await database.query("INSERT INTO customer_phones (phone, customer_id) VALUES ($1, $2) ON CONFLICT (phone) DO UPDATE SET customer_id = EXCLUDED.customer_id", [other, linkedTo]);
+  const found = async (q) => {
+    const html = await read(maria, `/admin/texts?q=${encodeURIComponent(q)}`);
+    return { html, phones: [phone, other].map((number) => html.includes(`/admin/texts?phone=${encodeURIComponent(number)}&amp;q=`)).join() };
+  };
+  const byName = await found("quill ZELDA");
+  check("texts can be searched by customer name", byName.phones === "false,true" && byName.html.includes("1 conversation found"), byName.phones);
+  await database.query("DELETE FROM customer_phones WHERE phone = $1", [other]);
+  await database.query("UPDATE customers SET phone = '(626) 555-0178' WHERE id = $1", [linkedTo]);
+  const unlinkedName = await found("quill");
+  check("a customer found by the phone on their record is shown by name", unlinkedName.phones === "false,true" && unlinkedName.html.includes("Zelda Quill"), unlinkedName.phones);
+  check("texts can be searched by email and by part of a number", (await found(`${linkedTo}@quill`)).phones === "false,true" && (await found("(626) 555-0177")).phones === "true,false");
+  const byWords = await found("image sent");
+  check("texts can be searched by words in an older message, which is the one shown", byWords.phones === "true,false" && byWords.html.includes("Can you use the image I sent?") && !byWords.html.includes("pay here"), byWords.phones);
+  check("a search treats curly quotes and % as plain text", (await found("can’t pay")).phones === "true,false" && (await found("100%_zz")).html.includes("Nothing matches"));
+  await database.query("DELETE FROM customers WHERE id = $1", [linkedTo]);
+
   check("before being tagged, production staff can't open the conversation or its picture", (await jenny.get(at("/admin/inbox"))).headers.get("location") === "/admin/inbox" && (await jenny.get(tagPicture)).status === 404);
   check("alerts need sign-in, and start empty", (await visitor.get("/admin/inbox/alerts")).status === 401 && (await alerts(jenny)).unread === 0 && (await alerts(jenny)).latest === 0);
 
