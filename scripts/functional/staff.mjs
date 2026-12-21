@@ -48,7 +48,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const quote = await one("SELECT id FROM quotes ORDER BY created_at LIMIT 1");
   const invoice = await one("SELECT id, customer_id FROM invoices WHERE customer_id IS NOT NULL LIMIT 1");
   const media = await one("SELECT id FROM sms_media LIMIT 1");
-  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/spend", "/admin/review", "/admin/staff"];
+  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/pricing", "/admin/spend", "/admin/review", "/admin/staff"];
   const opened = [];
   for (const path of pages) {
     const response = await jenny.get(path);

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeDollarSign, FileText, Inbox, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
+import { BadgeDollarSign, FileText, Tags, Inbox, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review";
+export type AdminSection = "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
 
 interface NavItem {
   section: AdminSection;
@@ -36,6 +36,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: null },
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
+    { section: "pricing", href: "/admin/pricing", label: "Pricing", icon: Tags, count: null },
   ];
   if (user.role === "owner") {
     items.push(
