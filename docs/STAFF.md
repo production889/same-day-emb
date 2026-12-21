@@ -9,6 +9,9 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
 | API spend, AI cost of a request, conversation review | Yes | No | No |
 | Staff logins | Yes | No | No |
 | Conversations they are tagged in | Yes | Yes | Yes, without prices |
+| Today page, confirming jobs, marking checks | Yes | Yes | No |
+| Production settings | Yes | No | No |
+| Production floor: Start and Done | Yes | Yes | Yes, their own or unassigned jobs, without prices |
 
 - The owner adds people on the **Staff** tab. That gives a private link, shown once, that works once and
   for 7 days. The person chooses their own password there, so nobody else knows it.

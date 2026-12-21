@@ -1,5 +1,6 @@
 // Functional checks for staff logins: setting a password from the private link, and what each role can
 // reach. Called by invoicing.mjs, signed in as the owner, with that run's customers, quotes and invoices.
+import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
 
 export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
@@ -91,6 +92,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   check("a text records who wrote it, and only staff see that", mariaSent.headers.get("location")?.includes("text=sent") && signed?.sent_by === "Maria" && standIns.texts.at(-1).body === "Maria here, your hats are ready." && (await page("/admin/texts?phone=%2B16265550155")).replace(/<!-- -->/g, "").includes("New text · Maria"));
 
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
+  await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {
@@ -112,5 +114,5 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   check("signing out ends the session, not just the cookie", (await as(jennyAgain.cookie).get("/admin/inbox")).headers.get("location") === "/admin/sign-in");
   for (let attempt = 0; attempt < 11; attempt += 1) await signIn("jenny", "guess");
   const ownerStill = await visitor.get("/admin/sign-in");
-  check("guessing is cut off, without locking out the owner", (await signIn("jenny", "a brand new password")).location?.includes("error=limited") && ownerStill.status === 200 && (await signIn("", "functional-test-password")).location === "/admin");
+  check("guessing is cut off, without locking out the owner", (await signIn("jenny", "a brand new password")).location?.includes("error=limited") && ownerStill.status === 200 && (await signIn("", "functional-test-password")).location === "/admin/today");
 }
