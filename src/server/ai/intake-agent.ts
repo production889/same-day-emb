@@ -106,7 +106,7 @@ function smsRules(context: IntakeContext): string[] {
 /** How to fill the fields that choose a price rule. The same for the website and texts. */
 const PRICE_RULE_FIELDS = [
   "Fill these from what the customer said; they are for the shop only, so never mention them.",
-  "ownItemKind, only when the customer brings their own items: sash for a sash or stole; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; other for anything else, including jackets, bags, hats, aprons, blankets and jeans.",
+  "ownItemKind, only when the customer brings their own items: sash for a sash or stole; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; jacket for a jacket, coat or vest; other for anything else, including bags, hats, aprons, blankets and jeans.",
   "designSpot: left-chest for one small logo or name on the chest; large-back for one large design on the back; other-single for one design anywhere else, such as the front of a hat; multiple for more than one spot on the same item. Null until they say where it goes.",
   "designKind: text when the design is only names, words, initials or numbers; logo for a logo, picture, drawing or any other artwork. Null until you know.",
   "forCompany: true when the order is for a business, team or organization, false when it is personal or a gift, null when you can't tell. Do not ask just to fill this in.",

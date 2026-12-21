@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { businessToday, estimateQuote, priceText, priceTextToSend, type EstimateInput } from "./pricing";
+import { businessDaysBetween, businessToday, customerEstimate, estimateQuote, priceText, priceTextToSend, type EstimateInput } from "./pricing";
 
 const TODAY = "2026-11-22";
 
@@ -94,6 +94,37 @@ describe("customers' own items", () => {
     expect(own({ ownItemKind: "shirt", designSpot: "left-chest", designKind: "logo", quantity: 12 })).toMatchObject({ perPieceLow: 16.25, totalLow: 195, setupFee: 0 });
   });
 
+  it("prices a jacket back at $100 for one plus the $50 logo setup, stepping down with quantity", () => {
+    const back = (quantity: number, forCompany = false) => own({ ownItemKind: "jacket", designSpot: "large-back", quantity, forCompany });
+    expect(back(1)).toMatchObject({ perPieceLow: 150, totalLow: 150, setupFee: 0 });
+    expect(back(1, true)).toMatchObject({ perPieceLow: 100, totalLow: 150, setupFee: 50 });
+    expect(back(12, true)).toMatchObject({ perPieceLow: 55, totalLow: 710 });
+    expect(back(50, true)).toMatchObject({ perPieceLow: 40, totalLow: 2050 });
+    expect(own({ ownItemKind: "jacket", designSpot: "large-back", designKind: "text" })).toMatchObject({ totalLow: 100 });
+  });
+
+  it("builds a hidden rush into the price: 50% same day, stepping down to 5 business days", () => {
+    // TODAY is Sunday 2026-11-22.
+    const sash = (requestedDate: string) => own({ ownItemKind: "sash", requestedDate });
+    expect(sash("2026-11-22")).toMatchObject({ perPieceLow: 60, rushPercent: 50, rushLabel: null });
+    expect(sash("2026-11-23")).toMatchObject({ perPieceLow: 56, rushPercent: 40 });
+    expect(sash("2026-11-27")).toMatchObject({ perPieceLow: 44, rushPercent: 10 });
+    expect(sash("2026-11-30")).toMatchObject({ perPieceLow: 40, rushPercent: 0 });
+    const biz = own({ ownItemKind: "shirt", designSpot: "left-chest", quantity: 12, forCompany: true, requestedDate: "2026-11-23" })!;
+    expect(biz).toMatchObject({ perPieceLow: 16.75, setupFee: 50, totalLow: 251 });
+    const gift = own({ ownItemKind: "shirt", designSpot: "left-chest", quantity: 2, requestedDate: "2026-11-22" })!;
+    expect(gift).toMatchObject({ firstPiece: 75, eachAfter: 37.5, totalLow: 112.5 });
+    expect(priceText(gift)).not.toContain("rush");
+    expect(customerEstimate(gift)?.rushPercent).toBe(0);
+  });
+
+  it("counts business days Monday to Friday", () => {
+    expect(businessDaysBetween("2026-11-20", "2026-11-20")).toBe(0);
+    expect(businessDaysBetween("2026-11-20", "2026-11-23")).toBe(1);
+    expect(businessDaysBetween("2026-11-20", "2026-11-27")).toBe(5);
+    expect(businessDaysBetween("2026-11-20", "2026-11-19")).toBeNull();
+  });
+
   it("charges $55 plus $50 setup for a large back logo: two shirts come to the owner's $160", () => {
     expect(own({ ownItemKind: "shirt", designSpot: "large-back", quantity: 2 })).toMatchObject({ perPieceLow: 80, setupFee: 0, totalLow: 160 });
     expect(own({ ownItemKind: "shirt", designSpot: "large-back", quantity: 2, designKind: "text" })).toMatchObject({ perPieceLow: 55, totalLow: 110 });
@@ -105,7 +136,6 @@ describe("customers' own items", () => {
     expect(own({ ownItemKind: "shirt", designSpot: "multiple" })).toBeNull();
     expect(own({ ownItemKind: "shirt", designSpot: "left-chest", decorationMethod: "dtf" })).toBeNull();
     expect(own({ ownItemKind: "shirt", designSpot: "left-chest", decorationMethod: null })).toBeNull();
-    expect(own({ ownItemKind: "sash", requestedDate: "2026-11-24" })).toBeNull();
     expect(own({ ownItemKind: "sash", needsPersonPrice: true })).toBeNull();
   });
 });

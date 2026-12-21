@@ -4,7 +4,8 @@ import {
   ESTIMATE_RANGE_PERCENT,
   GIFT_SHEET,
   OWN_ITEM_PRICES,
-  OWN_ITEM_RUSH_DAYS,
+  JACKET_BACK_SHEET,
+  OWN_ITEM_RUSH,
   QUANTITY_TIERS,
   RATE_CARD,
   RUSH_SURCHARGES,
@@ -21,7 +22,7 @@ import type { DecorationMethod } from "@/domain/project";
  */
 
 /** What kind of item the customer is bringing. "other" has no price rule. */
-export const OWN_ITEM_KINDS = ["sash", "shirt", "sweatshirt", "other"] as const;
+export const OWN_ITEM_KINDS = ["sash", "shirt", "sweatshirt", "jacket", "other"] as const;
 export type OwnItemKind = (typeof OWN_ITEM_KINDS)[number];
 
 /** Where the design goes, as far as pricing cares. */
@@ -107,35 +108,68 @@ export function estimateQuote(input: EstimateInput, todayIso: string = businessT
   if (input.needsPersonPrice) return null;
   if (quantity === null || !Number.isInteger(quantity) || quantity <= 0) return null;
   const daysOut = requestedDate === null ? null : daysBetween(todayIso, requestedDate);
-  return input.ownItems ? ownItemEstimate(input, quantity, daysOut) : garmentEstimate(input, quantity, daysOut);
+  if (!input.ownItems) return garmentEstimate(input, quantity, daysOut);
+  const businessDays = requestedDate === null ? null : businessDaysBetween(todayIso, requestedDate);
+  return ownItemEstimate(input, quantity, ownItemRushPercent(businessDays));
 }
 
-function ownItemEstimate(input: EstimateInput, quantity: number, daysOut: number | null): PriceEstimate | null {
+/** Monday-to-Friday days after `fromIso` up to and including `toIso`: 0 for today, null for a past or bad date. */
+export function businessDaysBetween(fromIso: string, toIso: string): number | null {
+  const days = daysBetween(fromIso, toIso);
+  if (days === null || days < 0) return null;
+  const start = Date.parse(`${fromIso}T00:00:00Z`);
+  let count = 0;
+  for (let offset = 1; offset <= days; offset += 1) {
+    const weekday = new Date(start + offset * 86_400_000).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) count += 1;
+  }
+  return count;
+}
+
+/** The hidden rush on customers' own items. */
+export function ownItemRushPercent(businessDays: number | null): number {
+  if (businessDays === null) return 0;
+  return OWN_ITEM_RUSH.find((step) => businessDays <= step.maxBusinessDays)?.percent ?? 0;
+}
+
+function stepPrice(sheet: ReadonlyArray<{ minQuantity: number; each: number }>, quantity: number): number {
+  let each = sheet[0]?.each ?? 0;
+  for (const step of sheet) if (quantity >= step.minQuantity) each = step.each;
+  return each;
+}
+
+function ownItemEstimate(input: EstimateInput, quantity: number, rushPercent: number): PriceEstimate | null {
   const { ownItemKind: kind, designSpot: spot } = input;
   if (input.decorationMethod === "dtf") return null;
-  if (daysOut !== null && daysOut <= OWN_ITEM_RUSH_DAYS) return null;
+  const rushed = (price: number) => roundToQuarter(price * (1 + rushPercent / 100));
 
   if (kind === "sash") {
-    const each = OWN_ITEM_PRICES.sash;
-    return exactEstimate(quantity, each, each * quantity, 0, null);
+    const each = rushed(OWN_ITEM_PRICES.sash);
+    return exactEstimate(quantity, each, each * quantity, 0, null, rushPercent);
   }
   if (input.decorationMethod !== "embroidery") return null;
   if (kind === null || kind === undefined || spot === null || spot === undefined || spot === "multiple") return null;
 
   const forCompany = input.forCompany === true;
-  const logo = input.designKind !== "text";
+  const setup = input.designKind === "text" ? 0 : SETUP_FEE;
   if (spot === "large-back") {
-    if (kind !== "shirt" && kind !== "sweatshirt") return null;
-    return withSetup(OWN_ITEM_PRICES.largeBack, quantity, "embroidery", forCompany, logo, null, undefined);
+    const each =
+      kind === "jacket" ? stepPrice(JACKET_BACK_SHEET, quantity) : kind === "shirt" || kind === "sweatshirt" ? OWN_ITEM_PRICES.largeBack : null;
+    return each === null ? null : perPieceEstimate(quantity, rushed(each), setup, forCompany, rushPercent);
   }
-  return sheetEstimate(quantity, forCompany, logo);
+  return sheetEstimate(quantity, forCompany, setup, rushed, rushPercent);
 }
 
 /** Embroidery per piece on the small-business sheet. */
 export function businessEach(quantity: number): number {
-  let each = BUSINESS_SHEET[0]?.each ?? 0;
-  for (const step of BUSINESS_SHEET) if (quantity >= step.minQuantity) each = step.each;
-  return each;
+  return stepPrice(BUSINESS_SHEET, quantity);
+}
+
+/** A price each plus setup: setup as its own line for a company, inside the price each for anyone else. */
+function perPieceEstimate(quantity: number, each: number, setup: number, forCompany: boolean, rushPercent: number): PriceEstimate {
+  if (forCompany) return exactEstimate(quantity, each, each * quantity + setup, setup, null, rushPercent);
+  const perPiece = upToQuarter(each + setup / quantity);
+  return exactEstimate(quantity, perPiece, perPiece * quantity, 0, null, rushPercent);
 }
 
 /**
@@ -143,19 +177,24 @@ export function businessEach(quantity: number): number {
  * line. Anyone else gets the gift sheet, or the business sheet with the setup inside the price when that
  * comes to less, so a gift never costs more than the same job for a business.
  */
-function sheetEstimate(quantity: number, forCompany: boolean, logo: boolean): PriceEstimate {
-  const each = businessEach(quantity);
-  const setup = logo ? SETUP_FEE : 0;
-  if (forCompany) return exactEstimate(quantity, each, each * quantity + setup, setup, null);
+function sheetEstimate(
+  quantity: number,
+  forCompany: boolean,
+  setup: number,
+  rushed: (price: number) => number,
+  rushPercent: number,
+): PriceEstimate {
+  const each = rushed(businessEach(quantity));
+  if (forCompany) return perPieceEstimate(quantity, each, setup, true, rushPercent);
 
-  const gift = logo ? GIFT_SHEET.logo : GIFT_SHEET.text;
+  const sheet = setup > 0 ? GIFT_SHEET.logo : GIFT_SHEET.text;
+  const gift = { first: rushed(sheet.first), eachAfter: rushed(sheet.eachAfter) };
   const giftTotal = gift.first + gift.eachAfter * (quantity - 1);
   if (giftTotal <= each * quantity + setup) {
     const split = quantity > 1 && gift.first !== gift.eachAfter ? gift : null;
-    return exactEstimate(quantity, quantity === 1 ? gift.first : upToQuarter(giftTotal / quantity), giftTotal, 0, split);
+    return exactEstimate(quantity, quantity === 1 ? gift.first : upToQuarter(giftTotal / quantity), giftTotal, 0, split, rushPercent);
   }
-  const perPiece = upToQuarter(each + setup / quantity);
-  return exactEstimate(quantity, perPiece, perPiece * quantity, 0, null);
+  return perPieceEstimate(quantity, each, setup, false, rushPercent);
 }
 
 /** A sheet price: one number, not a range. */
@@ -165,6 +204,7 @@ function exactEstimate(
   total: number,
   setupFee: number,
   split: { first: number; eachAfter: number } | null,
+  rushPercent: number,
 ): PriceEstimate {
   return {
     quantity,
@@ -177,7 +217,7 @@ function exactEstimate(
     setupFee,
     firstPiece: split?.first ?? null,
     eachAfter: split?.eachAfter ?? null,
-    rushPercent: 0,
+    rushPercent,
     rushLabel: null,
   };
 }
@@ -232,6 +272,12 @@ function withSetup(
   };
 }
 
+/** The estimate as the customer's browser gets it: a hidden rush is left out. */
+export function customerEstimate(estimate: PriceEstimate | null): PriceEstimate | null {
+  if (estimate === null || estimate.rushLabel !== null) return estimate;
+  return { ...estimate, rushPercent: 0 };
+}
+
 /** How every price text begins, so the site can tell whether a customer has been texted one. */
 export const PRICE_TEXT_START = "Starting price:";
 
@@ -262,7 +308,8 @@ export function priceText(estimate: PriceEstimate): string {
         ? `${total} for 1`
         : `${each} each, so ${total} for ${quantity}`;
   const garment = estimate.suggestedStyle === null ? "" : `, using the ${estimate.suggestedStyle}`;
-  const rush = estimate.rushPercent > 0 ? ", rush included" : "";
+  // Rush on customers' own items has no label: it is built into the price and never named.
+  const rush = estimate.rushLabel !== null ? ", rush included" : "";
   return `${PRICE_TEXT_START} ${price}${garment}${rush}, before tax and any shipping. Our team confirms the final price.`;
 }
 
