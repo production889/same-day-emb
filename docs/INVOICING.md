@@ -2,7 +2,7 @@
 
 Staff make invoices in the back office (`/admin/invoices`). Stripe makes the real invoice and takes the
 payment. Order emails can become invoice drafts by themselves. Nothing reaches a customer without a
-person finalizing it.
+person finalizing it. Typing `@invoice` in a text reply makes a draft from the conversation.
 
 ## What exists
 
@@ -14,6 +14,7 @@ person finalizing it.
 | Finalize, send, void, status from Stripe | `src/server/invoicing.ts` |
 | Stripe webhook | `src/app/api/stripe/webhook/route.ts` |
 | Email reader (OpenAI), Gmail fetcher, intake | `src/server/ai/email-order.ts`, `src/server/gmail.ts`, `src/server/email-intake.ts` |
+| `@invoice`: finding it and checking the reading, the reader (OpenAI), the draft | `src/domain/text-invoice.ts` (unit tested), `src/server/ai/text-order.ts`, `src/server/text-invoice.ts` |
 | Scheduled mailbox check | `src/app/api/cron/email-intake/route.ts` |
 | Pages and actions | `src/app/admin/invoices/` |
 
@@ -77,6 +78,24 @@ draft. A quote request cannot be finalized until staff tick "the customer has pl
 
 The intake reads mail that arrived after its first run. Older mail is never read.
 
+## Drafts from a text conversation (`@invoice`)
+
+The owner or front office types `@invoice` anywhere in a reply or a new text. It is taken out, the rest is
+texted to the customer, and a draft opens, marked Needs review. `@invoice` by itself texts nothing.
+
+- The reader sees the newest texts and the internal notes. It doesn't see pictures.
+- **Prices** are filled in only when the amount is in a text a person at the shop wrote (Reply, New text) or
+  in an internal note. Amounts from the customer, the AI, the owner's assistant or a standard message are
+  dropped, and so is one that isn't written as money (`$12`, `12.50`, `12 each`). The line stays, unpriced.
+- A quantity nobody wrote becomes 0, which blocks finalizing. Style, deadline, name and email must be in the
+  conversation word for word. Sales tax and the payment due date are always left for staff.
+- The customer is the one the number belongs to (`docs/TEXTING.md`), or a new one. When several customers
+  share the number, staff pick one.
+- One draft at a time per number: `@invoice` again opens the unfinished one unchanged. To have the
+  conversation read again, delete the draft first.
+- Production staff can't use it: their message isn't sent, and they are told why.
+- It needs `OPENAI_API_KEY`, which is already set.
+
 ## Turning it on (owner steps)
 
 Nothing below is set. All of it is environment variables in Vercel, Production only.
@@ -111,6 +130,7 @@ Nothing below is set. All of it is environment variables in Vercel, Production o
 - Stripe: every call was run against the local stand-in in `scripts/functional/stand-ins.mjs`, written
   from Stripe's documentation (read 2026-12-04). No request has gone to Stripe, in test mode or live.
 - Gmail: the fetcher has only read the stand-in mailbox. It has not connected to a real mailbox.
+- The `@invoice` reader: the stand-in plays the model. The real model has not read a conversation.
 - The email reader: the stand-in plays the model. Real emails have not been read by the real model.
 
 ## Not built

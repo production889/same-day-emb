@@ -8,7 +8,7 @@
 export const INVOICE_STATUSES = ["draft", "open", "paid", "void"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
-export type InvoiceSource = "manual" | "quote" | "email";
+export type InvoiceSource = "manual" | "quote" | "email" | "text";
 
 /** What an email on the thread is, as far as the reader could tell. */
 export const EMAIL_KINDS = ["order", "repeat-order", "quote-request", "change", "follow-up", "other"] as const;
@@ -123,13 +123,19 @@ export function problems(draft: InvoiceDraft): Problem[] {
   if (draft.dueDays === null) block("Choose when payment is due.");
   if (draft.needsReview) {
     block(
-      draft.emailKind === "quote-request" || draft.emailKind === "other" || draft.emailKind === "follow-up"
+      draft.source === "text"
+        ? "This draft was read from a text conversation. Check the items, quantities and prices against it and mark it reviewed."
+        : draft.emailKind === "quote-request" || draft.emailKind === "other" || draft.emailKind === "follow-up"
         ? "This came from an email that did not clearly place an order. Check it against the email and confirm the customer has ordered."
         : "This draft was read from an email. Check it against the email and mark it reviewed.",
     );
   }
   const sum = totals(draft);
   if (sum.totalCents !== null && sum.totalCents <= 0) block("The total must be above zero.");
+  if (draft.source === "text") {
+    for (const item of goods) if (!item.style) note(`No style was given for ${itemName(item)}. Add it if we are supplying the garment.`);
+    if (!draft.deadline) note("The conversation gave no deadline. Confirm one with the customer if it matters.");
+  }
   if (draft.source === "email" && !draft.deadline) note("The email gave no deadline. Confirm one with the customer if it matters.");
   if (!draft.customerEmail) note("No email address on file, so Stripe cannot email this invoice. You can still copy the payment link.");
   return list;
@@ -216,6 +222,20 @@ export interface Reading {
 
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, " ");
 
+/** Keeps what the reader quoted only if it really is in the text, word for word. */
+export function checkQuote(said: string | null, text: string, max: number): string | null {
+  const quoted = said?.replace(/\s+/g, " ").trim() ?? "";
+  return quoted !== "" && squash(text).includes(quoted.toLowerCase()) ? quoted.slice(0, max) : null;
+}
+
+/** Keeps pickup or shipping only if the text mentions it. */
+export function checkFulfillment(said: string | null, text: string): "pickup" | "shipping" | null {
+  const lower = squash(text);
+  if (said === "pickup" && /pick\s?-?up|picking up|come by|swing by/.test(lower)) return "pickup";
+  if (said === "shipping" && /\bship|deliver|mail it|send (it|them) to/.test(lower)) return "shipping";
+  return null;
+}
+
 /**
  * Keeps only what the email text supports. A quantity must appear in the email as a number, a
  * deadline must be the customer's own words, and pickup or shipping must be mentioned. Anything
@@ -229,13 +249,8 @@ export function checkReading(raw: RawReading, emailText: string): Reading {
     .map((item) => ({ description: item.description.replace(/\s+/g, " ").trim().slice(0, 120), quantity: item.quantity }))
     .filter((item) => item.description !== "" && !/\$|\d+\.\d{2}/.test(item.description))
     .slice(0, 20);
-  const deadline = raw.deadline && text.includes(squash(raw.deadline).trim()) ? raw.deadline.replace(/\s+/g, " ").trim().slice(0, 120) : null;
-  const fulfillment =
-    raw.fulfillment === "pickup" && /pick\s?-?up|picking up|come by|swing by/.test(text)
-      ? "pickup"
-      : raw.fulfillment === "shipping" && /\bship|deliver|mail it|send (it|them) to/.test(text)
-        ? "shipping"
-        : null;
+  const deadline = checkQuote(raw.deadline, text, 120);
+  const fulfillment = checkFulfillment(raw.fulfillment, text);
   const kind = EMAIL_KINDS.find((option) => option === raw.kind) ?? "other";
   const decoration = raw.decoration ? raw.decoration.replace(/\s+/g, " ").trim().slice(0, 200) : null;
   return { kind, items, decoration: decoration && !/\$\s?\d/.test(decoration) ? decoration : null, deadline, fulfillment };
