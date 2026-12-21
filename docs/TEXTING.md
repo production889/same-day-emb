@@ -20,6 +20,9 @@ here is off until the Twilio settings below exist.
 Customer texts land in the **Texts** tab, one conversation per number, matched to the customer's newest
 request and invoice by phone. Staff reply there.
 
+The search box above the conversations looks through customers' names, companies, emails and numbers, and
+every message sent or received. When a message matches, the list shows that message and its date.
+
 Code: `src/server/twilio.ts` (API and signature check), `src/server/texting.ts` (rules),
 `src/server/sms-db.ts` (storage), `src/app/api/twilio/sms/route.ts` (incoming texts),
 `src/app/admin/texts/` (Texts tab).
