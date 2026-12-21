@@ -10,11 +10,9 @@ import { listCustomers } from "@/server/invoice-db";
 import { agentStatus, getAgentSession } from "@/server/sms-agent";
 import { listNotes, listTaggable, listTags, markTagSeen, openTagNames, personKey } from "@/server/team-notes";
 import { copyMissingPictures } from "@/server/texting";
-import { countQuotesByStatus } from "@/server/db";
 import { contextForPhone, listMessages, listTextContacts, listThreads, markThreadRead } from "@/server/sms-db";
 import { isTwilioConfigured, ownerAlertPhone, shopTextNumber } from "@/server/twilio";
 
-import { AdminTabs } from "../admin-tabs";
 import { timestamp } from "../format";
 import { pauseAgentAction, resumeAgentAction, startAgentAction, unlinkCustomerAction } from "./actions";
 import { Conversation } from "./conversation";
@@ -26,6 +24,7 @@ import { NoteForm } from "./note-form";
 import { ReplyForm } from "./reply-form";
 import { NOTE_RESULTS, RESULTS } from "./results";
 import { TagList } from "./tag-list";
+import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Texts" };
 export const dynamic = "force-dynamic";
@@ -47,9 +46,8 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     await markTagSeen(phone, me);
     await copyMissingPictures(phone);
   }
-  const [threads, counts, messages, context, contacts, owner, customers, notes, tags, people, taggedNames] = await Promise.all([
+  const [threads, messages, context, contacts, owner, customers, notes, tags, people, taggedNames] = await Promise.all([
     listThreads(),
-    countQuotesByStatus(),
     phone ? listMessages(phone) : Promise.resolve([]),
     phone ? contextForPhone(phone) : Promise.resolve(null),
     composing ? listTextContacts() : Promise.resolve([]),
@@ -69,6 +67,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   const names = new Map(await Promise.all(threads.slice(0, 50).map(async (thread) => [thread.phone, (await contextForPhone(thread.phone)).name] as const)));
 
   return (
+    <AdminShell active="texts">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <h1 className="display-type text-title">Texts</h1>
       <p className="mt-2 max-w-2xl text-slate">
@@ -76,7 +75,6 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
           ? `Texts with customers on the shop's number, ${shopTextNumber()}. ${ownerAlertPhone() ? "New replies are also texted to your phone." : ""}`
           : "Texting isn't set up yet. Once the Twilio settings are added, customer texts show up here."}
       </p>
-      <AdminTabs active="texts" counts={counts} />
 
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
         <section aria-labelledby="threads-heading" className={cardClass}>
@@ -276,5 +274,6 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
         </section>
       </div>
     </div>
+    </AdminShell>
   );
 }

@@ -451,7 +451,8 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const expectedPaid = (await one(
     "SELECT (SELECT count(*) FROM quotes WHERE status = 'paid') + (SELECT count(*) FROM invoices i WHERE i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid'))::int AS n",
   )).n;
-  check("the Paid tab count includes paid invoices", paidTab.includes(`Paid · ${expectedPaid}`), String(expectedPaid));
+  // The status tab shows its label, then its count in a badge.
+  check("the Paid tab count includes paid invoices", new RegExp(`>Paid</span><span[^>]*>${expectedPaid}</span>`).test(paidTab), String(expectedPaid));
 
   // --- Customer details and billing address ------------------------------------------------------
   const walkInPage = await page(walkInPath);

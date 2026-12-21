@@ -4,10 +4,9 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { US_STATES, addressLines } from "@/domain/address";
 import { requireAdmin } from "@/server/auth";
-import { countQuotesByStatus } from "@/server/db";
 import { customerAddress, customerPlaces, listCustomers } from "@/server/invoice-db";
+import { AdminShell } from "../admin-shell";
 
-import { AdminTabs } from "../admin-tabs";
 
 export const metadata: Metadata = { title: "Customers" };
 export const dynamic = "force-dynamic";
@@ -15,17 +14,17 @@ export const dynamic = "force-dynamic";
 /** Every customer, with where they are: counts by state and city, then the list. */
 export default async function CustomersPage() {
   await requireAdmin();
-  const [counts, customers, places] = await Promise.all([countQuotesByStatus(), listCustomers(), customerPlaces()]);
+  const [customers, places] = await Promise.all([listCustomers(), customerPlaces()]);
   const top = places.states[0]?.total ?? 0;
 
   return (
+    <AdminShell active="customers">
     <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
       <h1 className="display-type text-title">Customers</h1>
       <p className="mt-2 text-slate">
         {customers.length} customers. {places.withoutAddress} without an address yet.
       </p>
 
-      <AdminTabs active="customers" counts={counts} />
 
       <Link href="/admin/customers/import" className={`mt-5 ${buttonVariants({ size: "md", variant: "outline" })}`}>
         Import files from a folder
@@ -108,5 +107,6 @@ export default async function CustomersPage() {
         </div>
       </div>
     </div>
+    </AdminShell>
   );
 }

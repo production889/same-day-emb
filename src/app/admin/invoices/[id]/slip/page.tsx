@@ -9,6 +9,7 @@ import { getInvoice } from "@/server/invoice-db";
 
 import { calendarDay, timestamp } from "../../../format";
 import { PrintButton } from "./print-button";
+import { AdminShell } from "../../../admin-shell";
 
 export const metadata: Metadata = { title: "Order slip" };
 export const dynamic = "force-dynamic";
@@ -33,6 +34,7 @@ export default async function OrderSlipPage({ params }: { params: Promise<{ id: 
   const number = invoice.stripe_number ?? invoice.number;
 
   return (
+    <AdminShell active="invoices">
     <div className="mx-auto max-w-3xl px-5 py-10 md:px-8 print:max-w-none print:p-0">
       <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
         <Link href={`/admin/invoices/${invoice.id}`} className="text-sm font-semibold text-slate hover:text-lime">
@@ -134,5 +136,6 @@ export default async function OrderSlipPage({ params }: { params: Promise<{ id: 
         <p className="mt-8 border-t border-black/20 pt-4 text-center text-sm">Thank you for your order. Questions? Text us at {landing.textNumber}.</p>
       </article>
     </div>
+    </AdminShell>
   );
 }
