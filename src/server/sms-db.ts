@@ -207,6 +207,19 @@ export async function searchThreads({ words, digits }: TextSearch): Promise<Foun
   }));
 }
 
+/** The address on this site of the newest picture in each conversation, sent or received. Numbers without one are left out. */
+export async function latestPictures(phones: string[]): Promise<Map<string, string>> {
+  const result = await (await pool()).query<{ phone: string; path: string }>(
+    `SELECT DISTINCT ON (m.phone) m.phone, coalesce(m.sent_media[cardinality(m.sent_media)], '/admin/texts/pictures/' || received.id) AS path
+       FROM sms_messages m
+       LEFT JOIN LATERAL (SELECT id FROM sms_media WHERE message_sid = m.twilio_sid ORDER BY created_at DESC, media_sid DESC LIMIT 1) received ON true
+      WHERE m.phone = ANY($1) AND (cardinality(m.sent_media) > 0 OR received.id IS NOT NULL)
+      ORDER BY m.phone, m.created_at DESC, m.id DESC`,
+    [phones],
+  );
+  return new Map(result.rows.map((row) => [row.phone, row.path]));
+}
+
 export async function listMessages(phone: string): Promise<SmsRow[]> {
   const result = await (await pool()).query<SmsRow>(
     `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at,
