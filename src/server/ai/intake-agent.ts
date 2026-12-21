@@ -268,7 +268,8 @@ const responseSchema = z.object({
     specialRequirements: z.string().nullable(),
     ownItemKind: z.string().nullable(),
     designSpot: z.string().nullable(),
-    designKind: z.string().nullable(),
+    // Optional, so a reply without it still works: the price is then worked out as for a logo.
+    designKind: z.string().nullish(),
     forCompany: z.boolean().nullable(),
     needsPersonPrice: z.boolean(),
     mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), product: z.string().nullable(), changed: z.boolean() })),
@@ -445,7 +446,7 @@ export async function runIntakeTurn(
     sizeBreakdown: cleanText(parsed.data.brief.sizeBreakdown, 200),
     ownItemKind: oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS),
     designSpot: oneOf(parsed.data.brief.designSpot, DESIGN_SPOTS),
-    designKind: oneOf(parsed.data.brief.designKind, DESIGN_KINDS),
+    designKind: oneOf(parsed.data.brief.designKind ?? null, DESIGN_KINDS),
     forCompany: parsed.data.brief.forCompany,
     needsPersonPrice: parsed.data.brief.needsPersonPrice,
     mockupItems: parsed.data.brief.mockups.flatMap((item) => {
