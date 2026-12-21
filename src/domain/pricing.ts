@@ -9,6 +9,7 @@ import {
   SETUP_FEE,
   type ProductCategory,
 } from "@/config/pricing";
+import { customerItemPriceEach, garmentPriceEach, type SheetSpot } from "@/domain/embroidery-sheets";
 import type { DecorationMethod } from "@/domain/project";
 
 /**
@@ -124,6 +125,10 @@ function ownItemEstimate(input: EstimateInput, quantity: number, daysOut: number
   let base: number | null = null;
   if (kind === "shirt" && spot === "left-chest") base = OWN_ITEM_PRICES.shirtLeftChest;
   if ((kind === "shirt" || kind === "sweatshirt") && spot === "large-back") base = OWN_ITEM_PRICES.largeBack;
+  // Anything else they bring is priced from the owner's costs, once those are filled in.
+  if (base === null && kind !== null && kind !== undefined && spot !== null && spot !== undefined && spot !== "multiple") {
+    base = customerItemPriceEach(spot);
+  }
   return base === null ? null : withSetup(base, quantity, "embroidery", input.forCompany === true, null, undefined);
 }
 
@@ -138,11 +143,19 @@ function garmentEstimate(input: EstimateInput, quantity: number, daysOut: number
   const method = input.decorationMethod ?? (category === "hats" ? "embroidery" : null);
   if (method === null) return null;
 
-  const base = rates[method]?.[tierIndex(quantity)];
+  // Embroidery is priced from the owner's costs once they are filled in; until then, from the rate card.
+  const fromCosts = method === "embroidery" ? garmentPriceEach(category, sheetSpot(category, input.designSpot ?? null), quantity) : null;
+  const base = fromCosts ?? rates[method]?.[tierIndex(quantity)];
   if (base === undefined) return null;
 
   const rush = daysOut === null || daysOut < 0 ? undefined : RUSH_SURCHARGES.find((tier) => daysOut <= tier.maxDaysOut);
   return withSetup(base, quantity, method, input.forCompany === true, rates.suggestedStyle, rush);
+}
+
+/** The cost-sheet spot for one ordinary design on a garment we supply. */
+function sheetSpot(category: Exclude<ProductCategory, "other">, spot: DesignSpot | null): SheetSpot {
+  if (category === "hats") return "hat-front";
+  return spot === "other-single" ? "other-single" : "left-chest";
 }
 
 /** Adds rush and setup: setup as its own line for a company, inside the price each for anyone else. */
