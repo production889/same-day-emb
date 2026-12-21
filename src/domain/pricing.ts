@@ -2,6 +2,8 @@ import {
   BUSINESS_SHEET,
   BUSINESS_TIME_ZONE,
   ESTIMATE_RANGE_PERCENT,
+  GARMENT_COSTS,
+  GARMENT_MARKUP_PERCENT,
   GIFT_SHEET,
   OWN_ITEM_PRICES,
   JACKET_BACK_SHEET,
@@ -10,6 +12,7 @@ import {
   RATE_CARD,
   RUSH_SURCHARGES,
   SETUP_FEE,
+  SUPPLIED_EMBROIDERY_SHEET,
   type ProductCategory,
 } from "@/config/pricing";
 import type { DecorationMethod } from "@/domain/project";
@@ -160,6 +163,13 @@ function ownItemEstimate(input: EstimateInput, quantity: number, rushPercent: nu
   return sheetEstimate(quantity, forCompany, setup, rushed, rushPercent);
 }
 
+/** Price each for a garment we supply with one logo: cost plus markup, plus the flat amount for the quantity. */
+export function suppliedEach(category: Exclude<ProductCategory, "other">, quantity: number): number | null {
+  const cost = GARMENT_COSTS[category];
+  if (cost === undefined) return null;
+  return upToHalf(cost * (1 + GARMENT_MARKUP_PERCENT / 100) + stepPrice(SUPPLIED_EMBROIDERY_SHEET, quantity));
+}
+
 /** Embroidery per piece on the small-business sheet. */
 export function businessEach(quantity: number): number {
   return stepPrice(BUSINESS_SHEET, quantity);
@@ -233,11 +243,55 @@ function garmentEstimate(input: EstimateInput, quantity: number, daysOut: number
   const method = input.decorationMethod ?? (category === "hats" ? "embroidery" : null);
   if (method === null) return null;
 
-  const base = rates[method]?.[tierIndex(quantity)];
-  if (base === undefined) return null;
+  const base = method === "embroidery" ? (suppliedEach(category, quantity) ?? rates.embroidery?.[tierIndex(quantity)]) : rates[method]?.[tierIndex(quantity)];
+  if (base === undefined || base === null) return null;
 
   const rush = daysOut === null || daysOut < 0 ? undefined : RUSH_SURCHARGES.find((tier) => daysOut <= tier.maxDaysOut);
-  return withSetup(base, quantity, method, input.forCompany === true, input.designKind !== "text", rates.suggestedStyle, rush);
+  const forCompany = input.forCompany === true;
+  const logo = input.designKind !== "text";
+  const business = withSetup(base, quantity, method, forCompany, logo, rates.suggestedStyle, rush);
+  if (forCompany || method !== "embroidery") return business;
+  const gift = suppliedGiftEstimate(category, quantity, logo, rates.suggestedStyle, rush);
+  return gift !== null && gift.totalLow <= business.totalLow ? gift : business;
+}
+
+/**
+ * A personal order on a garment we supply: the garment at cost plus markup, plus the gift sheet, so one gift
+ * with a logo never shows a separate setup. Null when the style has no stored cost.
+ */
+function suppliedGiftEstimate(
+  category: Exclude<ProductCategory, "other">,
+  quantity: number,
+  logo: boolean,
+  suggestedStyle: string,
+  rush: { percent: number; label: string } | undefined,
+): PriceEstimate | null {
+  const cost = GARMENT_COSTS[category];
+  if (cost === undefined) return null;
+  const sheet = logo ? GIFT_SHEET.logo : GIFT_SHEET.text;
+  const rushed = (price: number) => upToHalf(price * (1 + (rush?.percent ?? 0) / 100));
+  const garment = cost * (1 + GARMENT_MARKUP_PERCENT / 100);
+  const first = rushed(garment + sheet.first);
+  const eachAfter = rushed(garment + sheet.eachAfter);
+  const total = first + eachAfter * (quantity - 1);
+  return {
+    quantity,
+    decorationMethod: "embroidery",
+    suggestedStyle,
+    perPieceLow: quantity === 1 ? first : upToQuarter(total / quantity),
+    perPieceHigh: quantity === 1 ? first : upToQuarter(total / quantity),
+    totalLow: total,
+    totalHigh: total,
+    setupFee: 0,
+    firstPiece: quantity > 1 ? first : null,
+    eachAfter: quantity > 1 ? eachAfter : null,
+    rushPercent: rush?.percent ?? 0,
+    rushLabel: rush?.label ?? null,
+  };
+}
+
+function upToHalf(value: number): number {
+  return Math.ceil(value * 2 - 1e-9) / 2;
 }
 
 /** Adds rush and, for a logo, setup: as its own line for a company, inside the price each for anyone else. */

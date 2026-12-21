@@ -12,17 +12,19 @@ describe("estimateQuote", () => {
     expect(estimateQuote({ category: "other", decorationMethod: "dtf", quantity: 50, requestedDate: null }, TODAY)).toBeNull();
   });
 
-  it("prices 50 embroidered polos from the 48+ tier for a company, with setup as its own line", () => {
+  it("prices 50 supplied polos at cost plus 15% plus $9.50 for a company, with setup as its own line", () => {
     const estimate = estimateQuote(
       { category: "polos", decorationMethod: "embroidery", quantity: 50, requestedDate: "2026-12-20", forCompany: true },
       TODAY,
     );
-    expect(estimate).toMatchObject({ perPieceLow: 23, perPieceHigh: 26.5, totalLow: 1200, totalHigh: 1375, setupFee: 50, rushPercent: 0 });
+    // K500 at $12.04: 13.85 + 9.50 = 23.35, rounded up to $23.50.
+    expect(estimate).toMatchObject({ perPieceLow: 23.5, perPieceHigh: 27, totalLow: 1225, totalHigh: 1400, setupFee: 50, rushPercent: 0 });
   });
 
   it("puts setup inside the price each when the order is not for a company", () => {
     const estimate = estimateQuote({ category: "hats", decorationMethod: null, quantity: 12, requestedDate: null }, TODAY);
-    expect(estimate).toMatchObject({ decorationMethod: "embroidery", perPieceLow: 29.25, setupFee: 0, totalLow: 351 });
+    // Richardson 112 at $6.75: 7.76 + 12 = $20, plus $50 setup spread over 12.
+    expect(estimate).toMatchObject({ decorationMethod: "embroidery", perPieceLow: 24.25, setupFee: 0, totalLow: 291 });
   });
 
   it("applies the rush surcharge for a next-day deadline", () => {
@@ -141,6 +143,33 @@ describe("customers' own items", () => {
 });
 
 describe("items we supply", () => {
+  it("steps the flat amount down by quantity: one polo $34, 12 polos $26", () => {
+    const polos = (quantity: number) => estimateQuote({ category: "polos", decorationMethod: "embroidery", quantity, requestedDate: null, forCompany: true, designKind: "text" }, TODAY);
+    expect(polos(1)?.perPieceLow).toBe(34);
+    expect(polos(3)?.perPieceLow).toBe(30);
+    expect(polos(8)?.perPieceLow).toBe(28);
+    expect(polos(12)?.perPieceLow).toBe(26);
+    expect(polos(200)?.perPieceLow).toBe(22);
+  });
+
+  it("prices a personal gift on a supplied garment with the gift sheet: one K500 polo with a logo is $64, not $84", () => {
+    const polos = (quantity: number, designKind: "text" | "logo") => estimateQuote({ category: "polos", decorationMethod: "embroidery", quantity, requestedDate: null, designKind }, TODAY)!;
+    expect(polos(1, "logo")).toMatchObject({ perPieceLow: 64, totalLow: 64, setupFee: 0 });
+    expect(polos(1, "text")).toMatchObject({ totalLow: 34, setupFee: 0 }); // the business price is lower for text
+    expect(polos(2, "logo")).toMatchObject({ firstPiece: 64, eachAfter: 39, totalLow: 103 });
+    // From 3 pieces the business price with setup inside is lower, so the gift gets that.
+    expect(polos(3, "logo")).toMatchObject({ perPieceLow: 46.75, totalLow: 140.25, firstPiece: null });
+  });
+
+  it("texts the starting price the functional test expects for 50 supplied polos", () => {
+    const estimate = estimateQuote({ category: "polos", decorationMethod: "embroidery", quantity: 50, requestedDate: null, designKind: "logo" }, TODAY)!;
+    expect(priceText(estimate)).toContain("Starting price: about $24.50 to $28.25 each, so about $1,225 to $1,413 for 50");
+  });
+
+  it("keeps the rate card for DTF", () => {
+    expect(estimateQuote({ category: "tshirts", decorationMethod: "dtf", quantity: 13, requestedDate: null }, TODAY)?.perPieceLow).toBe(18);
+  });
+
   const tees: EstimateInput = { category: "tshirts", decorationMethod: "dtf", quantity: 13, requestedDate: null };
   it("gives no price for mixed orders, several spots or a large back", () => {
     expect(estimateQuote(tees, TODAY)).not.toBeNull();
@@ -164,8 +193,8 @@ describe("the price text", () => {
 
   it("charges no setup for text on garments we supply", () => {
     const polos = { category: "polos" as const, decorationMethod: "embroidery" as const, quantity: 50, requestedDate: null, forCompany: true };
-    expect(estimateQuote({ ...polos, designKind: "text" }, TODAY)).toMatchObject({ setupFee: 0, totalLow: 1150 });
-    expect(estimateQuote({ ...polos, designKind: "logo" }, TODAY)).toMatchObject({ setupFee: 50, totalLow: 1200 });
+    expect(estimateQuote({ ...polos, designKind: "text" }, TODAY)).toMatchObject({ setupFee: 0, totalLow: 1175 });
+    expect(estimateQuote({ ...polos, designKind: "logo" }, TODAY)).toMatchObject({ setupFee: 50, totalLow: 1225 });
   });
 
   it("is sent once, then again only when the customer asks or the price changes", () => {
