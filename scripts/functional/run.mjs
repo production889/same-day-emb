@@ -10,6 +10,7 @@ import net from "node:net";
 import pg from "pg";
 
 import { runCustomerImportChecks } from "./customer-import.mjs";
+import { runFbnLeadsChecks } from "./fbn-leads.mjs";
 import { runInvoicingChecks } from "./invoicing.mjs";
 import { isolatedEnvironment, isolationProblems } from "./isolation.mjs";
 import { startStandIns } from "./stand-ins.mjs";
@@ -195,6 +196,7 @@ try {
 
   await runInvoicingChecks({ origin, database, standIns, check });
   await runCustomerImportChecks({ origin, database, standIns, check });
+  await runFbnLeadsChecks({ origin, database, standIns, check });
 } catch (error) {
   check("functional run", false, error instanceof Error ? error.message : String(error));
 } finally {

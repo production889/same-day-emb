@@ -1,4 +1,4 @@
-// Local stand-ins for OpenAI, Resend, Stripe, Gmail and Twilio, used only by the functional tests.
+// Local stand-ins for OpenAI, Resend, Stripe, Gmail, Twilio and Lob, used only by the functional tests.
 // Nothing here calls a real service.
 import { createHmac } from "node:crypto";
 import http from "node:http";
@@ -69,6 +69,7 @@ export async function startStandIns() {
       parts: [
         { mimeType: "text/plain", body: { data: Buffer.from(message.body).toString("base64url") } },
         ...(message.attachment ? [{ mimeType: "image/png", filename: message.attachment, body: {} }] : []),
+        ...(message.csv !== undefined ? [{ mimeType: "text/csv", filename: message.csvName ?? "FBN Listing.csv", body: { attachmentId: `att${message.id}`, size: Buffer.byteLength(message.csv) } }] : []),
       ],
     },
   });
@@ -117,6 +118,10 @@ export async function startStandIns() {
   const twilioOptedOut = new Set();
   const twilioRefused = new Set();
   const twilioMediaRequests = [];
+  // Lob: postcards by id, as the site created them, and responses by Idempotency-Key, as Lob keeps them.
+  const postcards = [];
+  const lobIdempotent = new Map();
+  const lobVerifications = [];
   // S&S Activewear: every lookup the site made.
   const ssRequests = [];
   const server = http.createServer((request, response) => {
@@ -130,6 +135,18 @@ export async function startStandIns() {
         if (schemaName === "email_order") {
           const emailText = JSON.parse(body).messages?.at(-1)?.content ?? "";
           response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(readEmails(emailText)) } }], usage: { prompt_tokens: 900, completion_tokens: 120 } }));
+          return;
+        }
+        if (schemaName === "fbn_sort") {
+          // Picks any name with "RANGE" or "DENTAL" in it and skips the rest; answers nothing when told to fail.
+          if (settings.fbnSortFails) {
+            response.statusCode = 500;
+            response.end("{}");
+            return;
+          }
+          const list = JSON.parse(body).messages.at(-1).content.split("\n").filter((line) => /^\d+\. /.test(line));
+          const results = list.map((line) => ({ id: Number(line.split(".")[0]), decision: /RANGE|DENTAL/.test(line) ? "pick" : "skip", reason: /RANGE|DENTAL/.test(line) ? "looks like a crew <b>business</b>" : "vague name" }));
+          response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ results }) } }], usage: { prompt_tokens: 700, completion_tokens: 90 } }));
           return;
         }
         if (schemaName === "text_pictures") {
@@ -320,6 +337,51 @@ export async function startStandIns() {
         response.end(JSON.stringify({ access_token: "stand-in-access-token" }));
       } else if (request.method === "GET" && url.startsWith("/gmail/v1/users/me/messages?")) {
         response.end(JSON.stringify({ messages: mailbox.map((message) => ({ id: message.id, threadId: message.threadId })) }));
+      } else if (request.method === "GET" && /^\/gmail\/v1\/users\/me\/messages\/[^/]+\/attachments\/[^/?]+$/.test(url)) {
+        const message = mailbox.find((candidate) => `att${candidate.id}` === url.split("/").at(-1));
+        response.statusCode = message ? 200 : 404;
+        response.end(JSON.stringify(message ? { data: Buffer.from(message.csv).toString("base64url"), size: Buffer.byteLength(message.csv) } : {}));
+      } else if (request.method === "POST" && url.startsWith("/v1/us_verifications")) {
+        // Lob address check. Like Lob's test mode it gives no verdict, except for streets marked UNDELIVERABLE.
+        const input = JSON.parse(body);
+        lobVerifications.push(input);
+        response.end(JSON.stringify({ deliverability: /UNDELIVERABLE/i.test(input.primary_line ?? "") ? "undeliverable" : "", primary_line: "", secondary_line: "", components: {} }));
+      } else if (request.method === "POST" && url.startsWith("/v1/postcards")) {
+        if (request.headers.authorization !== `Basic ${Buffer.from("test_functionalstandin0000:").toString("base64")}`) {
+          response.statusCode = 401;
+          response.end(JSON.stringify({ error: { message: "Your API key is not valid.", status_code: 401 } }));
+          return;
+        }
+        if (settings.lobDown) {
+          response.statusCode = 503;
+          response.end("{}");
+          return;
+        }
+        const key = request.headers["idempotency-key"];
+        if (key && lobIdempotent.has(key)) {
+          counts.lobReplays = (counts.lobReplays ?? 0) + 1;
+          response.end(JSON.stringify(lobIdempotent.get(key)));
+          return;
+        }
+        const input = JSON.parse(body);
+        const problems = [
+          ...(input.size === "4x6" ? [] : ["size"]),
+          ...(input.mail_type === "usps_first_class" ? [] : ["mail_type"]),
+          ...(input.use_type === "marketing" ? [] : ["use_type"]),
+          ...(/^tmpl_/.test(input.front ?? "") && /^tmpl_/.test(input.back ?? "") ? [] : ["templates"]),
+          ...(input.to?.name && input.to.name.length <= 40 && input.to.address_line1 && input.to.address_zip ? [] : ["to"]),
+          ...((input.from?.name ?? input.from?.company) && input.from.address_line1 ? [] : ["from"]),
+          ...(typeof input.merge_variables?.business_name === "string" && typeof input.merge_variables?.first_name === "string" ? [] : ["merge_variables"]),
+        ];
+        if (problems.length > 0) {
+          response.statusCode = 422;
+          response.end(JSON.stringify({ error: { message: `bad ${problems.join(", ")}`, status_code: 422 } }));
+          return;
+        }
+        const postcard = { id: `psc_standin${String(postcards.length + 1).padStart(6, "0")}`, url: `https://lob-assets.stand-in.test/psc_${postcards.length + 1}.pdf`, expected_delivery_date: "2026-12-28", object: "postcard" };
+        postcards.push({ ...postcard, request: input, key });
+        if (key) lobIdempotent.set(key, postcard);
+        response.end(JSON.stringify(postcard));
       } else if (request.method === "GET" && url.startsWith("/gmail/v1/users/me/messages/")) {
         const message = mailbox.find((candidate) => candidate.id === url.split("/").at(-1).split("?")[0]);
         response.statusCode = message ? 200 : 404;
@@ -408,6 +470,8 @@ export async function startStandIns() {
     customers,
     counts,
     mailbox,
+    postcards,
+    lobVerifications,
     /** Puts an email in the stand-in mailbox, as if a customer had just sent it. */
     deliver: (message) => {
       mailbox.push({ date: Date.now(), ...message });

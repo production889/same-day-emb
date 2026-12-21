@@ -386,6 +386,71 @@ CREATE TABLE IF NOT EXISTS email_intake_state (
   last_run_at TIMESTAMPTZ,
   last_result TEXT
 );
+-- FBN leads: the county's daily new-business report, turned into postcards (queries in fbn-db.ts).
+-- One row per county report email that was read.
+CREATE TABLE IF NOT EXISTS fbn_reports (
+  message_id TEXT PRIMARY KEY,
+  received_at TIMESTAMPTZ NOT NULL,
+  read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  filings INTEGER NOT NULL DEFAULT 0,
+  abandonments INTEGER NOT NULL DEFAULT 0,
+  bad_rows INTEGER NOT NULL DEFAULT 0,
+  result TEXT
+);
+-- One row per filing. file_number is the county's, so a report read twice adds nothing.
+CREATE TABLE IF NOT EXISTS fbn_leads (
+  file_number TEXT PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  report_message_id TEXT,
+  recording_date DATE,
+  business_names TEXT[] NOT NULL,
+  street TEXT NOT NULL,
+  city TEXT NOT NULL,
+  state TEXT NOT NULL,
+  zip TEXT NOT NULL,
+  address_key TEXT NOT NULL,
+  business_type TEXT,
+  owners JSONB NOT NULL DEFAULT '[]'::jsonb,
+  first_name TEXT,
+  status TEXT NOT NULL CHECK (status IN ('new', 'picked', 'skipped', 'approved', 'mailed', 'failed', 'do_not_mail')),
+  reason TEXT,
+  decided_by TEXT,
+  approved_at TIMESTAMPTZ,
+  -- Set when a postcard is about to be created; send_mode is 'test' or 'live'. A lead claimed for sending
+  -- keeps these even if the send fails, so the same address can never be claimed twice in one mode.
+  send_claimed_at TIMESTAMPTZ,
+  send_mode TEXT CHECK (send_mode IN ('test', 'live')),
+  lob_postcard_id TEXT,
+  lob_url TEXT,
+  expected_delivery_date DATE,
+  cost_cents INTEGER,
+  sent_at TIMESTAMPTZ,
+  send_error TEXT
+);
+CREATE INDEX IF NOT EXISTS fbn_leads_recording ON fbn_leads (recording_date DESC, status);
+CREATE INDEX IF NOT EXISTS fbn_leads_address ON fbn_leads (address_key);
+-- Never two postcards to one street address in the same mode, however many filings share it.
+CREATE UNIQUE INDEX IF NOT EXISTS fbn_leads_one_send_per_address ON fbn_leads (address_key, send_mode) WHERE send_mode IS NOT NULL;
+-- One row of settings. Auto-send is off until the owner turns it on.
+CREATE TABLE IF NOT EXISTS fbn_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  auto_send BOOLEAN NOT NULL DEFAULT false,
+  daily_cap INTEGER NOT NULL DEFAULT 15,
+  monthly_cap_cents INTEGER NOT NULL DEFAULT 15000,
+  postcard_cost_cents INTEGER,
+  front_template_id TEXT,
+  back_template_id TEXT,
+  from_name TEXT,
+  from_company TEXT,
+  from_line1 TEXT,
+  from_line2 TEXT,
+  from_city TEXT,
+  from_state TEXT,
+  from_zip TEXT,
+  last_run_at TIMESTAMPTZ,
+  last_result TEXT
+);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
@@ -1105,7 +1170,7 @@ export async function listActiveGuidance(): Promise<SuggestionRow[]> {
 // API spend
 // ---------------------------------------------------------------------------
 
-export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup", "email"] as const;
+export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup", "email", "leads"] as const;
 export type ApiUsageKind = (typeof API_USAGE_KINDS)[number];
 
 export interface NewApiUsage {

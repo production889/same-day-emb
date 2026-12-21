@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isFbnReportEmail } from "@/domain/fbn";
 import { checkReading, mergeEmailItems } from "@/domain/invoice";
 
 import { isEmailReaderConfigured, readOrderEmails } from "./ai/email-order";
@@ -47,6 +48,11 @@ export interface IntakeResult {
 /** Handles one email. Returns what happened to it; "unread" means it will be tried again next run. */
 export async function handleEmail(email: IncomingEmail): Promise<"created" | "updated" | "attached" | "duplicate" | "ignored" | "unread"> {
   if (await isEmailHandled(email.messageId)) return "duplicate";
+  // The county's daily FBN report is read by the Leads pipeline (fbn-leads.ts), never as an order.
+  if (isFbnReportEmail(email.fromEmail, email.subject)) {
+    await recordEmailOnly(email, "other");
+    return "ignored";
+  }
   const earlier = await listEmailsForThread(email.threadId);
   const thread = [...earlier.map((message) => ({ subject: message.subject, body: message.body ?? "" })), { subject: email.subject, body: email.body }];
   const raw = await readOrderEmails(thread);

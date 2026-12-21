@@ -80,5 +80,8 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     SS_API_KEY: "functional-test-ss-key-not-real",
     SS_BASE_URL: standInOrigin,
     SS_IMAGE_BASE_URL: standInOrigin,
+    // Lob: a made-up test-mode key, pointed at the stand-in.
+    LOB_API_KEY: "test_functionalstandin0000",
+    LOB_BASE_URL: standInOrigin,
   };
 }

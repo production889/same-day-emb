@@ -61,7 +61,7 @@ async function get<T>(token: string, path: string): Promise<T> {
 interface GmailPart {
   mimeType?: string;
   filename?: string;
-  body?: { data?: string };
+  body?: { data?: string; attachmentId?: string; size?: number };
   parts?: GmailPart[];
 }
 
@@ -169,4 +169,64 @@ export async function fetchNewEmails(since: Date, skip: (messageId: string) => P
     emails.push(email);
   }
   return emails.sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
+}
+
+// ---------------------------------------------------------------------------
+// The county's daily FBN report (see src/server/fbn-leads.ts)
+// ---------------------------------------------------------------------------
+
+/** The largest report file read. A real day is a few kilobytes. */
+const MAX_REPORT_BYTES = 2_000_000;
+
+export interface FbnReportEmail {
+  messageId: string;
+  receivedAt: Date;
+  /** The CSV text, or null when the email had no usable "FBN Listing.csv". */
+  csv: string | null;
+}
+
+function findAttachment(part: GmailPart | undefined, name: RegExp): GmailPart | null {
+  if (!part) return null;
+  if (part.filename && name.test(part.filename.trim()) && part.body?.attachmentId) return part;
+  for (const child of part.parts ?? []) {
+    const found = findAttachment(child, name);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * County report emails from the last `days` days that `skip` does not already know, oldest first. Only an
+ * email whose From address and subject are exactly the county's is returned; read only, like the rest of
+ * this file.
+ */
+export async function fetchFbnReports(
+  match: { sender: string; subject: RegExp; attachment: RegExp },
+  days: number,
+  skip: (messageId: string) => Promise<boolean>,
+): Promise<FbnReportEmail[]> {
+  const token = await accessToken();
+  const params = new URLSearchParams({ q: `from:${match.sender} subject:"FBN Listing" newer_than:${days}d`, maxResults: "50" });
+  const list = await get<{ messages?: Array<{ id?: string }> }>(token, `/messages?${params}`);
+  const reports: FbnReportEmail[] = [];
+  for (const entry of list.messages ?? []) {
+    const id = entry.id;
+    if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || (await skip(id))) continue;
+    const message = await get<GmailMessage>(token, `/messages/${id}?format=full`);
+    const header = (name: string) => message.payload?.headers?.find((item) => item.name?.toLowerCase() === name)?.value ?? "";
+    const from = parseFrom(header("from"));
+    if (from.email !== match.sender || !match.subject.test(header("subject").trim())) continue;
+    const received = Number(message.internalDate);
+    const receivedAt = Number.isFinite(received) && received > 0 ? new Date(received) : new Date();
+    const part = findAttachment(message.payload, match.attachment);
+    const attachmentId = part?.body?.attachmentId ?? "";
+    if (!part || !/^[A-Za-z0-9_-]{1,2000}$/.test(attachmentId) || (part.body?.size ?? 0) > MAX_REPORT_BYTES) {
+      reports.push({ messageId: id, receivedAt, csv: null });
+      continue;
+    }
+    const attachment = await get<{ data?: string; size?: number }>(token, `/messages/${id}/attachments/${attachmentId}`);
+    const bytes = Buffer.from(attachment.data ?? "", "base64url");
+    reports.push({ messageId: id, receivedAt, csv: bytes.length > 0 && bytes.length <= MAX_REPORT_BYTES ? bytes.toString("utf8") : null });
+  }
+  return reports.sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
 }
