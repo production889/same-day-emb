@@ -1,50 +1,89 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
+import { Search } from "lucide-react";
 
-import { Button, buttonVariants } from "@/components/ui/button";
-import { requireAdmin } from "@/server/auth";
-import {
-  QUOTE_STATUSES,
-  countQuotesByStatus,
-  listQuotes,
-  type QuoteRow,
-  type QuoteStatus,
-} from "@/server/db";
+import { buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { formatCents, totals } from "@/domain/invoice";
-import {
-  listPaidInvoicesForPaidTab,
-  toDraft,
-  type InvoiceRow,
-} from "@/server/invoice-db";
+import { businessToday } from "@/domain/pricing";
+import { agentPrice } from "@/server/agent-api";
+import { requireAdmin } from "@/server/auth";
+import { QUOTE_STATUSES, countQuotesByStatus, listQuotes, type QuoteRow, type QuoteStatus } from "@/server/db";
+import { listPaidInvoicesForPaidTab, toDraft, type InvoiceRow } from "@/server/invoice-db";
 import { syncRecentPayments } from "@/server/payments";
+import { isStripeConfigured } from "@/server/stripe";
 
-import { signOutAction } from "./actions";
-import { AdminTabs } from "./admin-tabs";
+import { AdminShell } from "./admin-shell";
+import { STATUS_LABELS, calendarDay, decorationLine, jobTitle, money } from "./format";
+import { DueBadge } from "./due-badge";
+import { QueueSkeleton } from "./queue-skeleton";
+import { QuoteStatusTabs } from "./quote-status-tabs";
 import {
-  STATUS_BADGE_CLASSES,
-  STATUS_LABELS,
-  calendarDay,
-  decorationLine,
-  jobTitle,
-  money,
-} from "./format";
+  DUE_FILTERS,
+  DUE_FILTER_LABELS,
+  SORTS,
+  SORT_LABELS,
+  applyQueue,
+  isFiltered,
+  nextStep,
+  quoteKeys,
+  readQueueQuery,
+  type QueueKeys,
+  type QueueQuery,
+} from "./quote-queue";
 
 export const metadata: Metadata = { title: "Quotes" };
 
-const ROW_GRID =
-  "grid grid-cols-[1.4fr_1.7fr_0.9fr_1.1fr_1fr_0.7fr] items-center gap-4 px-6";
+/** listQuotes returns at most this many rows per status, most recently updated first. */
+const LIST_LIMIT = 200;
+
+const EMPTY: Record<QuoteStatus, string> = {
+  "awaiting-approval": "Nothing is waiting for approval. A request lands here when a customer finishes their chat.",
+  "in-progress": "No chats are in progress right now.",
+  approved: "No approved quotes are waiting for payment.",
+  paid: "No paid orders yet.",
+  rejected: "No rejected requests.",
+};
+
+type Entry = { kind: "quote"; quote: QuoteRow; at: string } | { kind: "invoice"; invoice: InvoiceRow; at: string };
+
+const selectClass =
+  "h-10 w-full rounded-lg border border-line-strong bg-raised/60 px-3 text-sm text-foreground sm:w-auto";
 
 export default async function AdminQuotesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; notice?: string }>;
+  searchParams: Promise<{ status?: string; notice?: string; q?: string; sort?: string; due?: string }>;
 }) {
-  const user = await requireAdmin();
-  const { status: requested, notice } = await searchParams;
-  const deletedNotice = notice === "deleted";
-  const status: QuoteStatus =
-    QUOTE_STATUSES.find((option) => option === requested) ??
-    "awaiting-approval";
+  await requireAdmin();
+  const params = await searchParams;
+  const status: QuoteStatus = QUOTE_STATUSES.find((option) => option === params.status) ?? "awaiting-approval";
+  const query = readQueueQuery(params);
+  return (
+    <AdminShell active="quotes">
+      <div className="mx-auto max-w-6xl px-5 py-8 md:px-8 lg:py-10">
+        <header>
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Quotes</h1>
+          <p className="mt-1 text-sm text-slate">Requests from the website chat, texts and your assistant. Open one to price, approve or follow up.</p>
+          {params.notice === "deleted" ? (
+            <p role="status" className="mt-3 text-sm font-medium text-foreground">
+              Request deleted.
+            </p>
+          ) : null}
+        </header>
+
+        <Suspense key={`${status}-${query.q}-${query.due}-${query.sort}`} fallback={<QueueSkeleton />}>
+          <Queue status={status} query={query} />
+        </Suspense>
+      </div>
+    </AdminShell>
+  );
+}
+
+/** The status tabs, search and list. Loaded after the page has checked sign-in, behind a skeleton. */
+async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery }) {
+  const today = businessToday();
   // Pick up Stripe payments made since the last visit, so the Paid tab is right without opening each quote.
   await syncRecentPayments();
   const [counts, quotes, paidInvoices] = await Promise.all([
@@ -52,212 +91,218 @@ export default async function AdminQuotesPage({
     listQuotes(status),
     status === "paid" ? listPaidInvoicesForPaidTab() : Promise.resolve([]),
   ]);
-  // On the Paid tab, paid quotes and paid invoices are listed together, most recently paid first.
-  const entries: Array<
-    | { kind: "quote"; quote: QuoteRow; at: string }
-    | { kind: "invoice"; invoice: InvoiceRow; at: string }
-  > = [
-    ...quotes.map((quote) => ({
-      kind: "quote" as const,
-      quote,
-      at: quote.paid_at ?? quote.updated_at,
-    })),
-    ...paidInvoices.map((invoice) => ({
-      kind: "invoice" as const,
-      invoice,
-      at: invoice.paid_at ?? invoice.updated_at,
-    })),
+  const paymentLinks = isStripeConfigured();
+
+  // On the Paid tab, paid quotes and paid invoices are listed together.
+  const entries: Entry[] = [
+    ...quotes.map((quote) => ({ kind: "quote" as const, quote, at: status === "paid" ? (quote.paid_at ?? quote.updated_at) : quote.updated_at })),
+    ...paidInvoices.map((invoice) => ({ kind: "invoice" as const, invoice, at: invoice.paid_at ?? invoice.updated_at })),
   ];
-  if (status === "paid") entries.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  const keysOf = (entry: Entry): QueueKeys => (entry.kind === "quote" ? { ...quoteKeys(entry.quote), updatedAt: entry.at } : invoiceKeys(entry.invoice, entry.at));
+  const shown = applyQueue(entries, keysOf, query, today);
+  const filtered = isFiltered(query);
+  const statusLabel = STATUS_LABELS[status].toLowerCase();
+
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="display-type text-title">Quotes</h1>
-          <p className="mt-2 text-slate">
-            Every chat on the site lands here. Approve or reject each one.
-          </p>
-          {deletedNotice ? (
-            <p role="status" className="mt-3 font-semibold text-lime">
-              Request deleted.
-            </p>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap gap-3">
-          {user.role === "owner" ? (
-            <Link
-              href="/admin/review"
-              className={buttonVariants({ size: "md", variant: "outline" })}
-            >
-              Conversation review
-            </Link>
-          ) : (
-            <p className="self-center text-sm text-slate">Signed in as {user.name}</p>
-          )}
-          <form action={signOutAction}>
-            <Button type="submit" variant="outline" size="md">
-              Sign out
-            </Button>
-          </form>
-        </div>
-      </div>
+    <>
+        <QuoteStatusTabs active={status} counts={counts} />
 
-      <AdminTabs active={status} counts={counts} />
-
-      <div className="mt-5 overflow-x-auto rounded-2xl border border-line bg-charcoal">
-        <div className="min-w-[58rem]">
-          <div
-            className={`${ROW_GRID} border-b border-line py-3.5 text-xs font-semibold tracking-wider text-slate uppercase`}
-          >
-            <span>Customer</span>
-            <span>Job</span>
-            <span>Needed by</span>
-            <span>Estimate</span>
-            <span>Status</span>
-            <span>Action</span>
+        <form method="get" action="/admin" role="search" aria-label="Search and sort quotes" className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <input type="hidden" name="status" value={status} />
+          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm text-slate sm:min-w-[16rem]">
+            Search
+            <span className="relative">
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate" />
+              <Input
+                type="search"
+                name="q"
+                defaultValue={query.q}
+                maxLength={80}
+                placeholder="Customer, email, phone or product"
+                autoComplete="off"
+                className="h-10 rounded-lg border-line-strong bg-raised/60 pl-9 text-sm text-foreground"
+              />
+            </span>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm text-slate">
+            Due date
+            <select name="due" defaultValue={query.due} className={selectClass}>
+              {DUE_FILTERS.map((due) => (
+                <option key={due} value={due}>
+                  {DUE_FILTER_LABELS[due]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm text-slate">
+            Sort by
+            <select name="sort" defaultValue={query.sort} className={selectClass}>
+              {SORTS.map((sort) => (
+                <option key={sort} value={sort}>
+                  {SORT_LABELS[sort]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex gap-2">
+            <button type="submit" className={buttonVariants({ variant: "secondary", size: "md" })}>
+              Apply
+            </button>
+            {filtered ? (
+              <Link href={`/admin?status=${status}`} className={buttonVariants({ variant: "ghost", size: "md" })}>
+                Clear
+              </Link>
+            ) : null}
           </div>
+        </form>
 
-          {entries.length === 0 ? (
-            <p className="px-6 py-10 text-slate">Nothing here yet.</p>
-          ) : (
-            entries.map((entry) =>
+        <p className="mt-4 text-sm text-slate" aria-live="polite">
+          {filtered ? `${shown.length} of ${entries.length} ${statusLabel} match.` : `${entries.length} ${statusLabel}.`}
+          {quotes.length >= LIST_LIMIT ? ` Only the ${LIST_LIMIT} most recently updated quotes are searched.` : ""}
+        </p>
+
+        {shown.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-line px-6 py-12 text-center">
+            <p className="font-medium">{filtered ? "No quotes match these filters." : EMPTY[status]}</p>
+            {filtered ? (
+              <Link href={`/admin?status=${status}`} className="mt-3 inline-block text-sm font-medium text-foreground underline underline-offset-4 hover:text-lime">
+                Clear search and filters
+              </Link>
+            ) : null}
+          </div>
+        ) : (
+          <ul className="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line bg-charcoal">
+            {shown.map((entry) =>
               entry.kind === "invoice" ? (
-                <InvoiceRowView
-                  key={`invoice-${entry.invoice.id}`}
-                  invoice={entry.invoice}
-                />
+                <InvoiceItem key={`invoice-${entry.invoice.id}`} invoice={entry.invoice} today={today} />
               ) : (
-                <QuoteRowView key={entry.quote.id} quote={entry.quote} />
+                <QuoteItem key={entry.quote.id} quote={entry.quote} today={today} paymentLinks={paymentLinks} />
               ),
-            )
-          )}
-        </div>
-      </div>
-    </div>
+            )}
+          </ul>
+        )}
+    </>
   );
 }
 
-function QuoteRowView({ quote }: { quote: QuoteRow }) {
+const ROW = "grid gap-x-6 gap-y-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_9.5rem_9rem] xl:grid-cols-[minmax(0,1fr)_10rem_10rem_13rem] md:items-start";
+
+function QuoteItem({ quote, today, paymentLinks }: { quote: QuoteRow; today: string; paymentLinks: boolean }) {
+  const href = `/admin/quotes/${quote.id}`;
+  const step = nextStep(quote, paymentLinks);
+  const contact = [quote.customer_email, quote.customer_phone].filter(Boolean).join(" · ");
+  // Jr's price only fills in the approval form; it is shown here so the owner can see what to check.
+  const assistantTotal = quote.status === "awaiting-approval" ? (agentPrice(quote)?.total ?? null) : null;
   return (
-    <div className={`${ROW_GRID} border-b border-line py-4 last:border-b-0`}>
+    <li className={ROW}>
       <div className="min-w-0">
-        <p className="truncate font-semibold">
-          {quote.customer_name ?? "No name yet"}
+        <Link href={href} className="font-semibold leading-snug break-words hover:underline">
+          {jobTitle(quote)}
+        </Link>
+        <p className="mt-0.5 text-sm text-slate">{decorationLine(quote)}</p>
+        <p className="mt-2 text-sm break-words">
+          <span className="font-medium">{quote.customer_name ?? "No name yet"}</span>
+          {contact ? <span className="text-slate"> · {contact}</span> : null}
         </p>
-        <p className="truncate text-sm text-slate">
-          {quote.customer_email ??
-            quote.customer_phone ??
-            "No contact info yet"}
-        </p>
       </div>
-      <div className="min-w-0">
-        <p className="truncate font-semibold">{jobTitle(quote)}</p>
-        <p className="truncate text-sm text-slate">{decorationLine(quote)}</p>
+      <div className="text-sm">
+        <p className="text-xs text-slate md:sr-only">Needed by</p>
+        <p className="font-medium">{calendarDay(quote.requested_date)}</p>
+        {quote.status !== "rejected" ? <DueBadge date={quote.requested_date} today={today} /> : null}
+        {quote.rush_percent ? <p className="mt-0.5 text-xs text-notice">Rush +{quote.rush_percent}%</p> : null}
       </div>
-      <div>
-        <p className="font-semibold">{calendarDay(quote.requested_date)}</p>
-        {quote.rush_percent ? (
-          <p className="text-sm text-notice">Rush +{quote.rush_percent}%</p>
-        ) : null}
-      </div>
-      <div>
+      <div className="text-sm">
+        <p className="text-xs text-slate md:sr-only">Price</p>
         {quote.final_total !== null ? (
-          <p className="font-semibold">{money(quote.final_total)} final</p>
+          <>
+            <p className="font-medium tabular-nums">{money(quote.final_total)}</p>
+            <p className="text-xs text-slate">Approved price</p>
+          </>
+        ) : assistantTotal !== null ? (
+          <>
+            <p className="font-medium tabular-nums">{money(assistantTotal)}</p>
+            <p className="text-xs text-slate">Jr&apos;s draft, before tax</p>
+          </>
         ) : quote.total_low !== null ? (
-          <p className="font-semibold">
-            {money(quote.total_low)} to {money(quote.total_high)}
-          </p>
+          <>
+            <p className="font-medium tabular-nums">
+              {money(quote.total_low)}–{money(quote.total_high)}
+            </p>
+            <p className="text-xs text-slate">Starting estimate</p>
+          </>
         ) : (
-          <p className="text-slate">Not enough detail</p>
+          <p className="text-slate">No estimate</p>
         )}
       </div>
-      <div>
-        <span
-          className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${STATUS_BADGE_CLASSES[quote.status]}`}
-        >
-          {STATUS_LABELS[quote.status]}
-        </span>
-      </div>
-      <div>
-        <Link
-          href={`/admin/quotes/${quote.id}`}
-          className={buttonVariants({
-            size: "md",
-            variant:
-              quote.status === "awaiting-approval" ? "default" : "outline",
-          })}
-        >
+      <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-3 xl:col-span-1 xl:flex-col xl:items-end xl:justify-start">
+        {step ? (
+          <p className={`text-sm xl:text-right ${step.tone === "action" ? "text-foreground" : "text-slate"}`}>
+            <span className="sr-only">Next step: </span>
+            {step.text}
+          </p>
+        ) : (
+          <span />
+        )}
+        <Link href={href} className={buttonVariants({ variant: "outline", size: "sm" })} aria-label={`${quote.status === "awaiting-approval" ? "Review" : "Open"} ${jobTitle(quote)}`}>
           {quote.status === "awaiting-approval" ? "Review" : "Open"}
         </Link>
       </div>
-    </div>
+    </li>
   );
 }
 
+function invoiceTotalCents(invoice: InvoiceRow): number | null {
+  return invoice.amount_paid_cents ?? invoice.total_cents ?? totals(toDraft(invoice)).totalCents;
+}
+
+function invoiceKeys(invoice: InvoiceRow, at: string): QueueKeys {
+  const cents = invoiceTotalCents(invoice);
+  return {
+    searchText: [invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone, invoice.number, ...invoice.items.map((item) => item.description)],
+    updatedAt: at,
+    createdAt: invoice.created_at,
+    due: invoice.deadline,
+    value: cents === null ? null : cents / 100,
+  };
+}
+
 /** A paid invoice on the Paid tab: a walk-in or other invoice made by hand, or one whose quote isn't marked paid. */
-function InvoiceRowView({ invoice }: { invoice: InvoiceRow }) {
+function InvoiceItem({ invoice, today }: { invoice: InvoiceRow; today: string }) {
+  const href = `/admin/invoices/${invoice.id}`;
   const goods = invoice.items.filter((item) => item.kind === "item");
-  const total =
-    invoice.amount_paid_cents ??
-    invoice.total_cents ??
-    totals(toDraft(invoice)).totalCents;
+  const total = invoiceTotalCents(invoice);
+  const contact = [invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ");
+  const isoDeadline = invoice.deadline !== null && /^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline);
   return (
-    <div className={`${ROW_GRID} border-b border-line py-4 last:border-b-0`}>
+    <li className={ROW}>
       <div className="min-w-0">
-        <p className="truncate font-semibold">
-          {invoice.customer_name ?? "No name on file"}
+        <Link href={href} className="font-semibold leading-snug break-words hover:underline">
+          {goods.length === 0 ? `Invoice ${invoice.number}` : goods.map((item) => `${item.quantity} ${item.description}`).join(", ")}
+        </Link>
+        <p className="mt-0.5 text-sm text-slate">
+          Invoice {invoice.number} · {invoice.paid_note ? invoice.paid_note : "paid through Stripe"}
         </p>
-        <p className="truncate text-sm text-slate">
-          {invoice.customer_email ??
-            invoice.customer_phone ??
-            "No contact info"}
-        </p>
-      </div>
-      <div className="min-w-0">
-        <p className="truncate font-semibold">
-          {goods.length === 0
-            ? "No lines"
-            : goods
-                .map((item) => `${item.quantity} ${item.description}`)
-                .join(", ")}
-        </p>
-        <p className="truncate text-sm text-slate">
-          Invoice {invoice.number}
-          {invoice.paid_note
-            ? ` · ${invoice.paid_note}`
-            : " · paid through Stripe"}
+        <p className="mt-2 text-sm break-words">
+          <span className="font-medium">{invoice.customer_name ?? "No name on file"}</span>
+          {contact ? <span className="text-slate"> · {contact}</span> : null}
         </p>
       </div>
-      <div>
-        <p className="font-semibold">
-          {invoice.deadline
-            ? /^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline)
-              ? calendarDay(invoice.deadline)
-              : invoice.deadline
-            : "Not given"}
-        </p>
+      <div className="text-sm">
+        <p className="text-xs text-slate md:sr-only">Needed by</p>
+        <p className="font-medium">{invoice.deadline ? (isoDeadline ? calendarDay(invoice.deadline) : invoice.deadline) : "Not given"}</p>
+        {isoDeadline ? <DueBadge date={invoice.deadline} today={today} /> : null}
       </div>
-      <div>
-        <p className="font-semibold">
-          {total === null ? "Not set" : `${formatCents(total)} paid`}
-        </p>
+      <div className="text-sm">
+        <p className="text-xs text-slate md:sr-only">Price</p>
+        <p className="font-medium tabular-nums">{total === null ? "Not set" : formatCents(total)}</p>
+        <p className="text-xs text-slate">Paid</p>
       </div>
-      <div>
-        <span
-          className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${STATUS_BADGE_CLASSES.paid}`}
-        >
-          Paid · invoice
-        </span>
-      </div>
-      <div>
-        <Link
-          href={`/admin/invoices/${invoice.id}`}
-          className={buttonVariants({ size: "md", variant: "outline" })}
-        >
+      <div className="flex items-center justify-end md:col-span-3 xl:col-span-1 xl:items-start">
+        <Link href={href} className={buttonVariants({ variant: "outline", size: "sm" })} aria-label={`Open invoice ${invoice.number}`}>
           Open
         </Link>
       </div>
-    </div>
+    </li>
   );
 }
