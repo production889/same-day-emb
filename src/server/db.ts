@@ -317,6 +317,13 @@ CREATE TABLE IF NOT EXISTS staff (
   setup_expires_at TIMESTAMPTZ,
   last_sign_in_at TIMESTAMPTZ
 );
+-- Co-owners were added after the table was made: widen the role check once.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%co-owner%') THEN
+    ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('co-owner', 'front-office', 'production'));
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (
   token_hash TEXT PRIMARY KEY,
   staff_id UUID NOT NULL REFERENCES staff (id) ON DELETE CASCADE,

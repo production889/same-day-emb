@@ -3,6 +3,7 @@ import { BadgeDollarSign, FileText, Inbox, MessageSquare, MessagesSquare, Menu, 
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
+import { ROLE_LABELS, hasOwnerAccess } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
 import { countQuotesByStatus } from "@/server/db";
 import { personKey, taggedConversations } from "@/server/team-notes";
@@ -37,7 +38,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: null },
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
   ];
-  if (user.role === "owner") {
+  if (hasOwnerAccess(user.role)) {
     items.push(
       { section: "spend", href: "/admin/spend", label: "API spend", icon: BadgeDollarSign, count: null },
       { section: "staff", href: "/admin/staff", label: "Staff", icon: UserCog, count: null },
@@ -86,7 +87,7 @@ function SignedIn({ user }: { user: CurrentUser }) {
           <span className="sr-only">Signed in as </span>
           {user.name}
         </span>
-        <span className="block text-xs text-slate capitalize">{user.role === "production" ? "Production" : user.role === "owner" ? "Owner" : "Front office"}</span>
+        <span className="block text-xs text-slate">{ROLE_LABELS[user.role]}</span>
       </p>
       <form action={signOutAction}>
         <Button type="submit" variant="ghost" size="sm" className="text-slate">
