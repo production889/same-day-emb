@@ -42,6 +42,8 @@ import { STATUS_BADGE_CLASSES, STATUS_LABELS, apiCost, calendarDay, decorationLi
 import { listAttachments } from "@/server/attachments";
 import { listAssistantTexts } from "@/server/sms-db";
 import { FilesSection } from "../../attachments/files-section";
+import { getJobForQuote, listAssignableStaff } from "@/server/production-db";
+import { ProductionSection } from "./production-section";
 
 export const metadata: Metadata = { title: "Quote" };
 
@@ -120,7 +122,7 @@ export default async function AdminQuotePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string; text?: string; files?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; text?: string; files?: string; job?: string }>;
 }) {
   const user = await requireAdmin();
   const id = z.uuid().safeParse((await params).id);
@@ -129,7 +131,7 @@ export default async function AdminQuotePage({
   // Ask Stripe whether an approved quote has been paid since we last looked.
   const quote = await syncPayment(found);
 
-  const { error, notice, text, files: filesResult } = await searchParams;
+  const { error, notice, text, files: filesResult, job: jobNotice } = await searchParams;
   const textNotice = text ? TEXT_NOTICES[text] : undefined;
   const jrPrice = agentPrice(quote);
   const textingOn = isTwilioConfigured();
@@ -149,6 +151,8 @@ export default async function AdminQuotePage({
   const textLink = followUp ? smsHref(quote.customer_phone, followUp.sms) : null;
   const emailLink = followUp ? mailtoHref(quote.customer_email, followUp.emailSubject, followUp.emailBody) : null;
   const [files, order, spend, invoice, attached, jrTexts] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id), getInvoiceForQuote(quote.id), listAttachments("quote", [quote.id]), listAssistantTexts(quote.id)]);
+  // An approved or paid quote is a job on the production side.
+  const [production, assignable] = quote.status === "approved" || quote.status === "paid" ? await Promise.all([getJobForQuote(quote.id), listAssignableStaff()]) : [null, []];
   const spendCalls = spend.reduce((sum, line) => sum + line.calls, 0);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
@@ -222,6 +226,12 @@ export default async function AdminQuotePage({
               ))}
             </ul>
           </section>
+        ) : null}
+
+        {production ? (
+          <div className="mt-6">
+            <ProductionSection job={production.job} settings={production.settings} staff={assignable} ownGarments={ownItems} notice={jobNotice} />
+          </div>
         ) : null}
 
         <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
