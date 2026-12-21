@@ -103,8 +103,36 @@ export const OWN_ITEM_PRICES = {
   largeBack: 55,
 } as const;
 
-/** Customers' own items needed within this many days get no automatic price: there is no rush rule for them yet. */
+/** Used by order-pricing only. The chat prices rush on customers' own items with OWN_ITEM_RUSH below. */
 export const OWN_ITEM_RUSH_DAYS = 3;
+
+/**
+ * One large design on the back of a jacket the customer brings, per piece by quantity, plus SETUP_FEE once
+ * for a logo. The owner set $100 for one (about $150 with setup, 2026-12-21). The steps below one piece
+ * are a DRAFT for the owner to confirm. Stitch count can move the final price; the owner approves it.
+ */
+export const JACKET_BACK_SHEET: ReadonlyArray<{ minQuantity: number; each: number }> = [
+  { minQuantity: 1, each: 100 },
+  { minQuantity: 2, each: 85 },
+  { minQuantity: 5, each: 70 },
+  { minQuantity: 12, each: 55 },
+  { minQuantity: 24, each: 45 },
+  { minQuantity: 48, each: 40 },
+];
+
+/**
+ * Rush on items the customer brings, by business days (Monday to Friday) from today to the in-hands date.
+ * The owner set 50% for same day, stepping down to 5 business days (2026-12-21); the steps between are a
+ * DRAFT. It is built into the price and never shown or named to the customer. Setup is not rushed.
+ */
+export const OWN_ITEM_RUSH: ReadonlyArray<{ maxBusinessDays: number; percent: number }> = [
+  { maxBusinessDays: 0, percent: 50 },
+  { maxBusinessDays: 1, percent: 40 },
+  { maxBusinessDays: 2, percent: 30 },
+  { maxBusinessDays: 3, percent: 20 },
+  { maxBusinessDays: 4, percent: 15 },
+  { maxBusinessDays: 5, percent: 10 },
+];
 
 /**
  * Rush surcharge by days between today and the in-hands date.
