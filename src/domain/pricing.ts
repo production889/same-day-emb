@@ -310,7 +310,7 @@ export function priceText(estimate: PriceEstimate): string {
   const garment = estimate.suggestedStyle === null ? "" : `, using the ${estimate.suggestedStyle}`;
   // Rush on customers' own items has no label: it is built into the price and never named.
   const rush = estimate.rushLabel !== null ? ", rush included" : "";
-  return `${PRICE_TEXT_START} ${price}${garment}${rush}, before tax and any shipping. Our team confirms the final price.`;
+  return `${PRICE_TEXT_START} ${price}${garment}${rush}, before tax and any shipping.`;
 }
 
 /**

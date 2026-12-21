@@ -156,10 +156,10 @@ describe("the price text", () => {
   const asked = [{ role: "user" as const, content: "one shirt, left chest" }];
 
   it("shows setup to a company and leaves it out for anyone else", () => {
-    expect(priceText(shirt(10, true))).toBe("Starting price: $20 each plus a one-time $50 logo setup (none on reorders), so $250 for 10, before tax and any shipping. Our team confirms the final price.");
-    expect(priceText(shirt(1, true))).toBe("Starting price: $35 plus a one-time $50 logo setup (none on reorders), so $85 for 1, before tax and any shipping. Our team confirms the final price.");
-    expect(priceText(shirt(1, false))).toBe("Starting price: $50 for 1, before tax and any shipping. Our team confirms the final price.");
-    expect(priceText(shirt(3, false))).toBe("Starting price: $50 for the first and $25 for each one after, so $100 for 3, before tax and any shipping. Our team confirms the final price.");
+    expect(priceText(shirt(10, true))).toBe("Starting price: $20 each plus a one-time $50 logo setup (none on reorders), so $250 for 10, before tax and any shipping.");
+    expect(priceText(shirt(1, true))).toBe("Starting price: $35 plus a one-time $50 logo setup (none on reorders), so $85 for 1, before tax and any shipping.");
+    expect(priceText(shirt(1, false))).toBe("Starting price: $50 for 1, before tax and any shipping.");
+    expect(priceText(shirt(3, false))).toBe("Starting price: $50 for the first and $25 for each one after, so $100 for 3, before tax and any shipping.");
   });
 
   it("charges no setup for text on garments we supply", () => {

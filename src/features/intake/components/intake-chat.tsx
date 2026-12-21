@@ -663,10 +663,7 @@ export function IntakeChat() {
                 : ""}
               {estimate.rushLabel ? ` ${estimate.rushLabel} pricing (+${estimate.rushPercent}%) is included.` : ""}
             </p>
-            <p className="mt-2 text-xs leading-relaxed text-slate">
-              This is an estimate, not a final price. A person reviews your request and confirms the price and timing
-              before you pay anything.
-            </p>
+            <p className="mt-2 text-[11px] text-slate">Estimate. Confirmed before you pay.</p>
           </section>
         ) : null}
 
