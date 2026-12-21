@@ -31,6 +31,32 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   };
   const owner = { get: async (path) => new Response(await page(path)), post };
 
+  // The number beside Texts in the menu.
+  const waiting = async (path = "/admin") => Number((await read(maria, path)).match(/>(\d+)<span class="sr-only"> waiting for a reply/)?.[1] ?? 0);
+  const third = "+16265550179";
+  const start = await waiting();
+  await save(third, "in", "inbound", "Are you open?", "SMwait1");
+  await save(third, "in", "inbound", "Hello?", "SMwait2");
+  check("a customer waiting for a reply is counted once in the menu, on every page", (await waiting()) === start + 1 && (await waiting("/admin/invoices")) === start + 1, String(start));
+  check("reading the text doesn't lower the count", (await waiting(at("/admin/texts", third))) === start + 1 && (await waiting()) === start + 1);
+  await database.query("INSERT INTO sms_messages (direction, phone, body, kind, status) VALUES ('out', $1, 'We are', 'reply', 'failed')", [third]);
+  check("a reply that failed to send doesn't lower it either", (await waiting()) === start + 1);
+  await database.query("INSERT INTO sms_opt_outs (phone) VALUES ($1)", [third]);
+  check("a number that replied STOP isn't counted", (await waiting()) === start);
+  await database.query("DELETE FROM sms_opt_outs WHERE phone = $1", [third]);
+  const { randomUUID: quoteUuid } = await import("node:crypto");
+  const aiQuote = quoteUuid();
+  await database.query("INSERT INTO quotes (id, status, customer_phone, transcript) VALUES ($1, 'in-progress', $2, '[]')", [aiQuote, third]);
+  await database.query("INSERT INTO sms_agent_sessions (phone, quote_id, first_message_id) VALUES ($1, $2, 1)", [third, aiQuote]);
+  const withAi = await waiting();
+  await database.query("UPDATE sms_messages SET created_at = created_at - interval '11 minutes' WHERE phone = $1", [third]);
+  check("a text the AI is handling is only counted once it goes ten minutes unanswered", withAi === start && (await waiting()) === start + 1, String(withAi));
+  await save(third, "out", "reply", "Yes, until 6", "SMwait3");
+  check("answering lowers the count", (await waiting()) === start);
+  await database.query("DELETE FROM sms_agent_sessions WHERE phone = $1", [third]);
+  await database.query("DELETE FROM quotes WHERE id = $1", [aiQuote]);
+  await database.query("DELETE FROM sms_messages WHERE phone = $1", [third]);
+
   // Searching the conversations.
   const { randomUUID: newId } = await import("node:crypto");
   const linkedTo = newId();
