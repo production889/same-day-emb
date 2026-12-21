@@ -23,6 +23,10 @@ request and invoice by phone. Staff reply there.
 The search box above the conversations looks through customers' names, companies, emails and numbers, and
 every message sent or received. When a message matches, the list shows that message and its date.
 
+The number beside **Texts** in the menu is how many conversations are waiting for a reply: the customer wrote
+last. Reading a text doesn't lower it; answering does. Numbers that replied STOP are left out, and so are
+texts the AI is handling, unless it hasn't answered within ten minutes.
+
 Code: `src/server/twilio.ts` (API and signature check), `src/server/texting.ts` (rules),
 `src/server/sms-db.ts` (storage), `src/app/api/twilio/sms/route.ts` (incoming texts),
 `src/app/admin/texts/` (Texts tab).
