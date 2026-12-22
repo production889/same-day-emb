@@ -1,17 +1,18 @@
 import Link from "next/link";
-import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, UserCog, Users } from "lucide-react";
+import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, Tags, UserCog, Users } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { currentUser, type CurrentUser } from "@/server/auth";
 import { countQuotesByStatus } from "@/server/db";
+import { countUnansweredTexts } from "@/server/sms-db";
 import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "spend" | "staff" | "review";
+export type AdminSection = "today" | "floor" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
 
 interface NavItem {
   section: AdminSection;
@@ -32,15 +33,16 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
       { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     ];
   }
-  const counts = await countQuotesByStatus();
+  const [counts, unanswered] = await Promise.all([countQuotesByStatus(), countUnansweredTexts()]);
   const items: NavItem[] = [
     { section: "today", href: "/admin/today", label: "Today", icon: LayoutDashboard, count: null },
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
-    { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: null },
+    { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
+    { section: "pricing", href: "/admin/pricing", label: "Pricing", icon: Tags, count: null },
   ];
   if (user.role === "owner") {
     items.push(

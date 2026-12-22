@@ -1120,8 +1120,8 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const leadQuote = await one("SELECT id, status, source, customer_phone FROM quotes WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 1", [lead]);
   check("the text conversation becomes a request in Quotes, marked as from text", leadQuote?.source === "text" && leadQuote.status === "in-progress", JSON.stringify(leadQuote));
   check("once the order details are in, the AI asks for name and email by text", textsTo(lead).at(-1)?.body.includes("what's your name and the best email for your quote?"));
-  // 50 embroidered polos at $23, with the $50 setup inside the price because nobody said it is for a company.
-  const startingPrice = "Starting price: about $24 to $27.50 each, so about $1,200 to $1,375 for 50";
+  // 50 supplied K500 polos at $23.50 (cost plus 15% plus $9.50), with the $50 setup inside the price because nobody said it is for a company.
+  const startingPrice = "Starting price: about $24.50 to $28.25 each, so about $1,225 to $1,413 for 50";
   check("the starting price from the price rules is texted", textsTo(lead)[0].body.includes(startingPrice) && !/setup/i.test(textsTo(lead)[0].body), textsTo(lead)[0].body);
   check("the AI's texts are saved as AI replies", (await one("SELECT count(*)::int AS n FROM sms_messages WHERE phone = $1 AND kind = 'ai-reply'", [lead])).n === 1);
 

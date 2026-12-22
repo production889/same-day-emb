@@ -54,7 +54,7 @@ const ERRORS: Record<string, string> = {
   "bad-state": "That state isn't a US state. Pick it from the list.",
   "bad-zip": "That ZIP code doesn't look right. Use 5 digits, like 92408.",
   item: "One of the amounts or line items isn't right. Each line needs a description, and prices are plain amounts like 12.50.",
-  "review-confirm": "Tick the box to confirm you checked this against the email.",
+  "review-confirm": "Tick the box to confirm you checked this against what the customer wrote.",
   "not-ready": "This draft isn't ready to finalize. See what still needs confirming.",
   busy: "This invoice is already being finalized. Give it a moment, then reload.",
   "stripe-off": "Stripe is not set up on this site, so the invoice can't be finalized.",
@@ -73,6 +73,8 @@ const ERRORS: Record<string, string> = {
 
 const NOTICES: Record<string, string> = {
   saved: "Draft saved. Nothing has been sent.",
+  "from-texts": "Draft made from the text conversation. The invoice hasn't been sent. Check it below.",
+  "from-texts-existing": "This conversation already has a draft, so it was opened as it is. To have the conversation read again, delete this draft and use @invoice again.",
   "customer-saved": "Customer details saved. Stripe gets them for invoices made from now on.",
   reviewed: "Marked as reviewed.",
   finalized: "Finalized. The payment link is ready below. Nothing has been emailed yet.",
@@ -132,7 +134,7 @@ export default async function InvoicePage({
   const [emails, customers, earlierQuotes, invoiceFiles, quoteFiles, customerFiles] = await Promise.all([
     listEmailsForInvoice(invoice.id),
     isDraft ? listCustomers() : Promise.resolve([]),
-    invoice.source === "email" && invoice.customer_email ? listApprovedQuotesForEmail(invoice.customer_email) : Promise.resolve([]),
+    (invoice.source === "email" || invoice.source === "text") && invoice.customer_email ? listApprovedQuotesForEmail(invoice.customer_email) : Promise.resolve([]),
     listAttachments("invoice", [invoice.id]),
     invoice.quote_id ? listAttachments("quote", [invoice.quote_id]) : Promise.resolve([]),
     invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
@@ -226,24 +228,22 @@ export default async function InvoicePage({
                   </li>
                 ))}
               </ol>
-              {earlierQuotes.length > 0 ? (
-                <div className="mt-4 rounded-xl border border-line p-4">
-                  <p className="text-sm font-semibold">Approved quotes for this email address</p>
-                  <p className="mt-1 text-sm text-slate">For reference. A price only goes on this invoice when you type it in.</p>
-                  <ul className="mt-2 flex flex-col gap-1 text-sm">
-                    {earlierQuotes.map((quote) => (
-                      <li key={quote.id}>
-                        <Link href={`/admin/quotes/${quote.id}`} className="font-semibold text-lime hover:underline">
-                          {[quote.quantity, quote.garment_color, quote.product].filter(Boolean).join(" ") || "Quote"}
-                        </Link>{" "}
-                        <span className="text-slate">
-                          {money(quote.final_per_piece)} each, {money(quote.final_total)} total, {timestamp(quote.created_at)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
+              <EarlierQuotes quotes={earlierQuotes} />
+            </section>
+          ) : null}
+
+          {invoice.text_phone ? (
+            <section aria-labelledby="conversation-heading" className={cardClass}>
+              <h2 id="conversation-heading" className="text-lg font-semibold">
+                Read from a text conversation
+              </h2>
+              <p className="mt-1 text-sm text-slate">
+                Prices are only filled in when someone at the shop wrote them in a text or an internal note. Pictures aren&apos;t read.
+              </p>
+              <Link href={`/admin/texts?phone=${encodeURIComponent(invoice.text_phone)}`} className={`mt-3 ${buttonVariants({ size: "md", variant: "outline" })}`}>
+                Open the conversation
+              </Link>
+              <EarlierQuotes quotes={earlierQuotes} />
             </section>
           ) : null}
 
@@ -496,7 +496,7 @@ export default async function InvoicePage({
                     <input type="hidden" name="id" value={invoice.id} />
                     <label className="flex items-start gap-2 text-sm">
                       <input type="checkbox" name="confirm" value="yes" className="mt-1" />
-                      <span>I checked this draft against the email, and the customer has placed this order.</span>
+                      <span>I checked this draft against the {invoice.source === "text" ? "conversation" : "email"}, and the customer has placed this order.</span>
                     </label>
                     <Button type="submit" size="md" variant="outline" className="mt-3">
                       Mark reviewed
@@ -709,5 +709,28 @@ function ItemTable({ items }: { items: InvoiceItem[] }) {
         );
       })}
     </ul>
+  );
+}
+
+/** The customer's approved quotes, for staff to compare a draft with. */
+function EarlierQuotes({ quotes }: { quotes: Awaited<ReturnType<typeof listApprovedQuotesForEmail>> }) {
+  if (quotes.length === 0) return null;
+  return (
+    <div className="mt-4 rounded-xl border border-line p-4">
+      <p className="text-sm font-semibold">Approved quotes for this email address</p>
+      <p className="mt-1 text-sm text-slate">For reference. A price only goes on this invoice when you type it in.</p>
+      <ul className="mt-2 flex flex-col gap-1 text-sm">
+        {quotes.map((quote) => (
+          <li key={quote.id}>
+            <Link href={`/admin/quotes/${quote.id}`} className="font-semibold text-lime hover:underline">
+              {[quote.quantity, quote.garment_color, quote.product].filter(Boolean).join(" ") || "Quote"}
+            </Link>{" "}
+            <span className="text-slate">
+              {money(quote.final_per_piece)} each, {money(quote.final_total)} total, {timestamp(quote.created_at)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

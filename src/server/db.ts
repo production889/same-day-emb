@@ -249,6 +249,10 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
 -- Counts Stripe drafts thrown away for this invoice, so the next try uses fresh idempotency keys instead
 -- of getting Stripe's saved answer for the deleted draft.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_attempt INTEGER NOT NULL DEFAULT 0;
+-- The number whose text conversation a draft was read from ("@invoice" in a reply). One draft at a time
+-- per number, so asking twice opens the same one.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS text_phone TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_draft_per_text_phone ON invoices (text_phone) WHERE text_phone IS NOT NULL AND status = 'draft';
 -- Texts sent and received through Twilio. phone is the customer's number in +1 form. Each Twilio
 -- message id is kept once, so a replayed incoming text is not recorded twice.
 CREATE TABLE IF NOT EXISTS sms_messages (
@@ -1131,7 +1135,7 @@ export async function listActiveGuidance(): Promise<SuggestionRow[]> {
 // API spend
 // ---------------------------------------------------------------------------
 
-export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup", "email"] as const;
+export const API_USAGE_KINDS = ["chat", "mockup", "review", "followup", "email", "invoice"] as const;
 export type ApiUsageKind = (typeof API_USAGE_KINDS)[number];
 
 export interface NewApiUsage {

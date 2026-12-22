@@ -18,7 +18,22 @@ here is off until the Twilio settings below exist.
 | A customer texts the shop | "Text from ..." + link to answer it | Owner |
 
 Customer texts land in the **Texts** tab, one conversation per number, matched to the customer's newest
-request and invoice by phone. Staff reply there.
+request and invoice by phone. Staff reply there. `@invoice` in a reply makes a draft invoice from the
+conversation and is never sent to the customer (`docs/INVOICING.md`).
+
+The search box above the conversations looks through customers' names, companies, emails and numbers, and
+every message sent or received. When a message matches, the list shows that message and its date.
+
+Conversations are grouped by the day of their newest text, in the shop's time. The newest day starts open and
+the others minimized, each with its number of conversations and new texts. An open day shows 10, then
+**Show more**. Search results are not grouped.
+
+Each conversation in the list shows a small preview of its newest picture, whether the customer or the shop
+sent it. A picture that hasn't been copied from Twilio yet shows once the conversation is opened.
+
+The number beside **Texts** in the menu is how many conversations are waiting for a reply: the customer wrote
+last. Reading a text doesn't lower it; answering does. Numbers that replied STOP are left out, and so are
+texts the AI is handling, unless it hasn't answered within ten minutes.
 
 Code: `src/server/twilio.ts` (API and signature check), `src/server/texting.ts` (rules),
 `src/server/sms-db.ts` (storage), `src/app/api/twilio/sms/route.ts` (incoming texts),

@@ -15,9 +15,11 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
+  /** Text conversations the site asked to have read for an invoice. */
+  const conversationsRead = [];
   /** What the site asked the image model to draw. */
   const mockupRequests = [];
   /** Stripe checkouts by id: what the site asked for, and whether the test has "paid" it. */
@@ -132,6 +134,13 @@ export async function startStandIns() {
           response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(readEmails(emailText)) } }], usage: { prompt_tokens: 900, completion_tokens: 120 } }));
           return;
         }
+        if (schemaName === "text_order") {
+          // The answer is whatever the test set. With none set, the reader fails.
+          conversationsRead.push(JSON.parse(body).messages.at(-1).content);
+          if (settings.textOrder === null) response.statusCode = 500;
+          response.end(settings.textOrder === null ? "{}" : JSON.stringify({ choices: [{ message: { content: JSON.stringify(settings.textOrder) } }], usage: { prompt_tokens: 900, completion_tokens: 120 } }));
+          return;
+        }
         if (schemaName === "text_pictures") {
           const shown = JSON.parse(body).messages.at(-1).content.length;
           response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ pictures: Array(shown).fill(settings.pictureKind) }) } }], usage: { prompt_tokens: 800, completion_tokens: 20 } }));
@@ -173,6 +182,7 @@ export async function startStandIns() {
             specialRequirements: null,
             ownItemKind: null,
             designSpot: "left-chest",
+            designKind: "logo",
             forCompany: null,
             needsPersonPrice: false,
             mockups: [],
@@ -417,6 +427,7 @@ export async function startStandIns() {
     },
     texts,
     twilioMediaRequests,
+    conversationsRead,
     smsPrompts,
     mockupRequests,
     /** Stands in for Twilio blocking a number that replied STOP. */

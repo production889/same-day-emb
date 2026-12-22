@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { dialable } from "@/domain/follow-up";
 import type { TextContact } from "@/domain/text-contacts";
+import type { TextSearch } from "@/domain/text-search";
 
 import { pool } from "./db";
 
@@ -161,6 +162,64 @@ export async function listThreads(): Promise<ThreadSummary[]> {
   return result.rows.sort((a, b) => new Date(b.last_at).getTime() - new Date(a.last_at).getTime()).slice(0, 200);
 }
 
+export interface FoundThread extends ThreadSummary {
+  /** The newest message with every word searched for. Null when only the customer or number matched. */
+  match: { at: string; body: string; direction: "out" | "in" } | null;
+}
+
+/** Most conversations a search shows. */
+export const SEARCH_LIMIT = 50;
+
+/**
+ * Conversations where the customer's name, company or email, the number, or one of the messages matches,
+ * newest first. A number staff linked to a customer is not matched to other customer records with that phone.
+ */
+export async function searchThreads({ words, digits }: TextSearch): Promise<FoundThread[]> {
+  const hasEveryWord = (value: string) =>
+    `NOT EXISTS (SELECT 1 FROM unnest($1::text[]) word WHERE strpos(translate(lower(${value}), '‘’“”', '''''""'), word) = 0)`;
+  const result = await (await pool()).query<ThreadSummary & { match_at: string | null; match_body: string; match_direction: "out" | "in" }>(
+    `WITH threads AS (
+       SELECT DISTINCT ON (phone) phone, created_at, body, direction FROM sms_messages ORDER BY phone, created_at DESC, id DESC
+     ), found AS (
+       SELECT DISTINCT ON (phone) phone, created_at, body, direction FROM sms_messages WHERE ${hasEveryWord("body")} ORDER BY phone, created_at DESC, id DESC
+     ), people AS (
+       SELECT ${lastTen("p.phone")} AS number, concat_ws(' ', c.name, c.company, c.email) AS label FROM customer_phones p JOIN customers c ON c.id = p.customer_id
+       UNION ALL
+       SELECT ${lastTen("customer_phone")}, concat_ws(' ', customer_name, customer_email) FROM quotes
+       UNION ALL
+       SELECT ${lastTen("c.phone")}, concat_ws(' ', c.name, c.company, c.email) FROM customers c
+        WHERE NOT EXISTS (SELECT 1 FROM customer_phones p WHERE ${lastTen("p.phone")} = ${lastTen("c.phone")})
+     )
+     SELECT t.phone, t.created_at AS last_at, t.body AS last_body, t.direction AS last_direction,
+            f.created_at AS match_at, f.body AS match_body, f.direction AS match_direction,
+            (SELECT count(*)::int FROM sms_messages u WHERE u.phone = t.phone AND u.direction = 'in' AND u.read_at IS NULL) AS unread,
+            EXISTS (SELECT 1 FROM sms_opt_outs o WHERE o.phone = t.phone) AS opted_out
+       FROM threads t LEFT JOIN found f ON f.phone = t.phone
+      WHERE f.phone IS NOT NULL
+         OR strpos(t.phone, $2) > 0
+         OR ${lastTen("t.phone")} IN (SELECT number FROM people WHERE ${hasEveryWord("label")})
+      ORDER BY t.created_at DESC LIMIT ${SEARCH_LIMIT}`,
+    [words, digits],
+  );
+  return result.rows.map(({ match_at, match_body, match_direction, ...thread }) => ({
+    ...thread,
+    match: match_at === null ? null : { at: match_at, body: match_body, direction: match_direction },
+  }));
+}
+
+/** The address on this site of the newest picture in each conversation, sent or received. Numbers without one are left out. */
+export async function latestPictures(phones: string[]): Promise<Map<string, string>> {
+  const result = await (await pool()).query<{ phone: string; path: string }>(
+    `SELECT DISTINCT ON (m.phone) m.phone, coalesce(m.sent_media[cardinality(m.sent_media)], '/admin/texts/pictures/' || received.id) AS path
+       FROM sms_messages m
+       LEFT JOIN LATERAL (SELECT id FROM sms_media WHERE message_sid = m.twilio_sid ORDER BY created_at DESC, media_sid DESC LIMIT 1) received ON true
+      WHERE m.phone = ANY($1) AND (cardinality(m.sent_media) > 0 OR received.id IS NOT NULL)
+      ORDER BY m.phone, m.created_at DESC, m.id DESC`,
+    [phones],
+  );
+  return new Map(result.rows.map((row) => [row.phone, row.path]));
+}
+
 export async function listMessages(phone: string): Promise<SmsRow[]> {
   const result = await (await pool()).query<SmsRow>(
     `SELECT id::text, created_at, direction, phone, body, kind, quote_id, invoice_id, status, error_code, media_count, read_at,
@@ -170,6 +229,15 @@ export async function listMessages(phone: string): Promise<SmsRow[]> {
     [phone],
   );
   return result.rows;
+}
+
+/** The newest texts with this number, oldest first. */
+export async function listRecentMessages(phone: string): Promise<Array<Pick<SmsRow, "created_at" | "direction" | "body" | "kind" | "status" | "media_count">>> {
+  const result = await (await pool()).query<Pick<SmsRow, "created_at" | "direction" | "body" | "kind" | "status" | "media_count">>(
+    "SELECT created_at, direction, body, kind, status, media_count FROM sms_messages WHERE phone = $1 ORDER BY created_at DESC, id DESC LIMIT 300",
+    [phone],
+  );
+  return result.rows.reverse();
 }
 
 export interface QuoteText {
@@ -192,6 +260,26 @@ export async function listAssistantTexts(quoteId: string): Promise<QuoteText[]> 
 
 export async function markThreadRead(phone: string): Promise<void> {
   await (await pool()).query("UPDATE sms_messages SET read_at = now() WHERE phone = $1 AND direction = 'in' AND read_at IS NULL", [phone]);
+}
+
+/**
+ * Conversations where the customer wrote last and nobody has answered. A text that failed to send is not an
+ * answer. Left out: numbers that replied STOP, and texts the AI is handling. The AI gets ten minutes: after
+ * that something went wrong, and the customer is waiting on a person.
+ */
+export async function countUnansweredTexts(): Promise<number> {
+  const result = await (await pool()).query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM (
+       SELECT DISTINCT ON (phone) phone, direction, created_at FROM sms_messages
+        WHERE direction = 'in' OR status IS DISTINCT FROM 'failed' ORDER BY phone, created_at DESC, id DESC
+     ) newest
+      WHERE direction = 'in'
+        AND NOT EXISTS (SELECT 1 FROM sms_opt_outs o WHERE o.phone = newest.phone)
+        AND NOT (created_at > now() - interval '10 minutes' AND EXISTS (
+          SELECT 1 FROM sms_agent_sessions s JOIN quotes q ON q.id = s.quote_id
+           WHERE s.phone = newest.phone AND s.ai_on AND q.status = 'in-progress'))`,
+  );
+  return result.rows[0]?.total ?? 0;
 }
 
 export async function countUnreadTexts(): Promise<number> {

@@ -16,6 +16,7 @@ const KIND_LABELS: Record<ApiUsageKind, string> = {
   review: "Conversation reviews",
   followup: "Follow-up messages",
   email: "Order emails read",
+  invoice: "Text conversations read for invoices",
 };
 
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";

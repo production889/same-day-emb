@@ -7,6 +7,7 @@ import { z } from "zod";
 import { instagramUsername } from "@/domain/customer-profile";
 import { dialable } from "@/domain/follow-up";
 import { findMentions } from "@/domain/mentions";
+import { takeInvoiceCommand } from "@/domain/text-invoice";
 import { MAX_TEXT_PICTURES } from "@/domain/text-pictures";
 import { imageType } from "@/server/agent-api";
 import { requireAdmin, requireStaff, type CurrentUser } from "@/server/auth";
@@ -14,6 +15,7 @@ import { addCustomerForPhone, linkPhone, unlinkPhone } from "@/server/customer-l
 import { agentStatus, runAgentForPhone, setAgentOn, startAgentSession } from "@/server/sms-agent";
 import { contextForPhone, markThreadRead } from "@/server/sms-db";
 import { addNote, finishTag, listTaggable, mayOpenConversation, personKey, reopenTag } from "@/server/team-notes";
+import { draftInvoiceFromTexts } from "@/server/text-invoice";
 import { drawWantedMockups } from "@/server/text-mockups";
 import { textCustomer, type OutgoingPicture, type TextResult } from "@/server/texting";
 
@@ -25,6 +27,13 @@ async function sendFromStaff(phone: string, body: string, pictures: OutgoingPict
   if (paused) await setAgentOn(phone, false, "owner");
   const context = await contextForPhone(phone);
   return { result: await textCustomer({ phone, body, pictures, kind, sentBy, quoteId: context.quoteId, invoiceId: context.invoiceId }), paused };
+}
+
+/** Makes the draft invoice staff asked for with "@invoice", and says where to go next. */
+async function invoicePath(phone: string, sent: boolean): Promise<string> {
+  const draft = await draftInvoiceFromTexts(phone);
+  if (draft.result === "created" || draft.result === "existing") return `/admin/invoices/${draft.id}?notice=${draft.result === "created" ? "from-texts" : "from-texts-existing"}`;
+  return `/admin/texts?phone=${encodeURIComponent(phone)}&text=${sent ? "sent-" : ""}invoice-${draft.result}`;
 }
 
 const bodyFrom = (formData: FormData) => (formData.get("body") ?? "").toString().replace(/\r/g, "").trim().slice(0, 600);
@@ -58,27 +67,37 @@ export async function newTextAction(_previous: NewTextState, formData: FormData)
   if (phone === null) return { error: "Pick a customer, or type a mobile number with area code.", to, body };
   const pictures = await picturesFrom(formData);
   if (pictures === null) return { error: RESULTS.picture ?? null, to, body };
-  if (body === "" && pictures.length === 0) return { error: RESULTS.empty ?? null, to, body };
-  const { result, paused } = await sendFromStaff(phone, body, pictures, "new-text", user.name);
+  const command = takeInvoiceCommand(body);
+  if (command.body === "" && pictures.length === 0) {
+    if (command.invoice) redirect(await invoicePath(phone, false));
+    return { error: RESULTS.empty ?? null, to, body };
+  }
+  const { result, paused } = await sendFromStaff(phone, command.body, pictures, "new-text", user.name);
   if (result !== "sent") return { error: RESULTS[result] ?? null, to, body };
+  if (command.invoice) redirect(await invoicePath(phone, true));
   redirect(`/admin/texts?phone=${encodeURIComponent(phone)}&text=sent${paused ? "&ai=paused" : ""}`);
 }
 
 const conversationPath = (user: CurrentUser, phone: string) => `/admin/${user.role === "production" ? "inbox" : "texts"}?phone=${encodeURIComponent(phone)}`;
 
-/** Sends a reply from the Texts tab, or from production staff in a conversation they are tagged in. */
+/**
+ * Sends a reply from the Texts tab, or from production staff in a conversation they are tagged in. "@invoice"
+ * is taken out of the text, and once the rest is sent a draft invoice is made from the conversation.
+ */
 export async function replyTextAction(formData: FormData): Promise<void> {
   const user = await requireStaff();
   const phone = phoneFrom(formData);
   if (!(await mayOpenConversation(user, phone))) redirect("/admin/inbox");
   const back = conversationPath(user, phone);
-  const body = bodyFrom(formData);
+  const { body, invoice } = takeInvoiceCommand(bodyFrom(formData));
+  if (invoice && user.role === "production") redirect(`${back}&text=invoice-office`);
   const pictures = await picturesFrom(formData);
   if (pictures === null) redirect(`${back}&text=picture`);
-  if (body === "" && pictures.length === 0) redirect(`${back}&text=empty`);
+  if (body === "" && pictures.length === 0) redirect(invoice ? await invoicePath(phone, false) : `${back}&text=empty`);
   const { result, paused } = await sendFromStaff(phone, body, pictures, "reply", user.name);
   // Production staff answered it, so it no longer waits for the front office.
   if (result === "sent" && user.role === "production") await markThreadRead(phone);
+  if (result === "sent" && invoice) redirect(await invoicePath(phone, true));
   redirect(`${back}&text=${result}${paused ? "&ai=paused" : ""}`);
 }
 

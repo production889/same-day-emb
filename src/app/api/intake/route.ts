@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
-import { estimateQuote } from "@/domain/pricing";
+import { customerEstimate, estimateQuote } from "@/domain/pricing";
 import { runIntakeTurn, isContactComplete } from "@/server/ai/intake-agent";
 import type { MockupSpec } from "@/server/ai/mockup";
 import { getQuote, listActiveGuidance, saveQuote } from "@/server/db";
@@ -120,6 +120,7 @@ export async function POST(request: NextRequest) {
       ownItems: result.garmentSource === "customer-supplied",
       ownItemKind: result.ownItemKind,
       designSpot: result.designSpot,
+      designKind: result.designKind,
       forCompany: result.forCompany,
       needsPersonPrice: result.needsPersonPrice,
     });
@@ -166,7 +167,7 @@ export async function POST(request: NextRequest) {
       missingContact: result.needsContact
         ? (["email", "phone"] as const).filter((field) => result.contact[field] === null)
         : [],
-      estimate,
+      estimate: customerEstimate(estimate),
       mockupSpec,
     });
   } catch (error) {
