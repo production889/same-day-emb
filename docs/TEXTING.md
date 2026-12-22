@@ -24,6 +24,10 @@ conversation and is never sent to the customer (`docs/INVOICING.md`).
 The search box above the conversations looks through customers' names, companies, emails and numbers, and
 every message sent or received. When a message matches, the list shows that message and its date.
 
+Conversations are grouped by the day of their newest text, in the shop's time. The newest day starts open and
+the others minimized, each with its number of conversations and new texts. An open day shows 10, then
+**Show more**. Search results are not grouped.
+
 Each conversation in the list shows a small preview of its newest picture, whether the customer or the shop
 sent it. A picture that hasn't been copied from Twilio yet shows once the conversation is opened.
 

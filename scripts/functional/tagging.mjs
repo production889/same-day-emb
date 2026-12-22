@@ -45,6 +45,18 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   await database.query("DELETE FROM sms_media WHERE message_sid = 'SMprevpic2'");
   await database.query("DELETE FROM sms_messages WHERE phone = $1", [blank]);
 
+  // The list is grouped by day.
+  const oldNumber = "+16265550181";
+  await save(oldNumber, "in", "inbound", "From a while back", "SMold1");
+  await database.query("UPDATE sms_messages SET created_at = '2025-03-04T20:00:00Z' WHERE phone = $1", [oldNumber]);
+  const dayOf = (html, label) => html.split("<h3").find((part) => part.includes(`>${label}</span>`)) ?? "";
+  const grouped = await read(maria, "/admin/texts");
+  const oldDay = dayOf(grouped, "Tue, Mar 4, 2025");
+  check("texts are grouped by day: today open, older days minimized with their count of new texts", dayOf(grouped, "Today").includes('aria-expanded="true"') && oldDay.includes('aria-expanded="false"') && oldDay.includes("From a while back") && oldDay.includes("1 new"), oldDay.slice(0, 300));
+  check("a chat in an older day opens that day", dayOf(await read(maria, at("/admin/texts", oldNumber)), "Tue, Mar 4, 2025").includes('aria-expanded="true"'));
+  check("search results aren't minimized", !(await read(maria, "/admin/texts?q=while+back")).includes("aria-expanded=\"false\" aria-controls"));
+  await database.query("DELETE FROM sms_messages WHERE phone = $1", [oldNumber]);
+
   // The number beside Texts in the menu.
   const waiting = async (path = "/admin") => Number((await read(maria, path)).match(/>(\d+)<span class="sr-only"> waiting for a reply/)?.[1] ?? 0);
   const third = "+16265550179";
