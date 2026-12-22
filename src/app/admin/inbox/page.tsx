@@ -16,6 +16,7 @@ import { AdminShell } from "../admin-shell";
 import { QuoteStatusTabs } from "../quote-status-tabs";
 import { timestamp } from "../format";
 import { finishTagAction, reopenTagAction } from "../texts/actions";
+import { ChatScroll } from "../texts/chat-scroll";
 import { Conversation } from "../texts/conversation";
 import { LiveRefresh } from "../texts/live-refresh";
 import { NoteForm } from "../texts/note-form";
@@ -127,7 +128,9 @@ async function TaggedConversation({ user, phone, text, note }: { user: CurrentUs
         </form>
       </div>
       <Notices text={text} note={note} />
-      <Conversation messages={messages} notes={notes} showMoney={false} />
+      <ChatScroll key={phone} count={messages.length + notes.length}>
+        <Conversation messages={messages} notes={notes} showMoney={false} />
+      </ChatScroll>
       {optedOut ? (
         <p className="mt-4 text-sm font-semibold text-notice">This customer replied STOP. They can&apos;t be texted until they reply START.</p>
       ) : isTwilioConfigured() ? (
