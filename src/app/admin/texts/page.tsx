@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
+import { groupByDay } from "@/domain/day-groups";
 import { dialable } from "@/domain/follow-up";
 import { matchSnippet, readTextSearch } from "@/domain/text-search";
 import { requireAdmin } from "@/server/auth";
@@ -20,6 +21,7 @@ import { pauseAgentAction, resumeAgentAction, startAgentAction, unlinkCustomerAc
 import { ChatScroll } from "./chat-scroll";
 import { Conversation } from "./conversation";
 import { CustomerLinks } from "./customer-links";
+import { DaySection } from "./day-section";
 import { LinkCustomerForm } from "./link-customer-form";
 import { LiveRefresh } from "./live-refresh";
 import { NewTextForm } from "./new-text-form";
@@ -88,6 +90,36 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   const pictures = await latestPictures(threads.map((thread) => thread.phone));
   const names = new Map(await Promise.all(threads.slice(0, 50).map(async ({ phone: number }) => [number, (await contextForPhone(number)).name ?? (await customerName(number))] as const)));
 
+  const threadRow = (thread: FoundThread) => (
+    <Link
+      href={listPath(thread.phone)}
+      aria-current={thread.phone === phone ? "page" : undefined}
+      className={`flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-raised ${thread.phone === phone ? "bg-raised" : ""}`}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center justify-between gap-3">
+          <span className="font-semibold">{names.get(thread.phone) ?? thread.phone}</span>
+          {thread.unread > 0 ? (
+            <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{thread.unread} new</span>
+          ) : null}
+        </span>
+        <span className="mt-0.5 block truncate text-sm text-slate">
+          {(thread.match?.direction ?? thread.last_direction) === "out" ? "You: " : ""}
+          {search && thread.match ? matchSnippet(thread.match.body, search.words) : thread.last_body || "(picture)"}
+        </span>
+        <span className="block text-xs text-slate">
+          {timestamp(thread.match?.at ?? thread.last_at)}
+          {taggedNames.has(thread.phone) ? <span className="font-semibold text-notice"> · waiting on {taggedNames.get(thread.phone)?.join(", ")}</span> : null}
+        </span>
+      </span>
+      {pictures.has(thread.phone) ? (
+        // Served by this site; next/image sets an inline style the CSP blocks.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={pictures.get(thread.phone)} alt="" loading="lazy" decoding="async" className="size-14 shrink-0 rounded-lg bg-white object-cover" />
+      ) : null}
+    </Link>
+  );
+
   const heading = context?.name ?? customer?.name ?? customer?.company ?? phone;
 
   return (
@@ -125,40 +157,18 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
           </p>
           {threads.length === 0 ? (
             search ? null : <p className="mt-3 text-sm text-slate">No texts yet.</p>
-          ) : (
+          ) : search ? (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {threads.map((thread) => (
-                <li key={thread.phone}>
-                  <Link
-                    href={listPath(thread.phone)}
-                    aria-current={thread.phone === phone ? "page" : undefined}
-                    className={`flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-raised ${thread.phone === phone ? "bg-raised" : ""}`}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-3">
-                        <span className="font-semibold">{names.get(thread.phone) ?? thread.phone}</span>
-                        {thread.unread > 0 ? (
-                          <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{thread.unread} new</span>
-                        ) : null}
-                      </span>
-                      <span className="mt-0.5 block truncate text-sm text-slate">
-                        {(thread.match?.direction ?? thread.last_direction) === "out" ? "You: " : ""}
-                        {search && thread.match ? matchSnippet(thread.match.body, search.words) : thread.last_body || "(picture)"}
-                      </span>
-                      <span className="block text-xs text-slate">
-                        {timestamp(thread.match?.at ?? thread.last_at)}
-                        {taggedNames.has(thread.phone) ? <span className="font-semibold text-notice"> · waiting on {taggedNames.get(thread.phone)?.join(", ")}</span> : null}
-                      </span>
-                    </span>
-                    {pictures.has(thread.phone) ? (
-                      // Served by this site; next/image sets an inline style the CSP blocks.
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={pictures.get(thread.phone)} alt="" loading="lazy" decoding="async" className="size-14 shrink-0 rounded-lg bg-white object-cover" />
-                    ) : null}
-                  </Link>
-                </li>
+                <li key={thread.phone}>{threadRow(thread)}</li>
               ))}
             </ul>
+          ) : (
+            <div className="mt-3 flex flex-col divide-y divide-line">
+              {groupByDay(threads, (thread) => thread.last_at, new Date()).map(({ day, label, items }, index) => (
+                <DaySection key={day} label={label} startOpen={index === 0} selected={phone} rows={items.map((thread) => ({ phone: thread.phone, unread: thread.unread, content: threadRow(thread) }))} />
+              ))}
+            </div>
           )}
         </section>
 
