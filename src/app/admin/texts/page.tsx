@@ -124,10 +124,10 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
 
   return (
     <AdminShell active="texts">
-    <div className={`mx-auto max-w-6xl px-5 md:px-8 ${open ? "py-4 lg:py-12" : "py-12"}`}>
+    <div className={`mx-auto max-w-6xl px-5 md:px-8 ${open ? "py-4 lg:py-6" : "py-12"}`}>
       {/* With a chat open on a phone, the chat itself is the top of the page. */}
       <h1 className={`display-type text-title ${open ? "max-lg:sr-only" : ""}`}>Texts</h1>
-      <p className={`mt-2 max-w-2xl text-slate ${open ? "max-lg:hidden" : ""}`}>
+      <p className={`mt-2 max-w-2xl text-slate ${open ? "hidden" : ""}`}>
         {isTwilioConfigured()
           ? `Texts with customers on the shop's number, ${shopTextNumber()}. ${ownerAlertPhone() ? "New replies are also texted to your phone." : ""}`
           : "Texting isn't set up yet. Once the Twilio settings are added, customer texts show up here."}
@@ -323,7 +323,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
               <div className={DETAILS}>
                 <TagList phone={phone} tags={tags} me={me} />
               </div>
-              <ChatScroll count={messages.length + notes.length}>
+              <ChatScroll key={phone} count={messages.length + notes.length}>
                 <Conversation messages={messages} notes={notes} showMoney />
               </ChatScroll>
               {optedOut ? (
