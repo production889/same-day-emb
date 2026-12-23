@@ -256,6 +256,25 @@ export default async function InvoicePage({
                 <input type="hidden" name="id" value={invoice.id} />
 
                 <fieldset className="flex flex-col gap-3">
+                  <legend className="font-semibold">Order details</legend>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className={labelClass}>
+                      Pickup or shipping
+                      <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
+                        <option value="">Choose</option>
+                        <option value="pickup">Pickup</option>
+                        <option value="shipping">Shipping</option>
+                      </select>
+                    </label>
+                    <DeadlineField saved={invoice.deadline} />
+                    <label className={`${labelClass} sm:col-span-2`}>
+                      Decoration details
+                      <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
+                    </label>
+                  </div>
+                </fieldset>
+
+                <fieldset className="flex flex-col gap-3">
                   <legend className="font-semibold">Customer</legend>
                   <label className={labelClass}>
                     Choose a customer
@@ -328,25 +347,6 @@ export default async function InvoicePage({
                       </div>
                     </>
                   )}
-                </fieldset>
-
-                <fieldset className="flex flex-col gap-3">
-                  <legend className="font-semibold">Order details</legend>
-                  <div className="flex flex-wrap gap-5 text-sm">
-                    <label className="flex items-center gap-2">
-                      <input type="radio" name="fulfillment" value="pickup" defaultChecked={invoice.fulfillment === "pickup"} /> Pickup
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input type="radio" name="fulfillment" value="shipping" defaultChecked={invoice.fulfillment === "shipping"} /> Shipping
-                    </label>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <DeadlineField saved={invoice.deadline} />
-                    <label className={labelClass}>
-                      Decoration details
-                      <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                  </div>
                 </fieldset>
 
                 <fieldset className="flex flex-col gap-3">
