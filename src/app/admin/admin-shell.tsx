@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users } from "lucide-react";
+import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "digitizing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
+export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
 
 interface NavItem {
   section: AdminSection;
@@ -26,11 +26,14 @@ interface NavItem {
   countLabel?: string;
 }
 
-/** The sidebar's items for this person. Production staff only answer conversations they are tagged in; digitizers only see digitizing. */
+const MARKETING: NavItem = { section: "marketing", href: "/admin/marketing", label: "Marketing", icon: Video, count: null };
+
+/** The sidebar's items for this person. Production staff only answer conversations they are tagged in; digitizers only see digitizing, and marketing only marketing. */
 async function navItems(user: CurrentUser): Promise<NavItem[]> {
   if (user.role === "digitizer") {
     return [{ section: "digitizing", href: "/admin/digitizing", label: "Digitizing", icon: PenTool, count: await countDigitizing(user), countLabel: "to do" }];
   }
+  if (user.role === "marketing") return [MARKETING];
   const waiting = (await taggedConversations(personKey(user))).length;
   if (user.role === "production") {
     return [
@@ -44,6 +47,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     { section: "digitizing", href: "/admin/digitizing", label: "Digitizing", icon: PenTool, count: digitizing, countLabel: "to send or review" },
+    MARKETING,
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },

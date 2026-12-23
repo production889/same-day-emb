@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { isShopRole } from "@/domain/staff";
 import { currentUser } from "@/server/auth";
 import { getJobDst } from "@/server/production-db";
 import { streamBytes } from "@/server/stream-bytes";
@@ -11,7 +12,7 @@ export const runtime = "nodejs";
 export async function GET(_request: Request, context: { params: Promise<{ jobId: string }> }): Promise<Response> {
   const user = await currentUser();
   if (user === null) return new NextResponse("Sign in first", { status: 401 });
-  if (user.role === "digitizer") return new NextResponse("Not found", { status: 404 });
+  if (!isShopRole(user.role)) return new NextResponse("Not found", { status: 404 });
   const id = z.uuid().safeParse((await context.params).jobId);
   const file = id.success ? await getJobDst(id.data) : null;
   if (file === null) return new NextResponse("Not found", { status: 404 });

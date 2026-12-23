@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
-import { homeFor, isOfficeRole, type Role, type StaffRole } from "@/domain/staff";
+import { homeFor, isOfficeRole, isShopRole, type Role, type StaffRole } from "@/domain/staff";
 
 import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession } from "./staff-db";
 
@@ -19,7 +19,8 @@ import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession
  * Every admin page, action and route calls one of the checks below itself. The proxy is not an
  * authorization layer. `requireAdmin` and `isAdmin` mean the owner or the front office: production staff
  * are kept out of everything unless a page asks for `requireStaff`. Digitizers work outside the shop and are
- * kept out of everything except the digitizing pages, which ask for `requireDigitizing`.
+ * kept out of everything except the digitizing pages, which ask for `requireDigitizing`. Marketing opens only
+ * the marketing pages, which ask for `requireMarketing`.
  */
 
 export interface CurrentUser {
@@ -126,7 +127,14 @@ async function requireSignedIn(): Promise<CurrentUser> {
 /** Anyone who works in the shop. Only for pages and actions that limit what production staff see themselves. */
 export async function requireStaff(): Promise<CurrentUser> {
   const user = await requireSignedIn();
-  if (user.role === "digitizer") redirect(homeFor(user.role));
+  if (!isShopRole(user.role)) redirect(homeFor(user.role));
+  return user;
+}
+
+/** The office or marketing. Nothing about customers, quotes or prices belongs on these pages. */
+export async function requireMarketing(): Promise<CurrentUser> {
+  const user = await requireSignedIn();
+  if (!isOfficeRole(user.role) && user.role !== "marketing") redirect(homeFor(user.role));
   return user;
 }
 

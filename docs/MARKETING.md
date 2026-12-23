@@ -1,0 +1,26 @@
+# Marketing videos
+
+Where each video is, from idea to posted. It takes over from the Content Planner tabs of the marketing sheet.
+Code: `src/domain/marketing.ts` (rules and the sheet reader, unit-tested), `src/server/marketing-db.ts` (database,
+checks who is asking), `src/app/admin/marketing` (pages). Functional checks: `scripts/functional/marketing.mjs`.
+
+`Not started -> Filming -> Editing -> Schedule post -> Posted`
+
+- The board shows one month at a time, starting on the current one. The button on a card moves it to the next stage.
+  Open the video to set any stage or change its details.
+- Moving a video to Posted fills in today's date. Moving it back clears the date.
+- A posted video with a date counts in the month it went out. Any other video counts in its planned month, and
+  one with no month is under Older posts. This is how the sheet counted.
+- The owner, the front office and **Marketing** logins can all add, change and delete videos. A Marketing login
+  opens nothing else.
+
+## Bringing in the sheet
+
+**Import from the sheet** takes one Content Planner tab downloaded as CSV. Month headings become the planned month,
+an empty status becomes Not started, and platform names are made the same (YT and YouTube, SDE and Same Day
+Facebook). A video already here, by its link or by its name when it has no link, is left as it is. The import is
+one way: nothing is written back to the sheet, and later changes in the sheet don't change videos already here.
+
+## Not included
+
+The sheet's Ads Planner and Marketing Calendar tabs, and its counts by style, actor and platform.
