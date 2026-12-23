@@ -514,6 +514,34 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("a customer's vector file is kept and always downloaded, so it can't run in the page", svgUp.headers.get("location")?.includes(`/admin/customers/${walkInCustomer.id}?files=added-1`) && svgDownload.headers.get("content-disposition")?.startsWith("attachment") && svgDownload.headers.get("content-type") === "application/octet-stream");
   check("the invoice shows the customer's files too", (await page(walkInPath)).includes("logo.svg"));
   check("the production slip shows the invoice's images and lists its other files", (await page(`${walkInPath}/production`)).includes(`/admin/attachments/${pngFile.id}/`) && (await page(`${walkInPath}/production`)).includes("Don Juan left chest.dst"));
+  // Larger files go in parts, because Vercel refuses requests over 4.5 MB. The local site has no such limit,
+  // so these checks also hold each request to it.
+  const PART = 3 * 1024 * 1024;
+  const uploads = "/admin/attachments/uploads";
+  const startUpload = (ownerType, ownerId, fileName, size, extra = {}, headers = { cookie, origin }) =>
+    fetch(`${origin}${uploads}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ ownerType, ownerId, fileName, size, customerCanSee: false, ...extra }) });
+  const putPart = (id, part, bytes, headers = { cookie, origin }) => fetch(`${origin}${uploads}/${id}?part=${part}`, { method: "PUT", headers, body: bytes });
+  const finish = (id) => post(`${uploads}/${id}`);
+  const bigPdf = Buffer.alloc(4_700_000);
+  for (let index = 0; index < bigPdf.length; index += 1) bigPdf[index] = (index * 31 + (index >> 12)) & 255;
+  bigPdf.write("%PDF-1.7\n");
+  const { id: bigId } = await (await startUpload("customer", walkInCustomer.id, "Big proof.pdf", bigPdf.length)).json();
+  check("an upload needs sign-in, and this site's own page", (await startUpload("customer", walkInCustomer.id, "a.pdf", 5, {}, { origin })).status === 401 && (await startUpload("customer", walkInCustomer.id, "a.pdf", 5, {}, { cookie })).status === 403 && (await putPart(bigId, 0, bigPdf.subarray(0, PART), { origin })).status === 401 && (await fetch(`${origin}${uploads}/${bigId}`, { method: "POST", headers: { origin } })).status === 401);
+  const secondPart = await putPart(bigId, 1, bigPdf.subarray(PART));
+  check("a file with a part missing isn't added", secondPart.status === 200 && (await finish(bigId)).status === 409);
+  check("a part of the wrong size or place is refused", (await putPart(bigId, 0, bigPdf.subarray(0, 100))).status === 400 && (await putPart(bigId, 2, bigPdf.subarray(0, 100))).status === 400);
+  await putPart(bigId, 0, bigPdf.subarray(0, PART));
+  await putPart(bigId, 0, bigPdf.subarray(0, PART));
+  const bigDone = [(await finish(bigId)).status, (await finish(bigId)).status];
+  const bigRows = await database.query("SELECT kind, size FROM attachments WHERE owner_id = $1 AND file_name = 'Big proof.pdf'", [walkInCustomer.id]);
+  check("a 4.7 MB PDF sent in parts is added once, even when parts and the finish are repeated", bigDone.join() === "200,200" && bigRows.rows.length === 1 && bigRows.rows[0].kind === "pdf" && bigRows.rows[0].size === bigPdf.length);
+  const bigDownload = await get(`/admin/attachments/${bigId}/x`);
+  check("it downloads whole, byte for byte, as a stream", bigDownload.headers.get("content-length") === null && Buffer.from(await bigDownload.arrayBuffer()).equals(bigPdf));
+  check("nothing is left over from a finished upload", (await one("SELECT (SELECT count(*) FROM attachment_uploads WHERE id = $1)::int + (SELECT count(*) FROM attachment_upload_parts WHERE upload_id = $1)::int AS n", [bigId])).n === 0);
+  check("a file over 25 MB, or of another type, is refused before it is sent", (await startUpload("customer", walkInCustomer.id, "huge.pdf", 25 * 1024 * 1024 + 1)).status === 400 && (await startUpload("customer", walkInCustomer.id, "run.exe", 5)).status === 400);
+  const { id: fakeId } = await (await startUpload("customer", walkInCustomer.id, "fake.pdf", 9)).json();
+  await putPart(fakeId, 0, Buffer.from("not a pdf"));
+  check("a renamed file sent in parts is refused", (await finish(fakeId)).status === 400 && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [fakeId])).n === 0);
   const removeNoConfirm = await submit(walkInPath, "Remove");
   check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
   const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");

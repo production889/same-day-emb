@@ -11,7 +11,8 @@ export const runtime = "nodejs";
 
 /**
  * Staff upload files to an invoice, a quote or a customer. A plain form post, so it works without
- * JavaScript; it answers with a redirect back to the page, saying how it went.
+ * JavaScript; it answers with a redirect back to the page, saying how it went. Vercel refuses it over
+ * 4.5 MB in all, so with JavaScript the page sends files in parts instead (uploads/route.ts).
  */
 export async function POST(request: Request): Promise<Response> {
   if (!(await isAdmin())) return new NextResponse("Sign in first", { status: 401 });
