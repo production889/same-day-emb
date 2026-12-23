@@ -43,6 +43,7 @@ import { listAttachments } from "@/server/attachments";
 import { listAssistantTexts } from "@/server/sms-db";
 import { FilesSection } from "../../attachments/files-section";
 import { getJobForQuote, listAssignableStaff } from "@/server/production-db";
+import { listOrdersForQuote } from "@/server/digitizing-db";
 import { ProductionSection } from "./production-section";
 
 export const metadata: Metadata = { title: "Quote" };
@@ -152,7 +153,7 @@ export default async function AdminQuotePage({
   const emailLink = followUp ? mailtoHref(quote.customer_email, followUp.emailSubject, followUp.emailBody) : null;
   const [files, order, spend, invoice, attached, jrTexts] = await Promise.all([listQuoteFiles(quote.id), getGarmentOrder(quote.id), getQuoteSpend(quote.id), getInvoiceForQuote(quote.id), listAttachments("quote", [quote.id]), listAssistantTexts(quote.id)]);
   // An approved or paid quote is a job on the production side.
-  const [production, assignable] = quote.status === "approved" || quote.status === "paid" ? await Promise.all([getJobForQuote(quote.id), listAssignableStaff()]) : [null, []];
+  const [production, assignable, digitizing] = quote.status === "approved" || quote.status === "paid" ? await Promise.all([getJobForQuote(quote.id), listAssignableStaff(), listOrdersForQuote(quote.id)]) : [null, [], []];
   const spendCalls = spend.reduce((sum, line) => sum + line.calls, 0);
   const mockups = files.filter((file) => file.kind === "mockup");
   const logo = files.find((file) => file.kind === "logo");
@@ -230,7 +231,7 @@ export default async function AdminQuotePage({
 
         {production ? (
           <div className="mt-6">
-            <ProductionSection job={production.job} settings={production.settings} staff={assignable} ownGarments={ownItems} notice={jobNotice} />
+            <ProductionSection job={production.job} settings={production.settings} staff={assignable} digitizing={digitizing} ownGarments={ownItems} notice={jobNotice} />
           </div>
         ) : null}
 

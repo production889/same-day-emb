@@ -20,7 +20,7 @@ A job is ready only when every check that applies is done:
 | --- | --- | --- |
 | Paid | the quote has `paid_at` | Stripe or the office's Mark paid, as before |
 | Garments in | staff mark them received | Production panel (Mark ordered, then Mark received). A non-draft `garment_orders` row also counts as ordered. |
-| Logo digitized | a `.dst` file is attached to the quote | Files section on the quote page (embroidery only) |
+| Logo digitized | a `.dst` file is attached to the quote and none of its digitizing orders is still out | Approving a design in the digitizing hub (`docs/DIGITIZING.md`), or the Files section on the quote page (embroidery only) |
 | Proof approved | staff mark it | Production panel |
 
 Start is refused until a job is ready. Done needs Start first. Production staff can start and finish their

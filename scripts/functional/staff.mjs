@@ -1,5 +1,6 @@
 // Functional checks for staff logins: setting a password from the private link, and what each role can
 // reach. Called by invoicing.mjs, signed in as the owner, with that run's customers, quotes and invoices.
+import { runDigitizingChecks } from "./digitizing.mjs";
 import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
 import { runTextInvoiceChecks } from "./text-invoice.mjs";
@@ -94,6 +95,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
 
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
   await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
+  await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
 
   // Resetting, changing a role and turning off.

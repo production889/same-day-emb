@@ -18,6 +18,8 @@ export interface Alerts {
 export async function GET(): Promise<Response> {
   const user = await currentUser();
   if (user === null) return Response.json({ error: "Sign in first." }, { status: 401 });
+  // Digitizers are never tagged, and see nothing of the shop's conversations.
+  if (user.role === "digitizer") return Response.json({ person: personKey(user), unread: 0, latest: 0, newest: null } satisfies Alerts, { headers: { "Cache-Control": "no-store" } });
   const tagged = await taggedConversations(personKey(user));
   const first = tagged.find((row) => row.unread);
   const alerts: Alerts = {

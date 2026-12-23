@@ -37,7 +37,7 @@ const NEED_HINTS: Record<Need["kind"], string> = {
   confirm: "New jobs with a suggested department and person",
   unpaid: "Approved, waiting on the customer's payment",
   garments: "Blanks to order before the job can run",
-  digitize: "Embroidery logos with no DST attached yet",
+  digitize: "Embroidery logos not back from digitizing yet",
   proof: "Waiting on the customer's proof approval",
 };
 
@@ -219,6 +219,11 @@ function NeedCard({ need }: { need: Need }) {
           </li>
         ))}
       </ul>
+      {need.kind === "digitize" ? (
+        <Link href="/admin/digitizing" className="mt-1 inline-flex min-h-9 items-center text-sm font-medium text-lime hover:underline">
+          Open digitizing
+        </Link>
+      ) : null}
       {need.jobs.length > NEED_LIMIT ? <p className="text-xs text-slate">and {need.jobs.length - NEED_LIMIT} more</p> : null}
     </section>
   );

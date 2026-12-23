@@ -1,0 +1,713 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+
+import type { PoolClient } from "pg";
+
+import { autoTitle, digitizerCanSee, mayDo, missingToSend, versionedName, type OrderAction, type OrderStatus } from "@/domain/digitizing";
+import { readDst } from "@/domain/dst";
+import type { FileKind } from "@/domain/files";
+import { jobRef } from "@/domain/production";
+import { isOfficeRole } from "@/domain/staff";
+
+import { requireAdmin, requireDigitizing, type CurrentUser } from "./auth";
+import { pool } from "./db";
+import { sendDigitizerEmail, sendOfficeDigitizingEmail } from "./notify";
+import { listJobs } from "./production-db";
+
+/**
+ * Digitizing orders, their files and the design library. Every exported function checks who is asking
+ * itself. The office sees everything. A digitizer only ever gets orders sent to them, through
+ * DigitizerOrder, which has no customer, quote or price in it.
+ */
+
+// ---------------------------------------------------------------------------
+// Reading orders
+// ---------------------------------------------------------------------------
+
+/** What anyone who may open the order gets. */
+export interface DigitizerOrder {
+  id: string;
+  number: string;
+  status: OrderStatus;
+  title: string;
+  placement: string | null;
+  garment: string | null;
+  widthIn: number | null;
+  heightIn: number | null;
+  due: string | null;
+  instructions: string | null;
+  updatedAt: string;
+  /** The newest version sent back, or null. */
+  version: number | null;
+}
+
+/** The office also sees whose it is and who is doing it. */
+export interface OfficeOrder extends DigitizerOrder {
+  quoteId: string | null;
+  customerId: string | null;
+  customer: string | null;
+  jobDue: string | null;
+  digitizerId: string | null;
+  digitizerName: string | null;
+}
+
+interface OrderRow {
+  id: string;
+  number: string;
+  status: OrderStatus;
+  title: string;
+  placement: string | null;
+  garment: string | null;
+  width_in: number | null;
+  height_in: number | null;
+  due: string | null;
+  instructions: string | null;
+  updated_at: Date;
+  version: number | null;
+  quote_id: string | null;
+  customer_id: string | null;
+  customer: string | null;
+  job_due: string | null;
+  digitizer_id: string | null;
+  digitizer_name: string | null;
+}
+
+const ORDER_SELECT = `
+  SELECT d.id::text, d.number::text, d.status, d.title, d.placement, d.garment, d.width_in, d.height_in, d.due::text, d.instructions, d.updated_at,
+    (SELECT max(f.version) FROM digitizing_files f WHERE f.order_id = d.id) AS version,
+    d.quote_id::text, d.customer_id::text, coalesce(q.company_name, q.customer_name, c.company, c.name, c.email) AS customer, q.requested_date AS job_due,
+    d.digitizer_id::text, s.name AS digitizer_name
+  FROM digitizing_orders d
+  LEFT JOIN quotes q ON q.id = d.quote_id
+  LEFT JOIN customers c ON c.id = d.customer_id
+  LEFT JOIN staff s ON s.id = d.digitizer_id`;
+
+/** Copied field by field, so a new column never reaches a digitizer by accident. */
+function forDigitizer(row: OrderRow): DigitizerOrder {
+  return {
+    id: row.id,
+    number: row.number,
+    status: row.status,
+    title: row.title,
+    placement: row.placement,
+    garment: row.garment,
+    widthIn: row.width_in,
+    heightIn: row.height_in,
+    due: row.due,
+    instructions: row.instructions,
+    updatedAt: row.updated_at.toISOString(),
+    version: row.version,
+  };
+}
+
+const forOffice = (row: OrderRow): OfficeOrder => ({
+  ...forDigitizer(row),
+  quoteId: row.quote_id,
+  customerId: row.customer_id,
+  customer: row.customer,
+  jobDue: row.job_due,
+  digitizerId: row.digitizer_id,
+  digitizerName: row.digitizer_name,
+});
+
+export interface OrderFile {
+  id: string;
+  version: number | null;
+  file_name: string;
+  kind: FileKind;
+  size: number;
+  created_at: Date;
+}
+
+export interface OrderEvent {
+  id: string;
+  created_at: Date;
+  kind: string;
+  version: number | null;
+  author_name: string;
+  body: string | null;
+}
+
+async function readOrder(id: string): Promise<OrderRow | null> {
+  return (await (await pool()).query<OrderRow>(`${ORDER_SELECT} WHERE d.id = $1`, [id])).rows[0] ?? null;
+}
+
+const canSee = (user: CurrentUser, row: OrderRow) => isOfficeRole(user.role) || (user.role === "digitizer" && digitizerCanSee({ status: row.status, digitizerId: row.digitizer_id }, user.staffId));
+
+/** The order, if this person may open it. */
+async function openOrder(user: CurrentUser, id: string): Promise<OrderRow | null> {
+  const row = await readOrder(id);
+  return row !== null && canSee(user, row) ? row : null;
+}
+
+/** One order with its files and history. `office` is null for a digitizer. Null when it isn't theirs to open. */
+export async function getOrder(id: string): Promise<{ order: DigitizerOrder; office: OfficeOrder | null; files: OrderFile[]; events: OrderEvent[] } | null> {
+  const user = await requireDigitizing();
+  const row = await openOrder(user, id);
+  if (row === null) return null;
+  const database = await pool();
+  const [files, events] = await Promise.all([
+    database.query<OrderFile>("SELECT id::text, version, file_name, kind, size, created_at FROM digitizing_files WHERE order_id = $1 ORDER BY version NULLS FIRST, created_at, file_name", [id]),
+    database.query<OrderEvent>("SELECT id::text, created_at, kind, version, author_name, body FROM digitizing_events WHERE order_id = $1 ORDER BY id", [id]),
+  ]);
+  return { order: forDigitizer(row), office: isOfficeRole(user.role) ? forOffice(row) : null, files: files.rows, events: events.rows };
+}
+
+/** Finished orders stay on the board this long. */
+const DONE_DAYS = 30;
+
+/** The office's board: every open order and the ones approved lately. Makes orders for new jobs first. */
+export async function listOfficeOrders(): Promise<OfficeOrder[]> {
+  await requireAdmin();
+  await syncOrders();
+  const result = await (await pool()).query<OrderRow>(
+    `${ORDER_SELECT} WHERE d.status IN ('new', 'sent', 'review', 'revision') OR (d.status = 'approved' AND d.approved_at > now() - make_interval(days => $1))
+      ORDER BY d.due NULLS LAST, d.number LIMIT 1000`,
+    [DONE_DAYS],
+  );
+  return result.rows.map(forOffice);
+}
+
+/** The signed-in digitizer's own orders. */
+export async function listMyOrders(): Promise<DigitizerOrder[]> {
+  const user = await requireDigitizing();
+  if (user.staffId === null) return [];
+  const result = await (await pool()).query<OrderRow>(
+    `${ORDER_SELECT} WHERE d.digitizer_id = $1 AND d.status IN ('sent', 'revision', 'review', 'approved') ORDER BY d.due NULLS LAST, d.number LIMIT 500`,
+    [user.staffId],
+  );
+  return result.rows.map(forDigitizer);
+}
+
+/** The number beside Digitizing in the menu: for the office, orders to send or review; for a digitizer, their work. */
+export async function countDigitizing(user: CurrentUser): Promise<number> {
+  const office = isOfficeRole(user.role);
+  const result = await (await pool()).query<{ n: number }>(
+    office
+      ? "SELECT count(*)::int AS n FROM digitizing_orders WHERE status IN ('new', 'review')"
+      : "SELECT count(*)::int AS n FROM digitizing_orders WHERE digitizer_id = $1 AND status IN ('sent', 'revision')",
+    office ? [] : [user.staffId],
+  );
+  return result.rows[0]?.n ?? 0;
+}
+
+export async function listOrdersForQuote(quoteId: string): Promise<OfficeOrder[]> {
+  await requireAdmin();
+  return (await (await pool()).query<OrderRow>(`${ORDER_SELECT} WHERE d.quote_id = $1 ORDER BY d.number`, [quoteId])).rows.map(forOffice);
+}
+
+export async function listDigitizers(): Promise<Array<{ id: string; name: string; email: string | null }>> {
+  await requireAdmin();
+  return (await (await pool()).query<{ id: string; name: string; email: string | null }>("SELECT id::text, name, email FROM staff WHERE active AND role = 'digitizer' ORDER BY lower(name)")).rows;
+}
+
+// ---------------------------------------------------------------------------
+// Making orders
+// ---------------------------------------------------------------------------
+
+interface QuoteFields {
+  id: string;
+  company_name: string | null;
+  garment_color: string | null;
+  product: string | null;
+  placement: string | null;
+}
+
+async function insertForQuote(quoteId: string, auto: boolean): Promise<string | null> {
+  const database = await pool();
+  const quote = (await database.query<QuoteFields>("SELECT id::text, company_name, garment_color, product, placement FROM quotes WHERE id = $1 AND status IN ('approved', 'paid')", [quoteId])).rows[0];
+  if (!quote) return null;
+  const garment = [quote.garment_color, quote.product].filter(Boolean).join(" ") || null;
+  return transaction(async (client) => {
+    const id = randomUUID();
+    const made = await client.query(
+      "INSERT INTO digitizing_orders (id, auto, quote_id, title, placement, garment) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+      [id, auto, quoteId, autoTitle(quote.company_name, jobRef(quote.id)), quote.placement, garment],
+    );
+    if (made.rowCount !== 1) return null;
+    // The logo the customer uploaded in the chat goes along. Other files on a quote can hold prices, so staff pick those.
+    await client.query(
+      `INSERT INTO digitizing_files (id, order_id, file_name, kind, content_type, size, bytes)
+       SELECT gen_random_uuid(), $1, file_name, 'image', content_type, length(bytes), bytes FROM quote_files
+        WHERE quote_id = $2 AND kind = 'logo' AND content_type IN ('image/png', 'image/jpeg')`,
+      [id, quoteId],
+    );
+    return id;
+  });
+}
+
+/**
+ * Gives every embroidery job that is waiting on its DST an order, and takes away untouched ones whose job no
+ * longer needs it (a DST was attached by hand, or the job moved department). Safe to run on every load.
+ */
+async function syncOrders(): Promise<void> {
+  const { jobs } = await listJobs();
+  const needed = jobs.filter((job) => job.phase === "waiting" && job.waiting.includes("needs-dst")).map((job) => job.quoteId);
+  const database = await pool();
+  await database.query("DELETE FROM digitizing_orders WHERE auto AND status = 'new' AND quote_id IS NOT NULL AND quote_id <> ALL($1::uuid[])", [needed]);
+  const missing = await database.query<{ id: string }>(
+    "SELECT n.id::text FROM unnest($1::uuid[]) AS n(id) WHERE NOT EXISTS (SELECT 1 FROM digitizing_orders d WHERE d.quote_id = n.id)",
+    [needed],
+  );
+  for (const { id } of missing.rows) await insertForQuote(id, true);
+}
+
+/** A new order by hand, for a quote (a second logo, say) or for a customer. Null when there is no such quote or customer. */
+export async function createOrder(owner: { quoteId: string } | { customerId: string }): Promise<string | null> {
+  await requireAdmin();
+  if ("quoteId" in owner) return insertForQuote(owner.quoteId, false);
+  const id = randomUUID();
+  const made = await (await pool()).query(
+    "INSERT INTO digitizing_orders (id, customer_id, title) SELECT $1, c.id, CASE WHEN coalesce(btrim(c.company), '') = '' THEN 'New logo' ELSE left(btrim(c.company), 80) || ' logo' END FROM customers c WHERE c.id = $2",
+    [id, owner.customerId],
+  );
+  return made.rowCount === 1 ? id : null;
+}
+
+/** Customers whose name, company or email contains the words, for picking who an order is for. */
+export async function findCustomers(words: string): Promise<Array<{ id: string; name: string | null; company: string | null; email: string | null }>> {
+  await requireAdmin();
+  const result = await (await pool()).query<{ id: string; name: string | null; company: string | null; email: string | null }>(
+    `SELECT id::text, name, company, email FROM customers WHERE concat_ws(' ', name, company, email) ILIKE $1 ORDER BY lower(coalesce(company, name, email, '')) LIMIT 25`,
+    [likeWords(words)],
+  );
+  return result.rows;
+}
+
+const likeWords = (words: string) => `%${words.trim().replace(/[\\%_]/g, "\\$&").replace(/\s+/g, "%")}%`;
+
+// ---------------------------------------------------------------------------
+// Changing orders
+// ---------------------------------------------------------------------------
+
+export type OrderResult = "ok" | "ok-not-emailed" | "not-found" | "not-allowed" | "newer-version" | "missing" | "no-digitizer" | "no-dst" | "bad-digitizer";
+
+async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await (await pool()).connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Locks the order, checks the person may do this to it now, then does it. The lock means two people pressing
+ * buttons at once are handled one after the other, each against what the order really is by then.
+ */
+async function change(user: CurrentUser, id: string, action: OrderAction, work: (client: PoolClient, order: OrderRow) => Promise<OrderResult>): Promise<{ result: OrderResult; order: OrderRow | null }> {
+  return transaction(async (client) => {
+    await client.query("SELECT 1 FROM digitizing_orders WHERE id = $1 FOR UPDATE", [id]);
+    const order = (await client.query<OrderRow>(`${ORDER_SELECT} WHERE d.id = $1`, [id])).rows[0];
+    if (!order || !canSee(user, order)) return { result: "not-found", order: null };
+    if (!mayDo(user.role, action, order.status)) return { result: "not-allowed", order };
+    return { result: await work(client, order), order };
+  });
+}
+
+const record = (client: PoolClient, orderId: string, user: CurrentUser, kind: string, version: number | null = null, body: string | null = null) =>
+  client.query("INSERT INTO digitizing_events (order_id, kind, version, author_name, body) VALUES ($1, $2, $3, $4, $5)", [orderId, kind, version, isOfficeRole(user.role) ? "Same Day Embroidery" : user.name, body]);
+
+const setStatus = (client: PoolClient, orderId: string, status: OrderStatus) =>
+  client.query(
+    `UPDATE digitizing_orders SET status = $2, auto = false, updated_at = now(),
+       sent_at = CASE WHEN $2 = 'sent' THEN now() ELSE sent_at END, approved_at = CASE WHEN $2 = 'approved' THEN now() ELSE NULL END WHERE id = $1`,
+    [orderId, status],
+  );
+
+export interface OrderDetails {
+  digitizerId: string | null;
+  title: string;
+  placement: string | null;
+  garment: string | null;
+  widthIn: number | null;
+  heightIn: number | null;
+  due: string | null;
+  instructions: string | null;
+}
+
+/** Saves what the digitizer reads. `send` also sends a new order out. Moving a sent order to someone else tells them. */
+export async function saveOrder(id: string, details: OrderDetails, send: boolean): Promise<OrderResult> {
+  const user = await requireAdmin();
+  let tell: "sent" | null = null;
+  const { result } = await change(user, id, send ? "send" : "edit", async (client, order) => {
+    if (details.digitizerId !== null && details.digitizerId !== order.digitizer_id) {
+      const known = await client.query("SELECT 1 FROM staff WHERE id = $1 AND active AND role = 'digitizer'", [details.digitizerId]);
+      if (known.rowCount !== 1) return "bad-digitizer";
+    }
+    // An order that is out always has someone doing it.
+    if (order.status !== "new" && details.digitizerId === null) return "no-digitizer";
+    await client.query(
+      `UPDATE digitizing_orders SET auto = false, updated_at = now(), digitizer_id = $2, title = $3, placement = $4, garment = $5,
+         width_in = $6, height_in = $7, due = $8, instructions = $9 WHERE id = $1`,
+      [id, details.digitizerId, details.title, details.placement, details.garment, details.widthIn, details.heightIn, details.due, details.instructions],
+    );
+    if (send) {
+      const artwork = await client.query<{ n: number }>("SELECT count(*)::int AS n FROM digitizing_files WHERE order_id = $1 AND version IS NULL", [id]);
+      // The details are kept either way, so nothing typed is lost.
+      if (missingToSend(details, artwork.rows[0]?.n ?? 0).length > 0) return "missing";
+      await setStatus(client, id, "sent");
+      await record(client, id, user, "sent");
+      tell = "sent";
+    } else if ((order.status === "sent" || order.status === "revision") && details.digitizerId !== order.digitizer_id) {
+      tell = "sent";
+    }
+    return "ok";
+  });
+  return result === "ok" && tell !== null ? emailDigitizer(id, tell, null) : result;
+}
+
+export interface NewFile {
+  fileName: string;
+  kind: FileKind;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+const insertFile = (client: PoolClient, orderId: string, version: number | null, file: NewFile) =>
+  client.query("INSERT INTO digitizing_files (id, order_id, version, file_name, kind, content_type, size, bytes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [
+    randomUUID(),
+    orderId,
+    version,
+    file.fileName,
+    file.kind,
+    file.contentType,
+    file.bytes.byteLength,
+    Buffer.from(file.bytes),
+  ]);
+
+const touch = (client: PoolClient, orderId: string) => client.query("UPDATE digitizing_orders SET auto = false, updated_at = now() WHERE id = $1", [orderId]);
+
+/** The office adds artwork for the digitizer to work from. */
+export async function addArtwork(id: string, files: NewFile[]): Promise<OrderResult> {
+  const user = await requireAdmin();
+  return (
+    await change(user, id, "edit", async (client) => {
+      for (const file of files) await insertFile(client, id, null, file);
+      await touch(client, id);
+      return "ok";
+    })
+  ).result;
+}
+
+/** Files on the order's quote or customer that could be the artwork. Staff pick which go to the digitizer. */
+export async function listArtworkChoices(order: OfficeOrder): Promise<Array<{ id: string; file_name: string; kind: FileKind }>> {
+  await requireAdmin();
+  const result = await (await pool()).query<{ id: string; file_name: string; kind: FileKind }>(
+    `SELECT a.id::text, a.file_name, a.kind FROM attachments a
+      WHERE ((a.owner_type = 'quote' AND a.owner_id = $2::uuid) OR (a.owner_type = 'customer' AND a.owner_id = $3::uuid)) AND a.kind <> 'embroidery'
+        AND NOT EXISTS (SELECT 1 FROM digitizing_files f WHERE f.order_id = $1 AND f.version IS NULL AND f.file_name = a.file_name AND f.size = a.size)
+      ORDER BY a.created_at DESC LIMIT 50`,
+    [order.id, order.quoteId, order.customerId],
+  );
+  return result.rows;
+}
+
+/** Copies chosen files from the order's own quote or customer. Files of anyone else are ignored. */
+export async function copyArtwork(id: string, attachmentIds: string[]): Promise<OrderResult> {
+  const user = await requireAdmin();
+  return (
+    await change(user, id, "edit", async (client, order) => {
+      await client.query(
+        `INSERT INTO digitizing_files (id, order_id, file_name, kind, content_type, size, bytes)
+         SELECT gen_random_uuid(), $1, a.file_name, a.kind, a.content_type, a.size, a.bytes FROM attachments a
+          WHERE a.id = ANY($2::uuid[]) AND a.kind <> 'embroidery'
+            AND ((a.owner_type = 'quote' AND a.owner_id = $3::uuid) OR (a.owner_type = 'customer' AND a.owner_id = $4::uuid))`,
+        [id, attachmentIds, order.quote_id, order.customer_id],
+      );
+      await touch(client, id);
+      return "ok";
+    })
+  ).result;
+}
+
+/** Takes artwork off an order. Versions the digitizer sent are never removed. */
+export async function removeArtwork(id: string, fileId: string): Promise<OrderResult> {
+  const user = await requireAdmin();
+  return (
+    await change(user, id, "edit", async (client) => {
+      const removed = await client.query("DELETE FROM digitizing_files WHERE id = $1 AND order_id = $2 AND version IS NULL", [fileId, id]);
+      await touch(client, id);
+      return removed.rowCount === 1 ? "ok" : "not-found";
+    })
+  ).result;
+}
+
+/** A finished design comes in: one new version, which must hold a DST the shop's machines can run. */
+export async function submitVersion(id: string, files: NewFile[], note: string | null): Promise<OrderResult> {
+  const user = await requireDigitizing();
+  const designs = files.filter((file) => file.fileName.toLowerCase().endsWith(".dst"));
+  const { result } = await change(user, id, "submit", async (client, order) => {
+    if (designs.length === 0 || designs.some((file) => readDst(file.bytes) === null)) return "no-dst";
+    const version = (order.version ?? 0) + 1;
+    for (const file of files) await insertFile(client, id, version, file);
+    await setStatus(client, id, "review");
+    await record(client, id, user, "submitted", version, note);
+    return "ok";
+  });
+  if (result !== "ok" || isOfficeRole(user.role)) return result;
+  return emailOffice(id, "submitted", note);
+}
+
+/** A message on the order. The other side is emailed. */
+export async function addOrderNote(id: string, body: string): Promise<OrderResult> {
+  const user = await requireDigitizing();
+  const { result } = await change(user, id, "note", async (client) => {
+    await record(client, id, user, "note", null, body);
+    await client.query("UPDATE digitizing_orders SET updated_at = now() WHERE id = $1", [id]);
+    return "ok";
+  });
+  if (result !== "ok") return result;
+  return isOfficeRole(user.role) ? emailDigitizer(id, "note", body) : emailOffice(id, "note", body);
+}
+
+/** Sends the design back with what to change. Every earlier version stays. */
+export async function requestChanges(id: string, body: string): Promise<OrderResult> {
+  const user = await requireAdmin();
+  const { result } = await change(user, id, "revise", async (client, order) => {
+    if (order.digitizer_id === null) return "no-digitizer";
+    await setStatus(client, id, "revision");
+    await record(client, id, user, "revision", order.version, body);
+    return "ok";
+  });
+  return result === "ok" ? emailDigitizer(id, "revision", body) : result;
+}
+
+/**
+ * Approves the version the office was looking at, and puts its files on the quote (or the customer), which is
+ * what marks the job's logo as digitized. Refused when a newer version came in meanwhile.
+ */
+export async function approveOrder(id: string, version: number): Promise<OrderResult> {
+  const user = await requireAdmin();
+  return (
+    await change(user, id, "approve", async (client, order) => {
+      if (order.version !== version) return "newer-version";
+      const owner = ownerOf(order);
+      if (owner !== null) {
+        const files = await client.query<{ id: string; file_name: string }>("SELECT id::text, file_name FROM digitizing_files WHERE order_id = $1 AND version = $2 ORDER BY file_name", [id, version]);
+        for (const file of files.rows) {
+          await client.query(
+            `INSERT INTO attachments (id, owner_type, owner_id, file_name, kind, content_type, size, bytes)
+             SELECT gen_random_uuid(), $2, $3, $4, kind, content_type, size, bytes FROM digitizing_files WHERE id = $1`,
+            [file.id, owner.type, owner.id, versionedName(file.file_name, version)],
+          );
+        }
+      }
+      await setStatus(client, id, "approved");
+      await record(client, id, user, "approved", version);
+      return "ok";
+    })
+  ).result;
+}
+
+const ownerOf = (order: OrderRow): { type: "quote" | "customer"; id: string } | null =>
+  order.quote_id !== null ? { type: "quote", id: order.quote_id } : order.customer_id !== null ? { type: "customer", id: order.customer_id } : null;
+
+export async function cancelOrder(id: string): Promise<OrderResult> {
+  const user = await requireAdmin();
+  const { result, order } = await change(user, id, "cancel", async (client) => {
+    await setStatus(client, id, "cancelled");
+    await record(client, id, user, "cancelled");
+    return "ok";
+  });
+  // Someone may be working on it, unless it never went out.
+  return result === "ok" && order !== null && order.status !== "new" ? emailDigitizer(id, "cancelled", null) : result;
+}
+
+export async function reopenOrder(id: string): Promise<OrderResult> {
+  const user = await requireAdmin();
+  return (
+    await change(user, id, "reopen", async (client) => {
+      await setStatus(client, id, "new");
+      await record(client, id, user, "reopened");
+      return "ok";
+    })
+  ).result;
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export interface StoredFile {
+  fileName: string;
+  kind: FileKind;
+  contentType: string;
+  bytes: Buffer;
+}
+
+/** A file on an order this person may open. */
+export async function getOrderFile(fileId: string): Promise<StoredFile | null> {
+  const user = await requireDigitizing();
+  const row = (await (await pool()).query<{ order_id: string; file_name: string; kind: FileKind; content_type: string; bytes: Buffer }>("SELECT order_id::text, file_name, kind, content_type, bytes FROM digitizing_files WHERE id = $1", [fileId])).rows[0];
+  if (!row || (await openOrder(user, row.order_id)) === null) return null;
+  return { fileName: row.file_name, kind: row.kind, contentType: row.content_type, bytes: row.bytes };
+}
+
+/** The design facts of the DSTs on an order, by file id. */
+export async function orderDesigns(orderId: string): Promise<Map<string, NonNullable<ReturnType<typeof readDst>>>> {
+  const user = await requireDigitizing();
+  const designs = new Map<string, NonNullable<ReturnType<typeof readDst>>>();
+  if ((await openOrder(user, orderId)) === null) return designs;
+  const result = await (await pool()).query<{ id: string; bytes: Buffer }>("SELECT id::text, bytes FROM digitizing_files WHERE order_id = $1 AND version IS NOT NULL AND lower(file_name) LIKE '%.dst' ORDER BY version DESC LIMIT 20", [orderId]);
+  for (const row of result.rows) {
+    const design = readDst(row.bytes);
+    if (design !== null) designs.set(row.id, design);
+  }
+  return designs;
+}
+
+// ---------------------------------------------------------------------------
+// The design library
+// ---------------------------------------------------------------------------
+
+export interface LibraryDesign {
+  id: string;
+  fileName: string;
+  addedAt: Date;
+  customer: string;
+  /** The page the file is kept on. */
+  ownerType: "quote" | "customer" | "invoice";
+  ownerId: string;
+  isDst: boolean;
+  /** Null for a file only its own software can read (EMB, PES…), or a damaged DST. */
+  facts: { stitches: number; colors: number; widthMm: number; heightMm: number } | null;
+}
+
+interface LibraryRow {
+  id: string;
+  file_name: string;
+  created_at: Date;
+  customer: string | null;
+  owner_type: "quote" | "customer" | "invoice";
+  owner_id: string;
+  known: boolean;
+  stitches: number | null;
+  colors: number | null;
+  width_mm: number | null;
+  height_mm: number | null;
+}
+
+const LIBRARY_SELECT = `
+  SELECT a.id::text, a.file_name, a.created_at, a.owner_type, a.owner_id::text, f.attachment_id IS NOT NULL AS known, f.stitches, f.colors, f.width_mm, f.height_mm,
+    nullif(concat_ws(' · ', nullif(coalesce(c.company, q.company_name), ''), nullif(coalesce(c.name, q.customer_name), '')), '') AS customer
+  FROM attachments a
+  LEFT JOIN quotes q ON a.owner_type = 'quote' AND q.id = a.owner_id
+  LEFT JOIN invoices i ON a.owner_type = 'invoice' AND i.id = a.owner_id
+  LEFT JOIN customers c ON c.id = CASE WHEN a.owner_type = 'customer' THEN a.owner_id ELSE i.customer_id END
+  LEFT JOIN design_facts f ON f.attachment_id = a.id
+  WHERE a.kind = 'embroidery'`;
+
+export const LIBRARY_PAGE = 24;
+
+/** Reads the DSTs in these rows that haven't been read before, and keeps what they say. */
+async function withFacts(rows: LibraryRow[]): Promise<LibraryDesign[]> {
+  const database = await pool();
+  for (const row of rows) {
+    if (row.known || !row.file_name.toLowerCase().endsWith(".dst")) continue;
+    const file = (await database.query<{ bytes: Buffer }>("SELECT bytes FROM attachments WHERE id = $1", [row.id])).rows[0];
+    if (!file) continue;
+    const design = readDst(file.bytes);
+    Object.assign(row, { stitches: design?.stitches ?? null, colors: design?.colors ?? null, width_mm: design?.widthMm ?? null, height_mm: design?.heightMm ?? null });
+    await database.query(
+      `INSERT INTO design_facts (attachment_id, stitches, colors, width_mm, height_mm)
+       SELECT id, $2::int, $3::int, $4::float8, $5::float8 FROM attachments WHERE id = $1 ON CONFLICT (attachment_id) DO NOTHING`,
+      [row.id, row.stitches, row.colors, row.width_mm, row.height_mm],
+    );
+  }
+  return rows.map((row) => ({
+    id: row.id,
+    fileName: row.file_name,
+    addedAt: row.created_at,
+    customer: row.customer ?? "No customer name",
+    ownerType: row.owner_type,
+    ownerId: row.owner_id,
+    isDst: row.file_name.toLowerCase().endsWith(".dst"),
+    facts: row.stitches !== null && row.colors !== null && row.width_mm !== null && row.height_mm !== null ? { stitches: row.stitches, colors: row.colors, widthMm: row.width_mm, heightMm: row.height_mm } : null,
+  }));
+}
+
+/** Every embroidery file in Same Day OS, newest first, by file name or customer. */
+export async function searchLibrary(words: string, page: number): Promise<{ designs: LibraryDesign[]; more: boolean }> {
+  await requireAdmin();
+  const result = await (await pool()).query<LibraryRow>(
+    `${LIBRARY_SELECT} AND concat_ws(' ', a.file_name, c.name, c.company, c.email, q.customer_name, q.company_name, q.customer_email) ILIKE $1
+      ORDER BY a.created_at DESC, a.id LIMIT $2 OFFSET $3`,
+    [likeWords(words), LIBRARY_PAGE + 1, page * LIBRARY_PAGE],
+  );
+  return { designs: await withFacts(result.rows.slice(0, LIBRARY_PAGE)), more: result.rows.length > LIBRARY_PAGE };
+}
+
+/** DSTs already here for the same customer: same email, or the same company name. */
+export async function findExisting(order: OfficeOrder): Promise<LibraryDesign[]> {
+  await requireAdmin();
+  const database = await pool();
+  const who = (
+    await database.query<{ email: string | null; company: string | null }>(
+      `SELECT lower(coalesce(q.customer_email, c.email)) AS email, lower(btrim(coalesce(q.company_name, c.company))) AS company
+         FROM digitizing_orders d LEFT JOIN quotes q ON q.id = d.quote_id LEFT JOIN customers c ON c.id = d.customer_id WHERE d.id = $1`,
+      [order.id],
+    )
+  ).rows[0];
+  if (!who || (!who.email && !who.company)) return [];
+  const result = await database.query<LibraryRow>(
+    `${LIBRARY_SELECT} AND lower(a.file_name) LIKE '%.dst' AND (
+        ($1::text <> '' AND (lower(c.email) = $1 OR lower(q.customer_email) = $1))
+        OR ($2::text <> '' AND (lower(btrim(c.company)) = $2 OR lower(btrim(q.company_name)) = $2)))
+      ORDER BY a.created_at DESC LIMIT 12`,
+    [who.email ?? "", who.company ?? ""],
+  );
+  return (await withFacts(result.rows)).filter((design) => design.facts !== null);
+}
+
+/** Uses a design that is already here instead of sending the logo out. The order closes with it. */
+export async function reuseDesign(id: string, attachmentId: string): Promise<OrderResult> {
+  const user = await requireAdmin();
+  return (
+    await change(user, id, "reuse", async (client, order) => {
+      const owner = ownerOf(order);
+      const file = (await client.query<{ file_name: string; bytes: Buffer; owner_id: string }>("SELECT file_name, bytes, owner_id::text FROM attachments WHERE id = $1 AND kind = 'embroidery' AND lower(file_name) LIKE '%.dst'", [attachmentId])).rows[0];
+      if (!file || owner === null) return "not-found";
+      if (readDst(file.bytes) === null) return "no-dst";
+      if (file.owner_id !== owner.id) {
+        await client.query(
+          `INSERT INTO attachments (id, owner_type, owner_id, file_name, kind, content_type, size, bytes)
+           SELECT gen_random_uuid(), $2, $3, file_name, kind, content_type, size, bytes FROM attachments WHERE id = $1`,
+          [attachmentId, owner.type, owner.id],
+        );
+      }
+      await setStatus(client, id, "approved");
+      await record(client, id, user, "reused", null, file.file_name);
+      return "ok";
+    })
+  ).result;
+}
+
+// ---------------------------------------------------------------------------
+// Email
+// ---------------------------------------------------------------------------
+
+/** Tells the digitizer. The change is already saved, so a failed email never undoes it: the page says so instead. */
+async function emailDigitizer(id: string, about: "sent" | "revision" | "note" | "cancelled", note: string | null): Promise<OrderResult> {
+  const row = await readOrder(id);
+  if (row === null || row.digitizer_id === null) return "ok-not-emailed";
+  const person = (await (await pool()).query<{ name: string; email: string | null }>("SELECT name, email FROM staff WHERE id = $1 AND active AND role = 'digitizer'", [row.digitizer_id])).rows[0];
+  if (!person?.email) return "ok-not-emailed";
+  const sent = await sendDigitizerEmail({ to: person.email, name: person.name, order: forDigitizer(row), about, note }).catch(() => false);
+  return sent ? "ok" : "ok-not-emailed";
+}
+
+async function emailOffice(id: string, about: "submitted" | "note", note: string | null): Promise<OrderResult> {
+  const row = await readOrder(id);
+  if (row === null) return "ok-not-emailed";
+  const sent = await sendOfficeDigitizingEmail({ order: forOffice(row), about, note }).catch(() => false);
+  return sent ? "ok" : "ok-not-emailed";
+}
+

@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, Receipt, Shirt, Tags, UserCog, Users } from "lucide-react";
+import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
+import { ROLE_LABELS, landingFor } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
+import { countDigitizing } from "@/server/digitizing-db";
 import { countQuotesByStatus } from "@/server/db";
 import { countUnansweredTexts } from "@/server/sms-db";
 import { personKey, taggedConversations } from "@/server/team-notes";
@@ -12,7 +14,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
+export type AdminSection = "today" | "floor" | "digitizing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
 
 interface NavItem {
   section: AdminSection;
@@ -24,8 +26,11 @@ interface NavItem {
   countLabel?: string;
 }
 
-/** The sidebar's items for this person. Production staff only answer conversations they are tagged in. */
+/** The sidebar's items for this person. Production staff only answer conversations they are tagged in; digitizers only see digitizing. */
 async function navItems(user: CurrentUser): Promise<NavItem[]> {
+  if (user.role === "digitizer") {
+    return [{ section: "digitizing", href: "/admin/digitizing", label: "Digitizing", icon: PenTool, count: await countDigitizing(user), countLabel: "to do" }];
+  }
   const waiting = (await taggedConversations(personKey(user))).length;
   if (user.role === "production") {
     return [
@@ -33,11 +38,12 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
       { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     ];
   }
-  const [counts, unanswered] = await Promise.all([countQuotesByStatus(), countUnansweredTexts()]);
+  const [counts, unanswered, digitizing] = await Promise.all([countQuotesByStatus(), countUnansweredTexts(), countDigitizing(user)]);
   const items: NavItem[] = [
     { section: "today", href: "/admin/today", label: "Today", icon: LayoutDashboard, count: null },
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
+    { section: "digitizing", href: "/admin/digitizing", label: "Digitizing", icon: PenTool, count: digitizing, countLabel: "to send or review" },
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },
@@ -93,7 +99,7 @@ function SignedIn({ user }: { user: CurrentUser }) {
           <span className="sr-only">Signed in as </span>
           {user.name}
         </span>
-        <span className="block text-xs text-slate capitalize">{user.role === "production" ? "Production" : user.role === "owner" ? "Owner" : "Front office"}</span>
+        <span className="block text-xs text-slate capitalize">{ROLE_LABELS[user.role]}</span>
       </p>
       <form action={signOutAction}>
         <Button type="submit" variant="ghost" size="sm" className="text-slate">
@@ -117,7 +123,7 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
       {/* Wide screens: a fixed sidebar. */}
       <aside className="hidden border-r border-line bg-charcoal/60 print:hidden lg:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-3 py-6">
-          <Link href={user?.role === "production" ? "/admin/inbox" : "/admin/today"} className="flex items-center gap-2.5 rounded-md px-3">
+          <Link href={user === null ? "/admin/sign-in" : landingFor(user.role)} className="flex items-center gap-2.5 rounded-md px-3">
             <LogoMark className="h-6" />
             <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
             <span className="sr-only">back office home</span>

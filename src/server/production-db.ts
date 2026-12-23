@@ -84,7 +84,7 @@ export async function listAssignableStaff(): Promise<StaffOption[]> {
 
 async function readStaff(): Promise<StaffOption[]> {
   const result = await (await pool()).query<StaffOption>(
-    "SELECT id::text, name, role, active FROM staff WHERE active ORDER BY role = 'production' DESC, lower(name)",
+    "SELECT id::text, name, role, active FROM staff WHERE active AND role <> 'digitizer' ORDER BY role = 'production' DESC, lower(name)",
   );
   return result.rows;
 }
@@ -142,6 +142,7 @@ interface JobRow {
 
 const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
+// The logo counts as digitized once a DST is attached and no digitizing order for the quote is still out.
 // A garment order counts as placed when staff marked it, or when its draft has moved past "not sent".
 const JOB_SELECT = `
   SELECT j.id::text, j.quote_id::text, q.status AS quote_status, q.customer_name, q.company_name, q.quantity, q.garment_color, q.product,
@@ -150,7 +151,8 @@ const JOB_SELECT = `
     ${iso("COALESCE(j.garments_ordered_at, CASE WHEN g.status IS NOT NULL AND g.status <> 'draft-not-sent' THEN g.updated_at END)")} AS garments_ordered_at,
     ${iso("j.garments_received_at")} AS garments_received_at, ${iso("j.proof_approved_at")} AS proof_approved_at,
     ${iso("j.started_at")} AS started_at, ${iso("j.done_at")} AS done_at,
-    EXISTS (SELECT 1 FROM attachments a WHERE a.owner_type = 'quote' AND a.owner_id = q.id AND lower(a.file_name) LIKE '%.dst') AS has_dst
+    EXISTS (SELECT 1 FROM attachments a WHERE a.owner_type = 'quote' AND a.owner_id = q.id AND lower(a.file_name) LIKE '%.dst')
+      AND NOT EXISTS (SELECT 1 FROM digitizing_orders d WHERE d.quote_id = q.id AND d.status IN ('sent', 'review', 'revision')) AS has_dst
   FROM jobs j
   JOIN quotes q ON q.id = j.quote_id
   LEFT JOIN staff s ON s.id = j.assignee_id

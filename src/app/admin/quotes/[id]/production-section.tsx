@@ -1,8 +1,13 @@
+import Link from "next/link";
 import { Check, Circle, Minus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ACTIVE_DEPARTMENTS, DEPARTMENT_LABELS, WAITING_TEXT, type Check as JobCheck, type JobView, type ProductionSettings, type StaffOption } from "@/domain/production";
 
+import { ORDER_LABELS, ORDER_TONES, orderRef } from "@/domain/digitizing";
+import type { OfficeOrder } from "@/server/digitizing-db";
+
+import { createOrderAction } from "../../digitizing/actions";
 import { Pill, assigneeText } from "../../production-ui";
 import { confirmJobAction, jobMarkAction } from "../../today/actions";
 
@@ -29,12 +34,15 @@ export function ProductionSection({
   job,
   settings,
   staff,
+  digitizing,
   ownGarments,
   notice,
 }: {
   job: JobView;
   settings: ProductionSettings;
   staff: StaffOption[];
+  /** The digitizing orders for this quote. */
+  digitizing: OfficeOrder[];
   ownGarments: boolean;
   notice?: string;
 }) {
@@ -106,7 +114,35 @@ export function ProductionSection({
           <CheckRow key={check.key} check={check} job={job} back={back} locked={locked} ownGarments={ownGarments} settings={settings} />
         ))}
       </ul>
+      {job.department === "embroidery" ? <DigitizingOrders quoteId={job.quoteId} orders={digitizing} /> : null}
     </section>
+  );
+}
+
+/** The quote's logos at the digitizer, and a way to start another one (a second logo, or before the job is paid). */
+function DigitizingOrders({ quoteId, orders }: { quoteId: string; orders: OfficeOrder[] }) {
+  return (
+    <>
+      <h3 className="mt-5 text-sm font-semibold">Digitizing</h3>
+      {orders.length > 0 ? (
+        <ul className="mt-2 divide-y divide-line rounded-lg border border-line bg-charcoal">
+          {orders.map((order) => (
+            <li key={order.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <Link href={`/admin/digitizing/${order.id}`} className="min-w-0 text-sm font-medium break-words hover:underline">
+                {order.title} <span className="text-slate">· {orderRef(order.number)}</span>
+              </Link>
+              <Pill tone={ORDER_TONES[order.status]}>{ORDER_LABELS[order.status]}</Pill>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <form action={createOrderAction} className="mt-3">
+        <input type="hidden" name="quoteId" value={quoteId} />
+        <Button type="submit" size="sm" variant="outline">
+          {orders.length > 0 ? "Add another logo" : "Start a digitizing order"}
+        </Button>
+      </form>
+    </>
   );
 }
 
@@ -129,7 +165,7 @@ function CheckRow({
   const detail =
     check.state === "done"
       ? check.key === "digitized"
-        ? "DST attached in Files"
+        ? "DST attached in Files, nothing left at the digitizer"
         : "Done"
       : check.state === "not-needed"
         ? check.key === "digitized"

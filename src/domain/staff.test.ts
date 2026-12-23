@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { homeFor, landingFor, staffUsername } from "./staff";
+import { homeFor, isOfficeRole, landingFor, staffEmail, staffUsername } from "./staff";
 
 describe("staffUsername", () => {
   it("tidies a username", () => {
@@ -30,11 +30,33 @@ describe("landingFor", () => {
   });
 });
 
+describe("the digitizer role", () => {
+  it("only ever lands on digitizing, and is not the office", () => {
+    expect([homeFor("digitizer"), landingFor("digitizer")]).toEqual(["/admin/digitizing", "/admin/digitizing"]);
+    expect((["owner", "front-office", "production", "digitizer"] as const).filter(isOfficeRole)).toEqual(["owner", "front-office"]);
+  });
+  it("needs a real email address", () => {
+    expect(staffEmail(" Ana@Example.test ")).toBe("ana@example.test");
+    for (const bad of ["", "ana", "ana@shop", "a b@example.test", "ana@example.test, ben@example.test"]) expect(staffEmail(bad)).toBeNull();
+  });
+});
+
+/** Roles are allowed by name. "Not production" would let any new role in. */
+describe("role checks", () => {
+  it("never treat everyone but production staff as the office on the server", () => {
+    const root = path.resolve(__dirname, "../server");
+    const loose = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts"))
+      .filter((file) => /role !== "production"\) return true|role !== "production";/.test(readFileSync(path.join(root, file), "utf8")));
+    expect(loose).toEqual([]);
+  });
+});
+
 /** A page, route or action without its own check would be open to anyone who has the address. */
 describe("every back office page, route and action checks who is asking", () => {
   const root = path.resolve(__dirname, "../app/admin");
   const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map((file) => file.replaceAll("\\", "/"));
-  const GUARD = /await (requireAdmin|requireOwner|requireStaff|isAdmin)\(\)|const user = await currentUser\(\);\s+if \(user === null\) return/;
+  const GUARD = /await (requireAdmin|requireOwner|requireStaff|requireDigitizing|isAdmin)\(\)|const user = await currentUser\(\);\s+if \(user === null\) return/;
   // Open by design: signing in, and choosing a password from a private link.
   const OPEN_FILES = ["sign-in/page.tsx", "welcome/[token]/page.tsx"];
   const OPEN_ACTIONS = ["signInAction", "signOutAction", "choosePasswordAction"];

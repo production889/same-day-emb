@@ -1,6 +1,7 @@
 import "server-only";
 
 import { OWNER_KEY, type Taggable } from "@/domain/mentions";
+import { isOfficeRole } from "@/domain/staff";
 
 import type { CurrentUser } from "./auth";
 import { pool } from "./db";
@@ -44,9 +45,9 @@ export interface TaggedConversation {
 
 const NAME = "CASE WHEN t.person = 'owner' THEN 'Owner' ELSE coalesce(s.name, 'Someone') END";
 
-/** Everyone who can be tagged: the owner, and staff whose login is on. */
+/** Everyone who can be tagged: the owner, and shop staff whose login is on. Digitizers work outside the shop. */
 export async function listTaggable(): Promise<Taggable[]> {
-  const staff = await (await pool()).query<Taggable>("SELECT id::text AS key, name, username FROM staff WHERE active ORDER BY lower(name)");
+  const staff = await (await pool()).query<Taggable>("SELECT id::text AS key, name, username FROM staff WHERE active AND role <> 'digitizer' ORDER BY lower(name)");
   return [...staff.rows, { key: OWNER_KEY, name: "Owner", username: "owner" }];
 }
 
@@ -113,13 +114,14 @@ export async function recentlyDone(person: string): Promise<Array<{ phone: strin
 
 /** The owner and front office may open every conversation; production staff only those they are tagged in. */
 export async function mayOpenConversation(user: CurrentUser, phone: string): Promise<boolean> {
-  if (user.role !== "production") return true;
+  if (isOfficeRole(user.role)) return true;
+  if (user.role !== "production") return false;
   return (await (await pool()).query("SELECT 1 FROM text_tags WHERE phone = $1 AND person = $2 AND done_at IS NULL", [phone, personKey(user)])).rowCount === 1;
 }
 
 /** The same rule for a picture a customer texted in. */
 export async function mayOpenPicture(user: CurrentUser, pictureId: string): Promise<boolean> {
-  if (user.role !== "production") return true;
+  if (isOfficeRole(user.role)) return true;
   const result = await (await pool()).query<{ phone: string }>("SELECT m.phone FROM sms_media p JOIN sms_messages m ON m.twilio_sid = p.message_sid WHERE p.id = $1", [pictureId]);
   return result.rows[0] !== undefined && (await mayOpenConversation(user, result.rows[0].phone));
 }
