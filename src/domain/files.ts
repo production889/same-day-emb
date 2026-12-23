@@ -1,7 +1,9 @@
 /** Files staff can attach to an invoice, a quote or a customer. */
 
-/** Vercel accepts request bodies up to about 4.5 MB, so one upload is capped a little under that. */
-export const MAX_FILE_BYTES = 4 * 1024 * 1024;
+/** The most for one attached file. The browser sends it in parts (see PART_BYTES). */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+/** Vercel refuses request bodies over about 4.5 MB before they reach the site, so files are sent in parts under that. */
+export const PART_BYTES = 3 * 1024 * 1024;
 export const MAX_FILES_PER_UPLOAD = 10;
 
 export type FileKind = "image" | "pdf" | "embroidery" | "vector";
@@ -31,6 +33,11 @@ const TYPES: Record<string, { kind: FileKind; contentType: string }> = {
 export const ACCEPTED_EXTENSIONS = Object.keys(TYPES);
 export const ACCEPT_ATTRIBUTE = ACCEPTED_EXTENSIONS.map((extension) => `.${extension}`).join(",");
 
+/** How many parts a file of this size is sent in. */
+export const partCount = (size: number) => Math.ceil(size / PART_BYTES);
+/** The size of one part: all are PART_BYTES except the last. */
+export const partSize = (size: number, part: number) => Math.min(PART_BYTES, size - part * PART_BYTES);
+
 const startsWith = (bytes: Uint8Array, signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
 
 /** A name that is safe to store and to put in a download header: letters, digits, spaces, dot, dash, underscore. */
@@ -40,21 +47,35 @@ export function safeFileName(name: string): string {
   return cleaned.replace(/^\.+/, "") || "file";
 }
 
-/**
- * Decides whether a file can be attached, by its extension, and for images and PDFs by its first bytes
- * too, so a renamed file is caught. Returns the stored type, or why it was refused.
- */
-export function checkFile(name: string, bytes: Uint8Array): { kind: FileKind; contentType: string; fileName: string } | "type" | "size" | "empty" {
-  if (bytes.byteLength === 0) return "empty";
-  if (bytes.byteLength > MAX_FILE_BYTES) return "size";
+export interface CheckedFile {
+  kind: FileKind;
+  contentType: string;
+  fileName: string;
+}
+export type FileProblem = "type" | "size" | "empty";
+
+/** The checks that need only a file's name and size, so they can run before anything is sent. */
+export function checkNameAndSize(name: string, size: number): CheckedFile | FileProblem {
+  if (size === 0) return "empty";
+  if (size > MAX_FILE_BYTES) return "size";
   const fileName = safeFileName(name);
   const extension = fileName.includes(".") ? (fileName.split(".").at(-1)?.toLowerCase() ?? "") : "";
-  const type = TYPES[extension];
-  if (!type) return "type";
-  if (type.contentType === "image/png" && !startsWith(bytes, [0x89, 0x50, 0x4e, 0x47])) return "type";
-  if (type.contentType === "image/jpeg" && !startsWith(bytes, [0xff, 0xd8, 0xff])) return "type";
-  if (type.kind === "pdf" && !startsWith(bytes, [0x25, 0x50, 0x44, 0x46])) return "type";
-  return { ...type, fileName };
+  const type = Object.hasOwn(TYPES, extension) ? TYPES[extension] : undefined;
+  return type ? { ...type, fileName } : "type";
+}
+
+/**
+ * Decides whether a file can be attached, by its extension, and for images and PDFs by its first bytes
+ * too, so a renamed file is caught. Returns the stored type, or why it was refused. `size` is the whole
+ * file's size, when `bytes` is only its start.
+ */
+export function checkFile(name: string, bytes: Uint8Array, size = bytes.byteLength): CheckedFile | FileProblem {
+  const named = checkNameAndSize(name, size);
+  if (typeof named === "string") return named;
+  if (named.contentType === "image/png" && !startsWith(bytes, [0x89, 0x50, 0x4e, 0x47])) return "type";
+  if (named.contentType === "image/jpeg" && !startsWith(bytes, [0xff, 0xd8, 0xff])) return "type";
+  if (named.kind === "pdf" && !startsWith(bytes, [0x25, 0x50, 0x44, 0x46])) return "type";
+  return named;
 }
 
 export function formatBytes(size: number): string {

@@ -1,14 +1,16 @@
 import { Button, buttonVariants } from "@/components/ui/button";
-import { ACCEPT_ATTRIBUTE, MAX_FILES_PER_UPLOAD, formatBytes } from "@/domain/files";
+import { formatBytes } from "@/domain/files";
 import type { AttachmentRow, OwnerType } from "@/server/attachments";
 
 import { removeAttachmentAction } from "./actions";
+import { PROBLEMS, TOO_MANY } from "./messages";
+import { UploadForm } from "./upload-form";
 
 const RESULTS: Record<string, { text: string; good: boolean }> = {
-  none: { text: "Pick a file first.", good: false },
-  "too-many": { text: `Up to ${MAX_FILES_PER_UPLOAD} files at a time.`, good: false },
-  type: { text: "That file type isn't allowed. Use PNG, JPG, PDF, an embroidery file (DST, EMB, PES…) or vector art (AI, EPS, SVG).", good: false },
-  size: { text: "That file is over 4 MB. Make it smaller or send a link in the notes.", good: false },
+  none: { text: PROBLEMS.empty, good: false },
+  "too-many": { text: TOO_MANY, good: false },
+  type: { text: PROBLEMS.type, good: false },
+  size: { text: PROBLEMS.size, good: false },
   removed: { text: "File removed.", good: true },
 };
 
@@ -59,28 +61,7 @@ export function FilesSection({
             <FileList files={group.files} removable={false} />
           </div>
         ))}
-      <form action="/admin/attachments" method="post" encType="multipart/form-data" className="mt-5 flex flex-col gap-3 border-t border-line pt-4">
-        <input type="hidden" name="ownerType" value={ownerType} />
-        <input type="hidden" name="ownerId" value={ownerId} />
-        <label className="flex flex-col gap-1.5 text-sm text-slate">
-          Add files (logos, artwork, proofs, DST/EMB/PES, AI/EPS/SVG). Up to 4 MB each.
-          <input
-            type="file"
-            name="files"
-            multiple
-            accept={ACCEPT_ATTRIBUTE}
-            className="rounded-lg border border-line-strong bg-raised/60 p-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-line-strong file:px-3 file:py-1.5 file:font-semibold file:text-foreground"
-          />
-        </label>
-        {ownerType === "quote" ? (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="customerCanSee" value="yes" /> Show images on the customer&apos;s quote page
-          </label>
-        ) : null}
-        <Button type="submit" size="md" variant="secondary" className="self-start">
-          Upload
-        </Button>
-      </form>
+      <UploadForm ownerType={ownerType} ownerId={ownerId} />
     </section>
   );
 }

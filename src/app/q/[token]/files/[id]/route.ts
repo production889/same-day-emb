@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
-import { getAttachment } from "@/server/attachments";
+import { attachmentStream, getAttachment } from "@/server/attachments";
 import { getQuoteByToken } from "@/server/db";
 
 export const runtime = "nodejs";
@@ -16,7 +16,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ to
   if (!quote || !file || file.owner_type !== "quote" || file.owner_id !== quote.id || !file.customer_can_see || file.kind !== "image") {
     return new NextResponse("Not found", { status: 404 });
   }
-  return new NextResponse(new Uint8Array(file.bytes), {
+  return new NextResponse(attachmentStream(file), {
     headers: { "Content-Type": file.content_type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300" },
   });
 }

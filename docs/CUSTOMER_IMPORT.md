@@ -14,7 +14,7 @@ The folder holds `_customer-matches.csv` and one folder per customer. The spread
   name, or when a new email comes with a phone or name already here.
 - A customer already here keeps their details. Nothing is sent to customers or to Stripe.
 - Running it again is safe: a file with the same name and contents is not added twice.
-- Same limits as other uploads (`src/domain/files.ts`): 4 MB a file, and no DGT files. Files are kept in
+- 4 MB a file, and no DGT files. A bigger file (up to 25 MB) can be added on the customer's own page. Files are kept in
   the site's database, so check the database plan has room before a large import.
 
 Code: rules in `src/domain/customer-import.ts`, page and routes in `src/app/admin/customers/import/`,

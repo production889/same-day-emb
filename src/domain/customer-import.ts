@@ -1,4 +1,4 @@
-import { ACCEPTED_EXTENSIONS, MAX_FILES_PER_UPLOAD, MAX_FILE_BYTES } from "./files";
+import { ACCEPTED_EXTENSIONS, MAX_FILES_PER_UPLOAD } from "./files";
 
 /**
  * Rules for importing a folder of files that are already matched to customers in a spreadsheet.
@@ -8,8 +8,8 @@ import { ACCEPTED_EXTENSIONS, MAX_FILES_PER_UPLOAD, MAX_FILE_BYTES } from "./fil
 /** The spreadsheet the import looks for at the top of the chosen folder. */
 export const MATCHES_FILE = "_customer-matches.csv";
 
-/** Bytes of files in one request. Vercel refuses bodies over about 4.5 MB, so this equals the cap on one file. */
-export const MAX_BATCH_BYTES = MAX_FILE_BYTES;
+/** Bytes of files in one request. Vercel refuses bodies over about 4.5 MB, so this is also the cap on one file here. */
+export const MAX_BATCH_BYTES = 4 * 1024 * 1024;
 export const MAX_IMPORT_CUSTOMERS = 2_000;
 
 const COLUMNS = {
@@ -114,7 +114,7 @@ export function planImport<T extends FolderFile>(rows: string[][], files: T[]): 
       : !file ? "Not found in the folder"
       : !ACCEPTED_EXTENSIONS.includes(extension) ? `.${extension} files are not accepted`
       : file.size === 0 ? "The file is empty"
-      : file.size > MAX_FILE_BYTES ? "Over 4 MB"
+      : file.size > MAX_BATCH_BYTES ? "Over 4 MB"
       : current === null && email === null ? "No customer or email in the spreadsheet"
       : null;
     seen.add(pathKey(path));
