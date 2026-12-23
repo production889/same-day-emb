@@ -49,7 +49,8 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   const oldNumber = "+16265550181";
   await save(oldNumber, "in", "inbound", "From a while back", "SMold1");
   await database.query("UPDATE sms_messages SET created_at = '2025-03-04T20:00:00Z' WHERE phone = $1", [oldNumber]);
-  const dayOf = (html, label) => html.split("<h3").find((part) => part.includes(`>${label}</span>`)) ?? "";
+  // What comes before the first heading is the menu, which has its own "Today".
+  const dayOf = (html, label) => html.split("<h3").slice(1).find((part) => part.includes(`>${label}</span>`)) ?? "";
   const grouped = await read(maria, "/admin/texts");
   const oldDay = dayOf(grouped, "Tue, Mar 4, 2025");
   check("texts are grouped by day: today open, older days minimized with their count of new texts", dayOf(grouped, "Today").includes('aria-expanded="true"') && oldDay.includes('aria-expanded="false"') && oldDay.includes("From a while back") && oldDay.includes("1 new"), oldDay.slice(0, 300));
@@ -118,8 +119,10 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   check("the tag shows on their page", (await read(jenny, "/admin/inbox")).includes("can we print this?"));
 
   const jennyView = await read(jenny, at("/admin/inbox"));
+  // Next.js names each form action with a long random id, which can contain any digits.
+  const withoutActionIds = (html) => html.replace(/[0-9a-f]{40,}/g, "");
   check("production staff see the customer's message, the note and the picture", jennyView.includes("Can you use the image I sent?") && jennyView.includes("Internal note") && jennyView.includes(tagPicture) && (await jenny.get(tagPicture)).status === 200);
-  check("nothing about money reaches their browser", !jennyView.includes("secretquotetoken") && !jennyView.includes("350") && jennyView.includes("handled by the front office") && !/\/admin\/(invoices|quotes|customers)/.test(jennyView));
+  check("nothing about money reaches their browser", !jennyView.includes("secretquotetoken") && !withoutActionIds(jennyView).includes("350") && jennyView.includes("handled by the front office") && !/\/admin\/(invoices|quotes|customers)/.test(jennyView));
   check("the office still sees it all", officeView.includes("secretquotetoken") && officeView.includes("$350.00"));
   check("a tag opens only that conversation", (await jenny.get(at("/admin/inbox", other))).headers.get("location") === "/admin/inbox" && (await jenny.get(otherPicture)).status === 404 && (await jenny.get(at("/admin/texts"))).headers.get("location") === "/admin/inbox");
   check("opening it counts as seen", (await alerts(jenny)).unread === 0 && /· seen /.test(await read(maria, at("/admin/texts"))));
