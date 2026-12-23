@@ -28,6 +28,9 @@ Conversations are grouped by the day of their newest text, in the shop's time. T
 the others minimized, each with its number of conversations and new texts. An open day shows 10, then
 **Show more**. Search results are not grouped.
 
+An open conversation scrolls in its own box, starting at the newest text, with the reply box right under it.
+A new text keeps it at the bottom, unless someone has scrolled up to read older ones.
+
 Each conversation in the list shows a small preview of its newest picture, whether the customer or the shop
 sent it. A picture that hasn't been copied from Twilio yet shows once the conversation is opened.
 
