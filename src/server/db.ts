@@ -122,6 +122,23 @@ CREATE TABLE IF NOT EXISTS attachments (
   customer_can_see BOOLEAN NOT NULL DEFAULT false
 );
 CREATE INDEX IF NOT EXISTS attachments_owner ON attachments (owner_type, owner_id, created_at);
+-- A file on its way in, sent in parts because the host refuses large requests. The rows go once the file is
+-- put together as an attachment with the same id; ones never finished are cleared after a day.
+CREATE TABLE IF NOT EXISTS attachment_uploads (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  owner_type TEXT NOT NULL,
+  owner_id UUID NOT NULL,
+  file_name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  customer_can_see BOOLEAN NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attachment_upload_parts (
+  upload_id UUID NOT NULL REFERENCES attachment_uploads (id) ON DELETE CASCADE,
+  part INTEGER NOT NULL,
+  bytes BYTEA NOT NULL,
+  PRIMARY KEY (upload_id, part)
+);
 CREATE TABLE IF NOT EXISTS quote_files (
   quote_id UUID NOT NULL REFERENCES quotes (id) ON DELETE CASCADE,
   file_name TEXT NOT NULL,

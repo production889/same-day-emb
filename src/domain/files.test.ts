@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_FILE_BYTES, checkFile, formatBytes, safeFileName } from "./files";
+import { MAX_FILE_BYTES, PART_BYTES, checkFile, checkNameAndSize, formatBytes, partCount, partSize, safeFileName } from "./files";
 
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]);
@@ -25,6 +25,25 @@ describe("checkFile", () => {
   it("refuses empty and too-large files", () => {
     expect(checkFile("a.dst", new Uint8Array(0))).toBe("empty");
     expect(checkFile("a.dst", new Uint8Array(MAX_FILE_BYTES + 1))).toBe("size");
+  });
+});
+
+describe("files sent in parts", () => {
+  it("keeps every request under the host's 4.5 MB limit", () => {
+    expect(PART_BYTES).toBeLessThan(4.5 * 1000 * 1000);
+  });
+  it("splits a file into full parts and a last one that add up to it", () => {
+    for (const size of [1, PART_BYTES - 1, PART_BYTES, PART_BYTES + 1, 4_700_000, MAX_FILE_BYTES]) {
+      const parts = Array.from({ length: partCount(size) }, (_, part) => partSize(size, part));
+      expect(parts.every((bytes) => bytes > 0 && bytes <= PART_BYTES)).toBe(true);
+      expect(parts.reduce((sum, bytes) => sum + bytes, 0)).toBe(size);
+    }
+  });
+  it("checks a whole file's size from its start", () => {
+    expect(checkFile("proof.pdf", pdf, 4_700_000)).toMatchObject({ kind: "pdf" });
+    expect(checkFile("proof.pdf", pdf, MAX_FILE_BYTES + 1)).toBe("size");
+    expect(checkNameAndSize("run.exe", 5)).toBe("type");
+    expect(checkNameAndSize("run.constructor", 5)).toBe("type");
   });
 });
 

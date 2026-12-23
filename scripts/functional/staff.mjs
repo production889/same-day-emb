@@ -61,7 +61,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
     if (body.includes("Back office sections") || body.includes("Conversations")) opened.push(`${path} shows content`);
   }
   check("production staff are sent away from every other page", opened.length === 0, opened.join(", "));
-  const routes = await Promise.all([jenny.get(`/admin/texts/pictures/${media.id}`), jenny.get("/admin/blanks/lookup?style=K500"), jenny.get("/admin/blanks/image?path=x"), jenny.post("/admin/attachments", new FormData()), jenny.post("/admin/customers/import/files", new FormData()), jenny.post("/admin/customers/import/plan", "{}")]);
+  const routes = await Promise.all([jenny.get(`/admin/texts/pictures/${media.id}`), jenny.get("/admin/blanks/lookup?style=K500"), jenny.get("/admin/blanks/image?path=x"), jenny.post("/admin/attachments", new FormData()), jenny.post("/admin/attachments/uploads", "{}"), jenny.post("/admin/customers/import/files", new FormData()), jenny.post("/admin/customers/import/plan", "{}")]);
   check("production staff can't open files, pictures or look-ups by address", routes.every((response, index) => response.status === (index === 0 ? 404 : 401)), JSON.stringify(routes.map((response) => response.status)));
   // The owner's own forms, posted with Jenny's login.
   const texts = standIns.texts.length;
