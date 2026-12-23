@@ -667,6 +667,13 @@ export async function findExisting(order: OfficeOrder): Promise<LibraryDesign[]>
   return (await withFacts(result.rows)).filter((design) => design.facts !== null);
 }
 
+/** A DST in the library, to draw it. */
+export async function getLibraryDst(attachmentId: string): Promise<{ bytes: Buffer } | null> {
+  await requireAdmin();
+  const result = await (await pool()).query<{ bytes: Buffer }>("SELECT bytes FROM attachments WHERE id = $1 AND kind = 'embroidery' AND lower(file_name) LIKE '%.dst'", [attachmentId]);
+  return result.rows[0] ?? null;
+}
+
 /** Uses a design that is already here instead of sending the logo out. The order closes with it. */
 export async function reuseDesign(id: string, attachmentId: string): Promise<OrderResult> {
   const user = await requireAdmin();

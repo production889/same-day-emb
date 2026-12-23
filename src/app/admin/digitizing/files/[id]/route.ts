@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { currentUser } from "@/server/auth";
 import { getOrderFile } from "@/server/digitizing-db";
+import { streamBytes } from "@/server/stream-bytes";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const file = id.success ? await getOrderFile(id.data) : null;
   if (file === null) return new NextResponse("Not found", { status: 404 });
   const inline = file.kind === "image" && new URL(request.url).searchParams.get("download") === null;
-  return new NextResponse(new Uint8Array(file.bytes), {
+  return new NextResponse(streamBytes(file.bytes), {
     headers: {
       "Content-Type": file.contentType,
       "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${file.fileName}"`,

@@ -57,7 +57,7 @@ const ERRORS: Record<string, string> = {
   none: "Pick a file first.",
   "too-many": "Up to 10 files at a time.",
   type: "That file type isn't allowed. Use PNG, JPG, PDF, an embroidery file or vector art.",
-  "too-big": "That file is over 4 MB.",
+  "too-big": "Those files are over 4 MB together. Nothing was uploaded.",
   empty: "Write a note first.",
   what: "Say what needs to change.",
   confirm: "Tick the box to confirm before cancelling.",

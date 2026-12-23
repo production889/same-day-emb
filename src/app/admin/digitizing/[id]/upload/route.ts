@@ -7,6 +7,9 @@ import { addArtwork, submitVersion, type NewFile } from "@/server/digitizing-db"
 
 export const runtime = "nodejs";
 
+/** All the files in one go. Vercel refuses a request over about 4.5 MB before it gets here. */
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
 /**
  * Files for a digitizing order: artwork from the office, or a finished design. A plain form post that
  * answers with a redirect back to the order. Who may do which is decided in digitizing-db.ts.
@@ -28,6 +31,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const uploads = form.getAll("files").filter((entry): entry is File => typeof entry !== "string" && entry.size > 0);
   if (uploads.length === 0) return back("error=none");
   if (uploads.length > MAX_FILES_PER_UPLOAD) return back("error=too-many");
+  if (uploads.reduce((total, upload) => total + upload.size, 0) > MAX_UPLOAD_BYTES) return back("error=too-big");
   const files: NewFile[] = [];
   for (const upload of uploads) {
     const bytes = new Uint8Array(await upload.arrayBuffer());

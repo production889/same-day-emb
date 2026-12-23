@@ -47,6 +47,7 @@ shows DSTs already on file for the same email or company, and one click uses one
 
 ## Limits
 
-- Files are kept in the database, up to 4 MB each and about 4 MB in one upload.
+- Files are kept in the database. One upload on an order takes up to 4 MB in all. Bigger artwork can be added to
+  the quote or customer and ticked on the order from there. Downloads are streamed, so its size doesn't matter.
 - The floor's Open DST button gives the newest DST on the job. A job with two logos has both in the quote's Files.
 - What a digitizer charges is not tracked.

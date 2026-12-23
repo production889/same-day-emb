@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { currentUser } from "@/server/auth";
 import { getJobDst } from "@/server/production-db";
+import { streamBytes } from "@/server/stream-bytes";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export async function GET(_request: Request, context: { params: Promise<{ jobId:
   const id = z.uuid().safeParse((await context.params).jobId);
   const file = id.success ? await getJobDst(id.data) : null;
   if (file === null) return new NextResponse("Not found", { status: 404 });
-  return new NextResponse(new Uint8Array(file.bytes), {
+  return new NextResponse(streamBytes(file.bytes), {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": `attachment; filename="${file.fileName}"`,

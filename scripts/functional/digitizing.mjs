@@ -83,6 +83,22 @@ export async function runDigitizingChecks({ as, visitor, jenny, maria, addPerson
   const alerts = await (await ana.get("/admin/inbox/alerts")).json();
   check("a digitizer gets no conversation alerts, and can't be tagged or given a job", alerts.newest === null && alerts.unread === 0 && !(await page(`/admin/quotes/${quote}`)).includes("Ana Digitizer") && !(await page("/admin/texts?phone=%2B16265550155")).includes("Ana Digitizer"));
 
+  // --- Big files -------------------------------------------------------------------------------------
+  // Over Vercel's 4.5 MB for one response, so it has to be streamed. Put in directly: how staff attach it isn't tested here.
+  const big = Buffer.concat([PNG, Buffer.alloc(6 * 1024 * 1024, "made up ")]);
+  await database.query("INSERT INTO attachments (id, owner_type, owner_id, file_name, kind, content_type, size, bytes) VALUES ($1, 'quote', $2, 'big.png', 'image', 'image/png', $3, $4)", [randomUUID(), quote, big.length, big]);
+  const tick = formOn(await page(orderPath(order.id)), "Add ticked files");
+  const bigAttachment = await one("SELECT id::text FROM attachments WHERE owner_id = $1 AND file_name = 'big.png'", [quote]);
+  tick.set("attachmentId", bigAttachment.id);
+  await post(orderPath(order.id), tick);
+  const bigFile = await one("SELECT id::text FROM digitizing_files WHERE order_id = $1 AND file_name = 'big.png'", [order.id]);
+  const bigDownload = bigFile ? await ana.get(`/admin/digitizing/files/${bigFile.id}?download=1`) : null;
+  check("the digitizer gets big artwork whole, and streamed", bigDownload?.status === 200 && bigDownload.headers.get("content-length") === null && Buffer.from(await bigDownload.arrayBuffer()).equals(big));
+  const tooBig = await post(`${orderPath(order.id)}/upload`, files("artwork", [["a.png", Buffer.concat([PNG, Buffer.alloc(2.5 * 1024 * 1024)])], ["b.png", Buffer.concat([PNG, Buffer.alloc(2.5 * 1024 * 1024)])]]));
+  check("an upload over 4 MB in all is refused with a reason", tooBig.headers.get("location")?.includes("error=too-big") && (await one("SELECT count(*)::int AS n FROM digitizing_files WHERE order_id = $1", [order.id])).n === 2, tooBig.headers.get("location"));
+  await database.query("DELETE FROM digitizing_files WHERE id = $1", [bigFile?.id ?? null]);
+  await database.query("DELETE FROM attachments WHERE id = $1", [bigAttachment.id]);
+
   // --- A design comes back -----------------------------------------------------------------------------
   const upload = `${orderPath(order.id)}/upload`;
   const noDst = await ana.post(upload, files("design", [["art.png", PNG]]));
