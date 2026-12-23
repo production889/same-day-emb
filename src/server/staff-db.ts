@@ -19,6 +19,8 @@ export interface StaffRow {
   id: string;
   name: string;
   username: string;
+  /** Where a digitizer is told about new work. */
+  email: string | null;
   role: StaffRole;
   active: boolean;
   /** Whether they have chosen a password yet. */
@@ -26,7 +28,7 @@ export interface StaffRow {
   last_sign_in_at: string | null;
 }
 
-const COLUMNS = "id, name, username, role, active, password_hash IS NOT NULL AS ready, last_sign_in_at";
+const COLUMNS = "id, name, username, email, role, active, password_hash IS NOT NULL AS ready, last_sign_in_at";
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const derive = (password: string, salt: Buffer, options: ScryptOptions) =>
   new Promise<Buffer>((resolve, reject) => scrypt(password.normalize("NFKC"), salt, 32, options, (error, key) => (error ? reject(error) : resolve(key))));
@@ -48,12 +50,12 @@ export async function listStaff(): Promise<StaffRow[]> {
 }
 
 /** Adds someone and returns the one-time token for choosing their password. Null when the username is taken. */
-export async function addStaff(person: { name: string; username: string; role: StaffRole }): Promise<string | null> {
+export async function addStaff(person: { name: string; username: string; role: StaffRole; email: string | null }): Promise<string | null> {
   const token = randomBytes(32).toString("base64url");
   const added = await (await pool()).query(
-    `INSERT INTO staff (id, name, username, role, setup_token_hash, setup_expires_at)
-     VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6)) ON CONFLICT (username) DO NOTHING`,
-    [randomUUID(), person.name, person.username, person.role, digest(token), SETUP_DAYS],
+    `INSERT INTO staff (id, name, username, role, setup_token_hash, setup_expires_at, email)
+     VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6), $7) ON CONFLICT (username) DO NOTHING`,
+    [randomUUID(), person.name, person.username, person.role, digest(token), SETUP_DAYS, person.email],
   );
   return added.rowCount === 1 ? token : null;
 }
@@ -93,6 +95,10 @@ export async function choosePassword(token: string, password: string): Promise<{
 
 export async function setStaffRole(id: string, role: StaffRole): Promise<void> {
   await (await pool()).query("UPDATE staff SET role = $2 WHERE id = $1", [id, role]);
+}
+
+export async function setStaffEmail(id: string, email: string | null): Promise<void> {
+  await (await pool()).query("UPDATE staff SET email = $2 WHERE id = $1", [id, email]);
 }
 
 /** Turning someone off signs them out everywhere at once and cancels any unused link. */

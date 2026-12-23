@@ -338,6 +338,15 @@ CREATE TABLE IF NOT EXISTS staff (
   setup_expires_at TIMESTAMPTZ,
   last_sign_in_at TIMESTAMPTZ
 );
+-- Where a digitizer is told about new work.
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS email TEXT;
+-- The digitizer role came later, so databases made before it need their role check widened, once.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%digitizer%') THEN
+    ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('front-office', 'production', 'digitizer'));
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (
   token_hash TEXT PRIMARY KEY,
   staff_id UUID NOT NULL REFERENCES staff (id) ON DELETE CASCADE,
@@ -406,6 +415,91 @@ CREATE TABLE IF NOT EXISTS email_intake_state (
   started_at TIMESTAMPTZ NOT NULL,
   last_run_at TIMESTAMPTZ,
   last_result TEXT
+);
+-- Production (production-db.ts): an approved or paid quote becomes one job. department and assignee_id
+-- start as suggestions; confirmed_at is set when staff confirm them. The check columns are marked by hand
+-- until purchasing and proofs are in the system.
+CREATE TABLE IF NOT EXISTS jobs (
+  id UUID PRIMARY KEY,
+  quote_id UUID NOT NULL UNIQUE REFERENCES quotes (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  department TEXT CHECK (department IN ('embroidery', 'dtf', 'screen-print')),
+  assignee_id UUID REFERENCES staff (id) ON DELETE SET NULL,
+  confirmed_at TIMESTAMPTZ,
+  confirmed_by TEXT,
+  garments_ordered_at TIMESTAMPTZ,
+  garments_received_at TIMESTAMPTZ,
+  proof_approved_at TIMESTAMPTZ,
+  started_at TIMESTAMPTZ,
+  done_at TIMESTAMPTZ,
+  done_by TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_open ON jobs (done_at, department);
+-- Production choices the owner hasn't settled, one row per setting (see src/domain/production.ts).
+CREATE TABLE IF NOT EXISTS production_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Digitizing (digitizing-db.ts): one logo to turn into a DST. title, placement, garment, size and
+-- instructions are what the digitizer reads, so no price or customer contact goes in them. auto marks an
+-- order made from a job that nobody has touched yet: it goes away again if the job stops needing it.
+CREATE TABLE IF NOT EXISTS digitizing_orders (
+  id UUID PRIMARY KEY,
+  number BIGSERIAL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'sent', 'review', 'revision', 'approved', 'cancelled')),
+  auto BOOLEAN NOT NULL DEFAULT false,
+  quote_id UUID REFERENCES quotes (id) ON DELETE SET NULL,
+  customer_id UUID REFERENCES customers (id) ON DELETE SET NULL,
+  digitizer_id UUID REFERENCES staff (id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  placement TEXT,
+  garment TEXT,
+  width_in DOUBLE PRECISION,
+  height_in DOUBLE PRECISION,
+  due DATE,
+  instructions TEXT,
+  sent_at TIMESTAMPTZ,
+  approved_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS digitizing_orders_status ON digitizing_orders (status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS digitizing_orders_quote ON digitizing_orders (quote_id);
+CREATE UNIQUE INDEX IF NOT EXISTS digitizing_orders_one_auto ON digitizing_orders (quote_id) WHERE auto;
+-- The artwork sent to the digitizer (version is null) and every version of the design they sent back.
+CREATE TABLE IF NOT EXISTS digitizing_files (
+  id UUID PRIMARY KEY,
+  order_id UUID NOT NULL REFERENCES digitizing_orders (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  version INTEGER,
+  file_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  bytes BYTEA NOT NULL
+);
+CREATE INDEX IF NOT EXISTS digitizing_files_order ON digitizing_files (order_id, version, created_at);
+-- What happened on an order, with the notes both sides wrote. The digitizer reads these.
+CREATE TABLE IF NOT EXISTS digitizing_events (
+  id BIGSERIAL PRIMARY KEY,
+  order_id UUID NOT NULL REFERENCES digitizing_orders (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  kind TEXT NOT NULL,
+  version INTEGER,
+  author_name TEXT NOT NULL,
+  body TEXT
+);
+CREATE INDEX IF NOT EXISTS digitizing_events_order ON digitizing_events (order_id, id);
+-- What was read from a DST, kept so the design library doesn't read the file again. stitches is null for a
+-- file that could not be read.
+CREATE TABLE IF NOT EXISTS design_facts (
+  attachment_id UUID PRIMARY KEY REFERENCES attachments (id) ON DELETE CASCADE,
+  stitches INTEGER,
+  colors INTEGER,
+  width_mm DOUBLE PRECISION,
+  height_mm DOUBLE PRECISION
 );
 `;
 

@@ -39,7 +39,7 @@ function LinkToSend({ link }: { link: NonNullable<StaffLinkState["link"]> }) {
 
 export function AddStaffForm() {
   const [state, action, saving] = useActionState(addStaffAction, EMPTY);
-  const [values, setValues] = useState({ name: "", username: "", role: "production" });
+  const [values, setValues] = useState({ name: "", username: "", role: "production", email: "" });
   const set = (field: keyof typeof values) => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
   return (
     <form action={action} className="mt-4 flex flex-col gap-4">
@@ -62,6 +62,12 @@ export function AddStaffForm() {
             ))}
           </select>
         </label>
+        {values.role === "digitizer" ? (
+          <label className={`${labelClass} sm:col-span-3`}>
+            Email for new work
+            <Input name="email" type="email" maxLength={200} value={values.email} onChange={set("email")} autoComplete="off" className={fieldClass} />
+          </label>
+        ) : null}
       </div>
       <ul className="flex flex-col gap-1 text-sm text-slate">
         {STAFF_ROLES.map((role) => (

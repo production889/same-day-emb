@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { homeFor } from "@/domain/staff";
+import { landingFor } from "@/domain/staff";
 import { currentUser, isAdminConfigured } from "@/server/auth";
 
 import { signInAction } from "../actions";
@@ -17,7 +17,7 @@ const ERRORS: Record<string, string> = {
 
 export default async function AdminSignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const user = await currentUser();
-  if (user !== null) redirect(homeFor(user.role));
+  if (user !== null) redirect(landingFor(user.role));
   const { error } = await searchParams;
   const message = error ? ERRORS[error] : undefined;
 

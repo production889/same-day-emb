@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
-import { homeFor, type Role, type StaffRole } from "@/domain/staff";
+import { homeFor, isOfficeRole, type Role, type StaffRole } from "@/domain/staff";
 
 import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession } from "./staff-db";
 
@@ -18,7 +18,8 @@ import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession
  *
  * Every admin page, action and route calls one of the checks below itself. The proxy is not an
  * authorization layer. `requireAdmin` and `isAdmin` mean the owner or the front office: production staff
- * are kept out of everything unless a page asks for `requireStaff`.
+ * are kept out of everything unless a page asks for `requireStaff`. Digitizers work outside the shop and are
+ * kept out of everything except the digitizing pages, which ask for `requireDigitizing`.
  */
 
 export interface CurrentUser {
@@ -113,20 +114,33 @@ export const currentUser = cache(async (): Promise<CurrentUser | null> => {
 /** For routes: true for the owner and the front office. */
 export async function isAdmin(): Promise<boolean> {
   const user = await currentUser();
-  return user !== null && user.role !== "production";
+  return user !== null && isOfficeRole(user.role);
 }
 
-/** Anyone with a login. Only for pages and actions that limit what production staff see themselves. */
-export async function requireStaff(): Promise<CurrentUser> {
+async function requireSignedIn(): Promise<CurrentUser> {
   const user = await currentUser();
   if (user === null) redirect(ADMIN_SIGN_IN_PATH);
   return user;
 }
 
-/** The owner or the front office. Production staff are sent to their own page. */
+/** Anyone who works in the shop. Only for pages and actions that limit what production staff see themselves. */
+export async function requireStaff(): Promise<CurrentUser> {
+  const user = await requireSignedIn();
+  if (user.role === "digitizer") redirect(homeFor(user.role));
+  return user;
+}
+
+/** The office, or a digitizer. The page must limit a digitizer to the orders sent to them. */
+export async function requireDigitizing(): Promise<CurrentUser> {
+  const user = await requireSignedIn();
+  if (!isOfficeRole(user.role) && user.role !== "digitizer") redirect(homeFor(user.role));
+  return user;
+}
+
+/** The owner or the front office. Anyone else is sent to their own page. */
 export async function requireAdmin(): Promise<CurrentUser> {
   const user = await requireStaff();
-  if (user.role === "production") redirect(homeFor(user.role));
+  if (!isOfficeRole(user.role)) redirect(homeFor(user.role));
   return user;
 }
 

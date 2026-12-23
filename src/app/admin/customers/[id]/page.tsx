@@ -17,6 +17,7 @@ import { FilesSection } from "../../attachments/files-section";
 import { CustomerLinks } from "../../texts/customer-links";
 import { saveCustomerAction } from "../actions";
 import { AdminShell } from "../../admin-shell";
+import { createOrderAction } from "../../digitizing/actions";
 
 export const metadata: Metadata = { title: "Customer" };
 export const dynamic = "force-dynamic";
@@ -122,6 +123,12 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
       <div className="mt-6">
         <FilesSection ownerType="customer" ownerId={customer.id} files={files} result={filesResult} />
+        <form action={createOrderAction} className="mt-4">
+          <input type="hidden" name="customerId" value={customer.id} />
+          <Button type="submit" size="md" variant="outline">
+            New digitizing order
+          </Button>
+        </form>
       </div>
     </div>
     </AdminShell>

@@ -9,7 +9,7 @@ import { z } from "zod";
 import { SALES_TAX_RATE } from "@/config/pricing";
 import { lineName, priceBreakdown, type ApprovedLine, type QuoteLine } from "@/domain/quote-lines";
 import { writeFollowUp } from "@/server/ai/follow-up";
-import { MAX_STAFF_PASSWORD, homeFor } from "@/domain/staff";
+import { MAX_STAFF_PASSWORD, landingFor } from "@/domain/staff";
 import { ADMIN_SIGN_IN_PATH, endAdminSession, isCorrectPassword, requireAdmin, signInStaff, startAdminSession } from "@/server/auth";
 import { checkStaffPassword } from "@/server/staff-db";
 import { approveQuote, approveQuoteItems, deleteQuote, getQuote, markQuoteEmailed, rejectQuote, markPaymentLinkSent, markQuotePaidByOwner, saveFollowUp, updateQuoteContact, isOverRateLimit, type QuoteRow } from "@/server/db";
@@ -49,7 +49,7 @@ export async function signInAction(formData: FormData): Promise<void> {
   if (typeof password !== "string" || !isCorrectPassword(password)) redirect(`${ADMIN_SIGN_IN_PATH}?error=wrong`);
 
   await startAdminSession();
-  redirect("/admin");
+  redirect(landingFor("owner"));
 }
 
 async function signInAsStaff(username: string, password: string): Promise<never> {
@@ -58,7 +58,7 @@ async function signInAsStaff(username: string, password: string): Promise<never>
   const person = password.length > MAX_STAFF_PASSWORD ? null : await checkStaffPassword(username, password);
   if (person === null) redirect(`${ADMIN_SIGN_IN_PATH}?error=wrong`);
   await signInStaff(person.id);
-  redirect(homeFor(person.role));
+  redirect(landingFor(person.role));
 }
 
 export async function signOutAction(): Promise<void> {

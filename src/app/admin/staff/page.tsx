@@ -1,19 +1,20 @@
 import type { Metadata } from "next";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ROLE_LABELS, STAFF_ROLES } from "@/domain/staff";
 import { requireOwner } from "@/server/auth";
 import { listStaff } from "@/server/staff-db";
 
 import { timestamp } from "../format";
-import { setActiveAction, setRoleAction } from "./actions";
+import { setActiveAction, setEmailAction, setRoleAction } from "./actions";
 import { AddStaffForm, NewLinkForm } from "./staff-forms";
 import { AdminShell } from "../admin-shell";
 
 export const metadata: Metadata = { title: "Staff" };
 export const dynamic = "force-dynamic";
 
-const NOTICES: Record<string, string> = { saved: "Role saved.", on: "Login turned on.", off: "Login turned off. They were signed out everywhere." };
+const NOTICES: Record<string, string> = { saved: "Role saved.", email: "Email saved.", "bad-email": "That email address doesn't look right. Nothing was changed.", on: "Login turned on.", off: "Login turned off. They were signed out everywhere." };
 const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 
 /** The owner's list of logins: who can sign in, and what each person can open. */
@@ -58,6 +59,15 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
                     {ROLE_LABELS[person.role]} · {!person.active ? "Turned off" : !person.ready ? "Hasn't chosen a password yet" : person.last_sign_in_at ? `Last signed in ${timestamp(person.last_sign_in_at)}` : "Never signed in"}
                   </p>
                 </div>
+                {person.active && person.role === "digitizer" ? (
+                  <form action={setEmailAction} className="flex items-center gap-2">
+                    <input type="hidden" name="id" value={person.id} />
+                    <Input key={person.email} name="email" type="email" maxLength={200} defaultValue={person.email ?? ""} placeholder="Email for new work" aria-label={`Email for ${person.name}`} className="h-10 w-56 rounded-lg border-line-strong bg-raised/60 px-3 text-sm text-foreground" />
+                    <Button type="submit" size="md" variant="outline">
+                      Save email
+                    </Button>
+                  </form>
+                ) : null}
                 {person.active ? (
                   <>
                     <form action={setRoleAction} className="flex items-center gap-2">

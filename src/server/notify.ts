@@ -1,8 +1,10 @@
 import "server-only";
 
+import { orderRef, sizeText } from "@/domain/digitizing";
 import { otherChargeLines } from "@/domain/quote-lines";
 
 import type { QuoteRow } from "./db";
+import type { DigitizerOrder, OfficeOrder } from "./digitizing-db";
 import type { InvoiceRow } from "./invoice-db";
 import { customerPayUrl, customerQuoteUrl, siteUrl } from "./site-url";
 
@@ -278,4 +280,76 @@ export async function sendCustomerPaidInvoiceEmail(invoice: InvoiceRow): Promise
     return false;
   }
   return true;
+}
+
+async function deliver(label: string, message: { from: string; to: string; replyTo?: string; subject: string; lines: string[] }): Promise<boolean> {
+  const response = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: message.from, to: [message.to], ...(message.replyTo ? { reply_to: message.replyTo } : {}), subject: message.subject, text: message.lines.join("\n") }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) console.error(`${label} email failed: Resend returned status`, response.status);
+  return response.ok;
+}
+
+/**
+ * Tells an outside digitizer about their order. Takes only what a digitizer may read, so no customer
+ * contact, quote or price can end up in it. Returns true when Resend accepted the email.
+ */
+export async function sendDigitizerEmail(message: { to: string; name: string; order: DigitizerOrder; about: "sent" | "revision" | "note" | "cancelled"; note: string | null }): Promise<boolean> {
+  const from = process.env.NOTIFY_EMAIL_FROM;
+  if (!process.env.RESEND_API_KEY || !from) return false;
+  const { order, about, note } = message;
+  const title = oneLine(order.title, "Logo");
+  const ref = orderRef(order.number);
+  const opening = { sent: "There is a new logo for you to digitize.", revision: "The shop asked for changes to this design.", note: "The shop left a note on this order.", cancelled: "This order was cancelled. Please stop work on it." }[about];
+  const subject = { sent: "New logo to digitize", revision: "Changes needed", note: "Note", cancelled: "Cancelled" }[about];
+  const details = [
+    ["Placement", order.placement],
+    ["Garment", order.garment],
+    ["Finished size", sizeText(order.widthIn, order.heightIn)],
+    ["Due", order.due],
+  ].flatMap(([label, value]) => (value ? [`${label}: ${oneLine(value, "")}`] : []));
+  return deliver("digitizer", {
+    from,
+    to: message.to,
+    replyTo: process.env.QUOTE_REPLY_TO || process.env.NOTIFY_EMAIL_TO,
+    subject: `${subject}: ${title} (${ref})`,
+    lines: [
+      `Hi ${oneLine(message.name, "there").split(" ")[0]},`,
+      "",
+      opening,
+      "",
+      `${ref}: ${title}`,
+      ...(about === "sent" ? details : []),
+      ...(note ? ["", note] : []),
+      // A cancelled order can't be opened any more.
+      ...(about === "cancelled" ? [] : ["", `Open the order: ${siteUrl()}/admin/digitizing/${order.id}`]),
+      "",
+      "Same Day Embroidery",
+    ],
+  });
+}
+
+/** Tells the office a digitizer sent a design or a note. Returns true when Resend accepted the email. */
+export async function sendOfficeDigitizingEmail(message: { order: OfficeOrder; about: "submitted" | "note"; note: string | null }): Promise<boolean> {
+  const from = process.env.NOTIFY_EMAIL_FROM;
+  const to = process.env.NOTIFY_EMAIL_TO;
+  if (!process.env.RESEND_API_KEY || !from || !to) return false;
+  const { order, about, note } = message;
+  const title = oneLine(order.title, "Logo");
+  const who = oneLine(order.digitizerName, "The digitizer");
+  return deliver("digitizing", {
+    from,
+    to,
+    subject: about === "submitted" ? `Design to review: ${title} (${orderRef(order.number)})` : `Digitizer note: ${title} (${orderRef(order.number)})`,
+    lines: [
+      about === "submitted" ? `${who} sent version ${order.version ?? 1} of ${title}. It needs your review.` : `${who} left a note on ${title}.`,
+      ...(order.customer ? [``, `Customer: ${oneLine(order.customer, "")}`] : []),
+      ...(note ? ["", note] : []),
+      "",
+      `Open the order: ${siteUrl()}/admin/digitizing/${order.id}`,
+    ],
+  });
 }
