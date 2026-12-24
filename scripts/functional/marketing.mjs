@@ -1,0 +1,87 @@
+// Functional checks for the marketing videos: what a marketing login can and can't reach, adding, moving,
+// posting, deleting, and bringing in the planner sheet. Called by staff.mjs. Made-up videos only.
+
+export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, formOn, one, database }) {
+  await database.query("DELETE FROM marketing_videos");
+  const text = async (response) => (await response.text()).replace(/<!-- -->/g, "");
+  const video = (title) => one("SELECT *, id::text, to_char(month, 'YYYY-MM') AS month, posted_on::text FROM marketing_videos WHERE title = $1", [title]);
+
+  // --- Who gets in ----------------------------------------------------------------------------------
+  const inAs = await choose(await addPerson("Mia Marketing", "mia", "marketing"), "lights camera thread");
+  const mia = as(inAs.cookie);
+  const board = await text(await mia.get("/admin/marketing"));
+  check("a marketing login lands on the marketing page, with nothing else in the menu", inAs.location === "/admin/marketing" && board.includes("Not started") && !/href="\/admin\/(today|inbox|floor|customers|invoices|texts|digitizing)"/.test(board), String(inAs.location));
+  const quote = await one("SELECT id::text FROM quotes LIMIT 1");
+  const paths = ["/admin", "/admin/today", "/admin/floor", "/admin/inbox", "/admin/digitizing", "/admin/invoices", "/admin/customers", "/admin/texts", "/admin/blanks", "/admin/pricing", "/admin/spend", "/admin/staff", "/admin/review", `/admin/quotes/${quote.id}`];
+  const opened = [];
+  for (const path of paths) {
+    const response = await mia.get(path);
+    const body = await response.text();
+    if ((response.headers.get("location") !== "/admin/marketing" && !body.includes("/admin/marketing")) || body.includes("Back office sections")) opened.push(`${path} ${response.status}`);
+  }
+  check("a marketing login is sent away from every other page", opened.length === 0, opened.join(", "));
+  const routes = await Promise.all([mia.get(`/admin/files/${quote.id}/logo.png`), mia.get("/admin/blanks/lookup?style=K500"), mia.get(`/admin/floor/dst/${quote.id}`), mia.post("/admin/attachments", new FormData()), mia.post("/admin/customers/import/plan", "{}")]);
+  check("a marketing login can't fetch files or look-ups by address", routes.every((response) => response.status === 401 || response.status === 404), JSON.stringify(routes.map((response) => response.status)));
+  const alerts = await (await mia.get("/admin/inbox/alerts")).json();
+  check("a marketing login gets no conversation alerts, and can't be tagged", alerts.newest === null && alerts.unread === 0 && !(await page("/admin/texts?phone=%2B16265550155")).includes("Mia Marketing"));
+  const away = await jenny.get("/admin/marketing");
+  check("production staff and visitors can't open marketing", !(await text(away)).includes("Not started") && !(await text(await visitor.get("/admin/marketing"))).includes("Not started"));
+  check("the front office can open marketing", (await text(await maria.get("/admin/marketing"))).includes("Not started"));
+
+  // --- Adding and moving ------------------------------------------------------------------------------
+  const add = async (fields) => {
+    const form = formOn(await text(await mia.get("/admin/marketing/new")), "Add video");
+    for (const [name, value] of Object.entries(fields)) form.set(name, value);
+    return mia.post("/admin/marketing/new", form);
+  };
+  const bad = await text(await add({ title: "Bad link", link: "javascript:alert(1)" }));
+  check("a link that isn't a web address is refused", bad.includes("full web address") && (await video("Bad link")) === undefined);
+  await add({ title: "Puff test", link: "https://example.test/puff", month: "2099-01", people: "JR, Mia", platforms: "Instagram" });
+  const added = await video("Puff test");
+  check("a video is added, not started, with who added it", added?.status === "not-started" && added.month === "2099-01" && added.people.join() === "JR,Mia" && added.updated_by === "Mia Marketing", JSON.stringify(added));
+  const path = "/admin/marketing?month=2099-01";
+  const move = async (client = mia) => client.post(path, formOn(await text(await mia.get(path)), "Move Puff test"));
+  const stages = [];
+  for (let step = 0; step < 4; step += 1) {
+    await move();
+    stages.push((await video("Puff test")).status);
+  }
+  check("the card's button moves it one stage at a time", stages.join() === "filming,editing,scheduled,posted", stages.join());
+  const posted = await video("Puff test");
+  check("posting fills in the date", /^\d{4}-\d{2}-\d{2}$/.test(posted.posted_on ?? ""), String(posted.posted_on));
+  check("a posted video counts in the month it went out", (await text(await mia.get(`/admin/marketing?month=${posted.posted_on.slice(0, 7)}`))).includes("Puff test") && !(await text(await mia.get(path))).includes("Puff test"));
+
+  const edit = `/admin/marketing/${posted.id}`;
+  const form = formOn(await text(await mia.get(edit)), "Date posted");
+  form.set("status", "editing");
+  form.delete("postedOn");
+  form.set("caption", "Same day!");
+  await mia.post(edit, form);
+  const back = await video("Puff test");
+  check("editing can take it back to an earlier stage, which clears the date", back.status === "editing" && back.posted_on === null && back.month === "2099-01" && back.caption === "Same day!", JSON.stringify(back));
+  const asJenny = formOn(await text(await mia.get(path)), "Move Puff test");
+  await jenny.post(path, asJenny);
+  await visitor.post(path, asJenny);
+  check("the same button pressed with a production login, or none, changes nothing", (await video("Puff test")).status === "editing");
+
+  // --- The sheet ---------------------------------------------------------------------------------------
+  const csv = ["r,video links,Style,Actors ,Status,Date Posted,Platforms,Bottom captions,on screen captions", '"OLDER POSTS  —  add the date",,,,,,,,', "Old hat,,BTS,JR,Posted. ,,YT,,", "🎄  DECEMBER 2098,,,,,,,,", 'Puff again,https://example.test/puff,,,Filming,,,,', '"Quick, stitch",https://example.test/quick,Trendy,"JR, Mia",schedule post,,"Instagram, Tiktok",,', ",https://example.test/untitled,,,,,,,"].join("\r\n");
+  const bring = async (content) => {
+    const upload = formOn(await text(await mia.get("/admin/marketing/import")), "Planner tab");
+    upload.set("file", new Blob([content], { type: "text/csv" }), "planner.csv");
+    return text(await mia.post("/admin/marketing/import", upload));
+  };
+  const first = await bring(csv);
+  const quick = await video("Quick, stitch");
+  check("the planner comes in under its months, and a video already here stays as it is", first.includes("3 added, 1 already here") && quick?.month === "2098-12" && quick.status === "scheduled" && quick.platforms.join() === "Instagram,TikTok" && (await video("Old hat")).month === null && (await video("Puff test")).status === "editing", JSON.stringify(quick));
+  check("importing the same tab again adds nothing", (await bring(csv)).includes("0 added") && (await one("SELECT count(*)::int AS n FROM marketing_videos")).n === 4);
+  check("a file that isn't the planner is refused", (await bring("Date,Occasion\n1,2")).includes("have the planner"));
+
+  // --- Deleting ----------------------------------------------------------------------------------------
+  const remove = formOn(await text(await mia.get(edit)), "Yes, delete");
+  await mia.post(edit, remove);
+  check("deleting needs the box ticked", (await video("Puff test")) !== undefined);
+  remove.set("confirm", "yes");
+  await mia.post(edit, remove);
+  check("a ticked delete removes the video, and its page is gone", (await video("Puff test")) === undefined && (await mia.get(edit)).status === 404);
+}

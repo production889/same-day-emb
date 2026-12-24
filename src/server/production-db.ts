@@ -84,7 +84,7 @@ export async function listAssignableStaff(): Promise<StaffOption[]> {
 
 async function readStaff(): Promise<StaffOption[]> {
   const result = await (await pool()).query<StaffOption>(
-    "SELECT id::text, name, role, active FROM staff WHERE active AND role <> 'digitizer' ORDER BY role = 'production' DESC, lower(name)",
+    "SELECT id::text, name, role, active FROM staff WHERE active AND role IN ('front-office', 'production') ORDER BY role = 'production' DESC, lower(name)",
   );
   return result.rows;
 }

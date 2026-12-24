@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { homeFor, isOfficeRole, landingFor, staffEmail, staffUsername } from "./staff";
+import { homeFor, isOfficeRole, isShopRole, landingFor, staffEmail, staffUsername } from "./staff";
 
 describe("staffUsername", () => {
   it("tidies a username", () => {
@@ -41,6 +41,14 @@ describe("the digitizer role", () => {
   });
 });
 
+describe("the marketing role", () => {
+  it("only ever lands on marketing, and is neither the office nor the shop", () => {
+    expect([homeFor("marketing"), landingFor("marketing")]).toEqual(["/admin/marketing", "/admin/marketing"]);
+    expect((["owner", "front-office", "production", "digitizer", "marketing"] as const).filter(isShopRole)).toEqual(["owner", "front-office", "production"]);
+    expect(isOfficeRole("marketing")).toBe(false);
+  });
+});
+
 /** Roles are allowed by name. "Not production" would let any new role in. */
 describe("role checks", () => {
   it("never treat everyone but production staff as the office on the server", () => {
@@ -56,7 +64,7 @@ describe("role checks", () => {
 describe("every back office page, route and action checks who is asking", () => {
   const root = path.resolve(__dirname, "../app/admin");
   const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map((file) => file.replaceAll("\\", "/"));
-  const GUARD = /await (requireAdmin|requireOwner|requireStaff|requireDigitizing|isAdmin)\(\)|const user = await currentUser\(\);\s+if \(user === null\) return/;
+  const GUARD = /await (requireAdmin|requireOwner|requireStaff|requireDigitizing|requireMarketing|isAdmin)\(\)|const user = await currentUser\(\);\s+if \(user === null\) return/;
   // Open by design: signing in, and choosing a password from a private link.
   const OPEN_FILES = ["sign-in/page.tsx", "welcome/[token]/page.tsx"];
   const OPEN_ACTIONS = ["signInAction", "signOutAction", "choosePasswordAction"];

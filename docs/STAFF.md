@@ -3,17 +3,18 @@
 Each person signs in at `/admin/sign-in` with their own username and password. The owner keeps using
 `ADMIN_PASSWORD`, with the username left empty.
 
-| | Owner | Front office | Production | Digitizer |
-| --- | --- | --- | --- | --- |
-| Quotes, invoices, customers, texts, blanks | Yes | Yes | No | No |
-| API spend, AI cost of a request, conversation review | Yes | No | No | No |
-| Staff logins | Yes | No | No | No |
-| Conversations they are tagged in | Yes | Yes | Yes, without prices | No |
-| Today page, confirming jobs, marking checks | Yes | Yes | No | No |
-| Production settings | Yes | No | No | No |
-| Production floor: Start and Done | Yes | Yes | Yes, their own or unassigned jobs, without prices | No |
-| Digitizing orders | Yes | Yes | No | Only orders sent to them, without customer, quote or price |
-| Design library | Yes | Yes | No | No |
+| | Owner | Front office | Production | Digitizer | Marketing |
+| --- | --- | --- | --- | --- | --- |
+| Quotes, invoices, customers, texts, blanks | Yes | Yes | No | No | No |
+| API spend, AI cost of a request, conversation review | Yes | No | No | No | No |
+| Staff logins | Yes | No | No | No | No |
+| Conversations they are tagged in | Yes | Yes | Yes, without prices | No | No |
+| Today page, confirming jobs, marking checks | Yes | Yes | No | No | No |
+| Production settings | Yes | No | No | No | No |
+| Production floor: Start and Done | Yes | Yes | Yes, their own or unassigned jobs, without prices | No | No |
+| Digitizing orders | Yes | Yes | No | Only orders sent to them, without customer, quote or price | No |
+| Design library | Yes | Yes | No | No | No |
+| Marketing videos | Yes | Yes | No | No | Yes |
 
 - The owner adds people on the **Staff** tab. That gives a private link, shown once, that works once and
   for 7 days. The person chooses their own password there, so nobody else knows it.
@@ -45,7 +46,8 @@ Every page, route and action under `src/app/admin` calls its own check (`src/ser
 
 - `requireAdmin()` / `isAdmin()`: the owner or the front office. Use this by default.
 - `requireOwner()`: the owner only.
-- `requireStaff()`: anyone who works in the shop, not digitizers. The page must then limit what production staff see itself.
+- `requireStaff()`: anyone who works in the shop, not digitizers or marketing. The page must then limit what production staff see itself.
 - `requireDigitizing()`: the office or a digitizer. The page must then limit a digitizer to their own orders.
+- `requireMarketing()`: the office or marketing. Nothing about customers, quotes or prices goes on these pages.
 
 Passwords are stored as scrypt hashes, and session and setup tokens as SHA-256 hashes (`src/server/staff-db.ts`).

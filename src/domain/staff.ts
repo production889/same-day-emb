@@ -1,25 +1,31 @@
 /** Who works in the back office, and what each role may open. */
 
-export type Role = "owner" | "front-office" | "production" | "digitizer";
+export type Role = "owner" | "front-office" | "production" | "digitizer" | "marketing";
 /** Roles the owner can give. The owner signs in with ADMIN_PASSWORD and isn't in the staff table. */
-export const STAFF_ROLES = ["front-office", "production", "digitizer"] as const;
+export const STAFF_ROLES = ["front-office", "production", "digitizer", "marketing"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
-export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", "front-office": "Front office", production: "Production", digitizer: "Digitizer" };
+export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", "front-office": "Front office", production: "Production", digitizer: "Digitizer", marketing: "Marketing" };
 export const ROLE_HELP: Record<StaffRole, string> = {
   "front-office": "Quotes, invoices, customers, texts and blanks. Not API spend, conversation review or staff.",
   production: "Only the conversations they are tagged in, without prices. They can reply to the customer. No quotes, invoices or customer list.",
   digitizer: "For outside digitizers. Only the digitizing orders sent to them: artwork, size, notes and their own files. Nothing else.",
+  marketing: "Only the Marketing page: the videos in production and their statuses. No quotes, invoices, customers or texts.",
 };
 
 /** The owner or the front office. Name the roles that may do something, so a new role starts with no access. */
 export const isOfficeRole = (role: Role): boolean => role === "owner" || role === "front-office";
 
+/** Anyone who works on jobs in the shop. Digitizers and marketing are not among them. */
+export const isShopRole = (role: Role): boolean => isOfficeRole(role) || role === "production";
+
 export const MIN_STAFF_PASSWORD = 10;
 export const MAX_STAFF_PASSWORD = 200;
 
+const HOMES: Record<Role, string> = { owner: "/admin", "front-office": "/admin", production: "/admin/inbox", digitizer: "/admin/digitizing", marketing: "/admin/marketing" };
+
 /** Where each role lands after signing in, and is sent back to from a page it can't open. */
-export const homeFor = (role: Role): string => (isOfficeRole(role) ? "/admin" : role === "digitizer" ? "/admin/digitizing" : "/admin/inbox");
+export const homeFor = (role: Role): string => HOMES[role];
 
 /** Where each role lands right after signing in: the office starts on Today. */
 export const landingFor = (role: Role): string => (isOfficeRole(role) ? "/admin/today" : homeFor(role));

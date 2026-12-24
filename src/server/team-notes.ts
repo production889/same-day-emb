@@ -47,7 +47,7 @@ const NAME = "CASE WHEN t.person = 'owner' THEN 'Owner' ELSE coalesce(s.name, 'S
 
 /** Everyone who can be tagged: the owner, and shop staff whose login is on. Digitizers work outside the shop. */
 export async function listTaggable(): Promise<Taggable[]> {
-  const staff = await (await pool()).query<Taggable>("SELECT id::text AS key, name, username FROM staff WHERE active AND role <> 'digitizer' ORDER BY lower(name)");
+  const staff = await (await pool()).query<Taggable>("SELECT id::text AS key, name, username FROM staff WHERE active AND role IN ('front-office', 'production') ORDER BY lower(name)");
   return [...staff.rows, { key: OWNER_KEY, name: "Owner", username: "owner" }];
 }
 

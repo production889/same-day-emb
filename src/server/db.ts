@@ -340,11 +340,11 @@ CREATE TABLE IF NOT EXISTS staff (
 );
 -- Where a digitizer is told about new work.
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS email TEXT;
--- The digitizer role came later, so databases made before it need their role check widened, once.
+-- The digitizer and marketing roles came later, so databases made before them need their role check widened, once.
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%digitizer%') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%marketing%') THEN
     ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
-    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('front-office', 'production', 'digitizer'));
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('front-office', 'production', 'digitizer', 'marketing'));
   END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (
@@ -500,6 +500,24 @@ CREATE TABLE IF NOT EXISTS design_facts (
   colors INTEGER,
   width_mm DOUBLE PRECISION,
   height_mm DOUBLE PRECISION
+);
+-- Marketing videos (marketing-db.ts). month is the first day of the month a video is planned for, null for
+-- older posts. posted_on is only set while the status is posted.
+CREATE TABLE IF NOT EXISTS marketing_videos (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by TEXT NOT NULL,
+  title TEXT NOT NULL,
+  link TEXT,
+  status TEXT NOT NULL DEFAULT 'not-started' CHECK (status IN ('not-started', 'filming', 'editing', 'scheduled', 'posted')),
+  month DATE,
+  posted_on DATE CHECK (posted_on IS NULL OR status = 'posted'),
+  styles TEXT[] NOT NULL DEFAULT '{}',
+  people TEXT[] NOT NULL DEFAULT '{}',
+  platforms TEXT[] NOT NULL DEFAULT '{}',
+  caption TEXT,
+  on_screen TEXT
 );
 `;
 
