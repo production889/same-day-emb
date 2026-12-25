@@ -20,7 +20,8 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
   for 7 days. The person chooses their own password there, so nobody else knows it.
 - **Reset password** makes a new link. The old password works until the link is used; then every device
   they were signed in on is signed out.
-- **Turn off login** signs them out everywhere at once. People are turned off, not deleted.
+- **Save role** and **Save email** appear once you change that field.
+- **Turn off login** asks first, then signs them out everywhere at once. People are turned off, not deleted.
 - Role and login changes take effect on the person's next click, because each request checks the database.
 - Texts sent from the back office record who wrote them (`sms_messages.sent_by`).
 

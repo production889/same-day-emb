@@ -304,7 +304,7 @@ function BlankPicker({ onAdd }: { onAdd: (line: { description: string; style: st
             </div>
           ) : null}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button type="button" size="md" onClick={add} disabled={total === 0}>
+            <Button type="button" size="md" variant="secondary" onClick={add} disabled={total === 0}>
               Add {total > 0 ? `${total} ` : ""}to invoice
             </Button>
             <p className="text-sm text-slate">Adds one line for this color with the sizes listed. You type the price.</p>

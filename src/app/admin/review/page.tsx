@@ -139,7 +139,8 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
                         <form action={decideSuggestionAction}>
                           <input type="hidden" name="id" value={suggestion.id} />
                           <input type="hidden" name="decision" value="approved" />
-                          <Button type="submit" size="md">
+                          {/* With several waiting, Approve all above is the main button. */}
+                          <Button type="submit" size="md" variant={review.suggestions.filter((entry) => entry.status === "pending").length > 1 ? "secondary" : "default"}>
                             Approve
                           </Button>
                         </form>

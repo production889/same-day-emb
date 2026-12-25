@@ -140,7 +140,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
               Conversations
             </h2>
             {isTwilioConfigured() ? (
-              <Link href="/admin/texts?new=1" aria-current={composing ? "page" : undefined} className={buttonVariants({ size: "md" })}>
+              <Link href="/admin/texts?new=1" aria-current={composing ? "page" : undefined} className={buttonVariants({ size: "md", variant: open || composing ? "outline" : "default" })}>
                 New text
               </Link>
             ) : null}

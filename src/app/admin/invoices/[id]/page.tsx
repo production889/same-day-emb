@@ -514,7 +514,7 @@ export default async function InvoicePage({
                   Customer&apos;s email
                   <Input name="email" type="email" maxLength={120} defaultValue={invoice.customer_email ?? ""} placeholder="name@example.com" autoComplete="off" className={fieldClass} />
                 </label>
-                <Button type="submit" size="md" variant={invoice.sent_at ? "outline" : "default"} className="mt-3">
+                <Button type="submit" size="md" variant={invoice.sent_at || invoice.status === "paid" ? "outline" : "default"} className="mt-3">
                   {invoice.status === "paid" ? "Email a copy to customer" : invoice.sent_at ? "Email it again" : "Email invoice to customer"}
                 </Button>
                 <p className="mt-2 text-sm text-slate">
@@ -610,7 +610,7 @@ export default async function InvoicePage({
                       <input type="checkbox" name="confirm" value="yes" className="mt-1" />
                       <span>We have the full {formatCents(invoice.total_cents ?? 0)} in hand.</span>
                     </label>
-                    <Button type="submit" size="md" className="mt-3">
+                    <Button type="submit" size="md" variant="outline" className="mt-3">
                       Record payment
                     </Button>
                   </form>
