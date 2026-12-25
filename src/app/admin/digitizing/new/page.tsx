@@ -7,12 +7,12 @@ import { requireAdmin } from "@/server/auth";
 import { findCustomers } from "@/server/digitizing-db";
 
 import { AdminShell } from "../../admin-shell";
-import { createOrderAction } from "../actions";
+import { createOrderAction, createSampleOrderAction } from "../actions";
 
 export const metadata: Metadata = { title: "New digitizing order" };
 export const dynamic = "force-dynamic";
 
-/** Picks the customer a new order is for. Embroidery quotes get their orders on their own. */
+/** Picks the customer a new order is for, or starts a sample with no customer. Embroidery quotes get their orders on their own. */
 export default async function NewOrderPage({ searchParams }: { searchParams: Promise<{ q?: string; error?: string }> }) {
   await requireAdmin();
   const params = await searchParams;
@@ -26,8 +26,12 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
           ← Digitizing
         </Link>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight md:text-3xl">New digitizing order</h1>
-        <p className="mt-2 text-sm text-slate">Embroidery quotes get an order on their own once the logo is due. Use this for a customer without a quote. For a second logo on a quote, start from the quote.</p>
-        {params.error ? (
+        <p className="mt-2 text-sm text-slate">Embroidery quotes get an order on their own once the logo is due. Use this for a customer without a quote, or for a sample with no customer. For a second logo on a quote, start from the quote.</p>
+        {params.error === "title" ? (
+          <p role="alert" className="mt-4 text-sm font-semibold text-danger">
+            Give the sample a name.
+          </p>
+        ) : params.error ? (
           <p role="alert" className="mt-4 text-sm font-semibold text-danger">
             That quote or customer isn&apos;t available any more.
           </p>
@@ -60,6 +64,21 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
             ))}
           </ul>
         ) : null}
+        <section aria-labelledby="sample-heading" className="mt-10 border-t border-line pt-8">
+          <h2 id="sample-heading" className="text-lg font-semibold">
+            Sample, no customer
+          </h2>
+          <p className="mt-1 text-sm text-slate">For a sample run. The finished design stays on the order instead of going on a quote or customer.</p>
+          <form action={createSampleOrderAction} className="mt-4 flex flex-wrap items-end gap-3">
+            <label className="flex min-w-60 flex-1 flex-col gap-1.5 text-sm text-slate">
+              Design name
+              <Input name="title" required maxLength={120} placeholder="What the digitizer will see" className="h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground" />
+            </label>
+            <Button type="submit" size="md" variant="outline">
+              Start sample order
+            </Button>
+          </form>
+        </section>
       </div>
     </AdminShell>
   );

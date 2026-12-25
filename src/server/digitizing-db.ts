@@ -253,11 +253,18 @@ async function syncOrders(): Promise<void> {
   for (const { id } of missing.rows) await insertForQuote(id, true);
 }
 
-/** A new order by hand, for a quote (a second logo, say) or for a customer. Null when there is no such quote or customer. */
-export async function createOrder(owner: { quoteId: string } | { customerId: string }): Promise<string | null> {
+/**
+ * A new order by hand: for a quote (a second logo, say), for a customer, or a sample with no customer at all,
+ * named by staff. Null when there is no such quote or customer.
+ */
+export async function createOrder(owner: { quoteId: string } | { customerId: string } | { sampleTitle: string }): Promise<string | null> {
   await requireAdmin();
   if ("quoteId" in owner) return insertForQuote(owner.quoteId, false);
   const id = randomUUID();
+  if ("sampleTitle" in owner) {
+    await (await pool()).query("INSERT INTO digitizing_orders (id, title) VALUES ($1, $2)", [id, owner.sampleTitle]);
+    return id;
+  }
   const made = await (await pool()).query(
     "INSERT INTO digitizing_orders (id, customer_id, title) SELECT $1, c.id, CASE WHEN coalesce(btrim(c.company), '') = '' THEN 'New logo' ELSE left(btrim(c.company), 80) || ' logo' END FROM customers c WHERE c.id = $2",
     [id, owner.customerId],
