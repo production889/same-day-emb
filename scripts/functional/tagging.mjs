@@ -114,7 +114,8 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   check("a note with an @ is saved and tags the person", tagged.headers.get("location")?.includes("note=tagged") && officeView.includes("@Jenny can we print this?") && officeView.includes("not seen yet") && officeView.includes("waiting on Jenny"), String(tagged.headers.get("location")));
   check("a note is never texted to the customer", texts() === before && (await one("SELECT count(*)::int AS n FROM sms_messages WHERE body LIKE '%can we print this%'")).n === 0);
   const ping = await alerts(jenny);
-  check("the tagged person is alerted, without the price", ping.unread === 1 && ping.latest > 0 && ping.newest.from === "Maria" && ping.newest.note.includes("[price hidden]") && !JSON.stringify(ping).includes("350"), JSON.stringify(ping));
+  // Only what the alert shows: the person's random id and the time beside it can contain any digits.
+  check("the tagged person is alerted, without the price", ping.unread === 1 && ping.latest > 0 && ping.newest.from === "Maria" && ping.newest.note.includes("[price hidden]") && !JSON.stringify(ping.newest).includes("350"), JSON.stringify(ping));
   check("nobody else is alerted", (await alerts(maria)).unread === 0);
   check("the tag shows on their page", (await read(jenny, "/admin/inbox")).includes("can we print this?"));
 

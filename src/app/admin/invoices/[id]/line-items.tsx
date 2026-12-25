@@ -8,6 +8,10 @@ import { blankLine } from "@/domain/blanks";
 
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const MAX_ROWS = 40;
+/** Where the form is narrow (a phone, say) each line is a box with its fields stacked; with room, it is a row of the table. */
+const columnsClass = "@lg:grid-cols-[2.75rem_1.7fr_1.3fr_4.5rem_6rem]";
+const rowClass = `mt-2 grid grid-cols-2 gap-2 rounded-xl border border-line p-3 @lg:items-center @lg:rounded-none @lg:border-0 @lg:p-0 ${columnsClass}`;
+const cellClass = "flex min-w-0 flex-col gap-1.5 text-sm text-slate";
 
 export interface LineRow {
   key: number;
@@ -71,8 +75,8 @@ export function LineItems({ initial, ssOn }: { initial: Omit<LineRow, "key" | "i
   return (
     <>
       {ssOn ? <BlankPicker onAdd={addBlank} /> : null}
-      <div className="overflow-x-auto">
-        <div className="grid min-w-[40rem] grid-cols-[2.75rem_2fr_1.4fr_0.6fr_0.8fr] gap-2 text-xs font-semibold tracking-wider text-slate uppercase">
+      <div className="@container">
+        <div className={`hidden gap-2 text-xs font-semibold tracking-wider text-slate uppercase @lg:grid ${columnsClass}`}>
           <span />
           <span>Description</span>
           <span>Style</span>
@@ -80,33 +84,45 @@ export function LineItems({ initial, ssOn }: { initial: Omit<LineRow, "key" | "i
           <span>Price each</span>
         </div>
         {rows.map((row, index) => (
-          <div key={row.key} className="mt-2 grid min-w-[40rem] grid-cols-[2.75rem_2fr_1.4fr_0.6fr_0.8fr] items-center gap-2">
+          <div key={row.key} className={rowClass}>
             {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
-            {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain" /> : <span />}
+            {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain @max-lg:col-span-2" /> : <span className="@max-lg:hidden" />}
             <input type="hidden" name={`from_${index}`} value={row.fromEmail ? "email" : "staff"} />
-            <Input name={`desc_${index}`} aria-label={`Line ${index + 1} description`} maxLength={120} value={row.description} onChange={(event) => update(row.key, "description", event.target.value)} autoComplete="off" className={fieldClass} />
-            <Input
-              name={`style_${index}`}
-              aria-label={`Line ${index + 1} style`}
-              maxLength={80}
-              value={row.style}
-              onChange={(event) => update(row.key, "style", event.target.value)}
-              placeholder={row.fromEmail && !row.style ? "Not confirmed" : ""}
-              autoComplete="off"
-              className={fieldClass}
-            />
-            <Input name={`qty_${index}`} aria-label={`Line ${index + 1} quantity`} inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={fieldClass} />
-            <Input
-              name={`price_${index}`}
-              aria-label={`Line ${index + 1} price each`}
-              inputMode="decimal"
-              maxLength={12}
-              value={row.price}
-              onChange={(event) => update(row.key, "price", event.target.value)}
-              placeholder={row.image ? "Type price" : row.description && row.price === "" ? "Not set" : ""}
-              autoComplete="off"
-              className={fieldClass}
-            />
+            <label className={`${cellClass} @max-lg:col-span-2`}>
+              <span className="@lg:hidden">Description</span>
+              <Input name={`desc_${index}`} aria-label={`Line ${index + 1} description`} maxLength={120} value={row.description} onChange={(event) => update(row.key, "description", event.target.value)} autoComplete="off" className={`${fieldClass} @lg:px-2.5`} />
+            </label>
+            <label className={`${cellClass} @max-lg:col-span-2`}>
+              <span className="@lg:hidden">Style</span>
+              <Input
+                name={`style_${index}`}
+                aria-label={`Line ${index + 1} style`}
+                maxLength={80}
+                value={row.style}
+                onChange={(event) => update(row.key, "style", event.target.value)}
+                placeholder={row.fromEmail && !row.style ? "Not confirmed" : ""}
+                autoComplete="off"
+                className={`${fieldClass} @lg:px-2.5`}
+              />
+            </label>
+            <label className={cellClass}>
+              <span className="@lg:hidden">Qty</span>
+              <Input name={`qty_${index}`} aria-label={`Line ${index + 1} quantity`} inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} @lg:px-2.5`} />
+            </label>
+            <label className={cellClass}>
+              <span className="@lg:hidden">Price each</span>
+              <Input
+                name={`price_${index}`}
+                aria-label={`Line ${index + 1} price each`}
+                inputMode="decimal"
+                maxLength={12}
+                value={row.price}
+                onChange={(event) => update(row.key, "price", event.target.value)}
+                placeholder={row.image ? "Type price" : row.description && row.price === "" ? "Not set" : ""}
+                autoComplete="off"
+                className={`${fieldClass} @lg:px-2.5`}
+              />
+            </label>
           </div>
         ))}
       </div>
@@ -231,7 +247,7 @@ function BlankPicker({ onAdd }: { onAdd: (line: { description: string; style: st
           <div className="mt-3 flex flex-wrap gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {(picked?.image ?? detail.style.image) ? <img src={picked?.image ?? detail.style.image ?? ""} alt={`${color ?? ""} ${detail.style.brandName} ${detail.style.styleName}`} className="size-40 rounded-lg bg-white object-contain" /> : null}
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_12rem]">
               <p className="text-lg font-semibold">
                 {detail.style.brandName} {detail.style.styleName}
               </p>
