@@ -45,7 +45,7 @@ export async function sendOwnerQuoteEmail(quote: QuoteRow): Promise<boolean> {
     `Job: ${job}`,
     `Decoration: ${oneLine(quote.decoration_method, "not chosen")}, ${oneLine(quote.placement, "placement not given")}`,
     `Needed by: ${oneLine(quote.requested_date, "not given")}`,
-    `Estimate shown: ${money(quote.total_low)} to ${money(quote.total_high)}`,
+    quote.source === "form" ? `Sent through the quote request form. No price was shown.` : `Estimate shown: ${money(quote.total_low)} to ${money(quote.total_high)}`,
     ``,
     `Review and approve: ${siteUrl()}/admin/quotes/${quote.id}`,
   ].join("\n");
