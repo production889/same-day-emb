@@ -66,7 +66,8 @@ export function AddStaffForm() {
   const set = (field: keyof typeof values) => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
   return (
     <div className="mt-4 flex flex-col gap-4">
-      <form action={action} className="flex flex-col gap-4">
+      {/* React resets a form after its action, which would show the first role while another is still chosen. */}
+      <form action={action} onReset={(event) => event.preventDefault()} className="flex flex-col gap-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <label className={labelClass}>
             Name
