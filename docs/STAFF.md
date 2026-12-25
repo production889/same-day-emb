@@ -18,6 +18,8 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
 
 - The owner adds people on the **Staff** tab. That gives a private link, shown once, that works once and
   for 7 days. The person chooses their own password there, so nobody else knows it.
+- **Send email**, next to the link, emails it with their username to the address the owner types
+  (`NOTIFY_EMAIL_FROM` through Resend). That address isn't saved. A digitizer's own email is filled in already.
 - **Reset password** makes a new link. The old password works until the link is used; then every device
   they were signed in on is signed out.
 - **Turn off login** signs them out everywhere at once. People are turned off, not deleted.

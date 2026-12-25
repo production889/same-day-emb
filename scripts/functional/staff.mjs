@@ -36,6 +36,25 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const jennyLink = await addPerson("Jenny", "Jenny", "production");
   const jennyRow = await one("SELECT * FROM staff WHERE username = 'jenny'");
   check("the owner can add a person and gets a private link, stored only as a hash", jennyLink !== null && jennyRow?.role === "production" && jennyRow.password_hash === null && !JSON.stringify(jennyRow).includes(jennyLink.split("/").at(-1)));
+  // The owner emails a new link from the same box it is shown in.
+  const samAdded = await (await submit("/admin/staff", "Add person", { name: "Sam Lee", username: "sam", role: "production" })).response.text();
+  const samLink = linkIn(samAdded);
+  const emailForm = (to) => {
+    const fields = formOn(samAdded, "Send email");
+    fields.set("to", to);
+    return fields;
+  };
+  const emailsBefore = standIns.emails.length;
+  await post("/admin/staff", emailForm("not an email"));
+  await visitor.post("/admin/staff", emailForm("sam@example.test"));
+  check("a link isn't emailed to a bad address, or for anyone but the owner", standIns.emails.length === emailsBefore);
+  await post("/admin/staff", emailForm(" Sam@Example.test "));
+  const linkEmail = standIns.emails.at(-1);
+  check("the owner can email someone their link and username", standIns.emails.length === emailsBefore + 1 && linkEmail.to?.[0] === "sam@example.test" && linkEmail.text.includes(`${origin}${samLink}`) && linkEmail.text.includes("Your username is sam."), JSON.stringify(linkEmail));
+  await choose(samLink, "needle and thread");
+  await post("/admin/staff", emailForm("sam@example.test"));
+  check("a used link isn't emailed", standIns.emails.length === emailsBefore + 1);
+  await database.query("DELETE FROM staff WHERE username = 'sam'");
   check("a username can't be used twice, and owner is reserved", (await addPerson("Other", "jenny", "production")) === null && (await addPerson("Other", "owner", "front-office")) === null);
   check("nobody can sign in before choosing a password", (await signIn("jenny", "")).location?.includes("error=wrong"));
   check("a short or mistyped password is refused", (await choose(jennyLink, "short")).location?.includes("error=short") && (await choose(jennyLink, "thread and needle", "thread and noodle")).location?.includes("error=different"));
