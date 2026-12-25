@@ -22,7 +22,7 @@ export function AddressFields({ address }: { address: Address }) {
       </label>
       <label className={`${labelClass} sm:col-span-1`}>
         State
-        <select name="addressState" defaultValue={address.state ?? ""} className="h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-2 text-base text-foreground">
+        <select id="field-addressState" name="addressState" defaultValue={address.state ?? ""} className="h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-2 text-base text-foreground">
           <option value="">–</option>
           {Object.keys(US_STATES).map((code) => (
             <option key={code} value={code}>
@@ -33,7 +33,7 @@ export function AddressFields({ address }: { address: Address }) {
       </label>
       <label className={`${labelClass} sm:col-span-2`}>
         ZIP
-        <Input name="addressZip" inputMode="numeric" maxLength={10} defaultValue={address.postalCode ?? ""} autoComplete="off" className={fieldClass} />
+        <Input id="field-addressZip" name="addressZip" inputMode="numeric" maxLength={10} defaultValue={address.postalCode ?? ""} autoComplete="off" className={fieldClass} />
       </label>
     </div>
   );

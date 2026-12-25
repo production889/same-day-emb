@@ -9,11 +9,8 @@ import {
   DUE_DAY_OPTIONS,
   EMAIL_KIND_LABELS,
   TAX_LABELS,
-  canFinalize,
   formatCents,
   lineCents,
-  problems,
-  totals,
   type InvoiceItem,
 } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
@@ -40,9 +37,13 @@ import {
   voidInvoiceAction,
 } from "../actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
+import { draftFields, fieldId } from "../draft-form";
 import { DeadlineField } from "./deadline-field";
+import { Checklist, DraftEditor, DraftForm, Field, FieldNote, FinalizeButton, LivePreview, ReviewButton, SaveButton, SectionNav } from "./draft-editor";
 import { LineItems } from "./line-items";
+import { TotalsList } from "./totals-list";
 import { AdminShell } from "../../admin-shell";
+import { PageHeader, badgeClass, cardClass, pageClass } from "../../page-ui";
 
 export const metadata: Metadata = { title: "Invoice" };
 export const dynamic = "force-dynamic";
@@ -91,12 +92,12 @@ const TEXT_NOTICES: Record<string, string> = {
   failed: "The text didn't go through. Try again in a minute.",
 };
 
-const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground";
 const areaClass = "min-h-20 w-full rounded-lg border border-line-strong bg-raised/60 px-3.5 py-2.5 text-base text-foreground";
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
-const BLANK_ROWS = 3;
+/** Empty lines under the ones already there. "Add a line" adds more. */
+const BLANK_ROWS = 1;
 
 const invoiceAddress = (invoice: InvoiceRow) => ({
   line1: invoice.customer_address_line1,
@@ -105,8 +106,6 @@ const invoiceAddress = (invoice: InvoiceRow) => ({
   state: invoice.customer_state,
   postalCode: invoice.customer_postal_code,
 });
-const dollars = (cents: number | null | undefined): string => (cents === null || cents === undefined ? "" : (cents / 100).toFixed(2));
-const extra = (items: InvoiceItem[], kind: InvoiceItem["kind"]) => items.find((item) => item.kind === kind)?.unitCents ?? null;
 
 export default async function InvoicePage({
   params,
@@ -125,9 +124,7 @@ export default async function InvoicePage({
   const textingOn = isTwilioConfigured();
 
   const draft = toDraft(invoice);
-  const sum = totals(draft);
-  const open = problems(draft);
-  const blocking = open.filter((problem) => problem.blocking);
+  const fields = draftFields(invoice);
   const isDraft = invoice.status === "draft";
   const fromQuote = invoice.source === "quote";
   const stripeOn = isStripeConfigured() && isBillingOn();
@@ -140,45 +137,57 @@ export default async function InvoicePage({
     invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
+  const others = customers.filter((customer) => customer.id !== invoice.customer_id);
+  const columns = "mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start";
+  /** A draft's checklist, section links and preview follow the form as it is typed. */
+  const layout = (children: React.ReactNode) =>
+    isDraft ? (
+      <DraftEditor saved={draft} fields={fields} customers={Object.fromEntries(others.map(({ id: key, name, email }) => [key, { name, email }]))} stripeOn={stripeOn}>
+        <SectionNav />
+        <div className={columns}>{children}</div>
+      </DraftEditor>
+    ) : (
+      <div className={columns}>{children}</div>
+    );
   const rows: Array<InvoiceItem | null> = isDraft && !fromQuote ? [...goods, ...Array.from({ length: BLANK_ROWS }, () => null)] : goods;
 
   return (
     <AdminShell active="invoices">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
-        ← All invoices
-      </Link>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <h1 className="display-type text-title">Invoice {invoice.number}</h1>
-        <span className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
-          {INVOICE_STATUS_LABELS[invoice.status]}
-        </span>
-        {isDraft && invoice.needs_review ? (
-          <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
-        ) : null}
-      </div>
-      {invoice.status !== "void" ? (
-        <div className="mt-4 flex flex-wrap gap-3">
-          <Link href={`/admin/invoices/${invoice.id}/slip`} className={buttonVariants({ size: "md", variant: "outline" })}>
-            Order slip
-          </Link>
-          <Link href={`/admin/invoices/${invoice.id}/production`} className={buttonVariants({ size: "md", variant: "outline" })}>
-            Production slip
-          </Link>
-        </div>
-      ) : null}
-      <p className="mt-2 text-slate">
+    <div className={pageClass}>
+      <PageHeader
+        title={`Invoice ${invoice.number}`}
+        back={{ href: "/admin/invoices", label: "All invoices" }}
+        badges={
+          <>
+            <span className={`${badgeClass} ${INVOICE_BADGE_CLASSES[invoice.status]}`}>{INVOICE_STATUS_LABELS[invoice.status]}</span>
+            {isDraft && invoice.needs_review ? <span className={`${badgeClass} bg-notice/15 text-notice`}>Needs review</span> : null}
+          </>
+        }
+        action={
+          invoice.status !== "void" ? (
+            <div className="flex flex-wrap gap-3">
+              <Link href={`/admin/invoices/${invoice.id}/slip`} className={buttonVariants({ size: "md", variant: "outline" })}>
+                Order slip
+              </Link>
+              <Link href={`/admin/invoices/${invoice.id}/production`} className={buttonVariants({ size: "md", variant: "outline" })}>
+                Production slip
+              </Link>
+            </div>
+          ) : null
+        }
+      >
         {SOURCE_LABELS[invoice.source]}
         {invoice.email_kind ? ` · read as: ${EMAIL_KIND_LABELS[invoice.email_kind]}` : ""}
+        {` · created ${timestamp(invoice.created_at)}`}
         {invoice.quote_id ? (
           <>
             {" · "}
-            <Link href={`/admin/quotes/${invoice.quote_id}`} className="font-semibold text-lime hover:underline">
+            <Link href={`/admin/quotes/${invoice.quote_id}`} className="font-medium text-foreground underline underline-offset-4">
               Open the quote
             </Link>
           </>
         ) : null}
-      </p>
+      </PageHeader>
       {error && ERRORS[error] ? (
         <p role="alert" className="mt-4 font-semibold text-danger">
           {ERRORS[error]}
@@ -201,13 +210,15 @@ export default async function InvoicePage({
         </p>
       ) : null}
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-        <div className="flex flex-col gap-6">
+      {layout(
+        <>
+        <div className="flex min-w-0 flex-col gap-6">
           {emails.length > 0 ? (
-            <section aria-labelledby="source-heading" className={cardClass}>
-              <h2 id="source-heading" className="text-lg font-semibold">
+            <details open={isDraft && invoice.needs_review} className={cardClass}>
+              <summary className="cursor-pointer text-lg font-semibold">
                 Source email{emails.length > 1 ? "s" : ""}
-              </h2>
+                <span className="ml-2 text-sm font-normal text-slate">{emails[0]?.from_email ?? emails[0]?.from_name ?? ""}</span>
+              </summary>
               <p className="mt-1 text-sm text-slate">
                 Shown as the customer wrote it. A customer saying they paid does not mark anything paid: only Stripe does.
               </p>
@@ -229,7 +240,7 @@ export default async function InvoicePage({
                 ))}
               </ol>
               <EarlierQuotes quotes={earlierQuotes} />
-            </section>
+            </details>
           ) : null}
 
           {invoice.text_phone ? (
@@ -247,151 +258,139 @@ export default async function InvoicePage({
             </section>
           ) : null}
 
-          <section aria-labelledby="details-heading" className={cardClass}>
-            <h2 id="details-heading" className="text-lg font-semibold">
-              {isDraft ? "Invoice details" : "What was invoiced"}
-            </h2>
-            {isDraft ? (
-              <form action={saveInvoiceAction} className="mt-4 flex flex-col gap-6">
-                <input type="hidden" name="id" value={invoice.id} />
+          {isDraft ? (
+            <DraftForm action={saveInvoiceAction}>
+              <input type="hidden" name="id" value={invoice.id} />
 
-                <fieldset className="flex flex-col gap-3">
-                  <legend className="font-semibold">Order details</legend>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className={labelClass}>
-                      Pickup or shipping
-                      <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
-                        <option value="">Choose</option>
-                        <option value="pickup">Pickup</option>
-                        <option value="shipping">Shipping</option>
-                      </select>
-                    </label>
-                    <DeadlineField saved={invoice.deadline} />
-                    <label className={`${labelClass} sm:col-span-2`}>
-                      Decoration details
-                      <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                  </div>
-                </fieldset>
-
-                <fieldset className="flex flex-col gap-3">
-                  <legend className="font-semibold">Customer</legend>
-                  <label className={labelClass}>
-                    Choose a customer
-                    <select name="customerId" defaultValue={invoice.customer_id ?? ""} className={selectClass}>
-                      <option value={invoice.customer_id ?? ""}>{invoice.customer_id ? "Keep the customer below" : "Type a new customer below"}</option>
-                      {invoice.customer_id ? <option value="new">Add a new customer from the details below</option> : null}
-                      {customers
-                        .filter((customer) => customer.id !== invoice.customer_id)
-                        .map((customer) => (
-                          <option key={customer.id} value={customer.id}>
-                            {[customer.name, customer.company, customer.email].filter(Boolean).join(" · ") || "Unnamed customer"}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className={labelClass}>
-                      Name
-                      <Input name="customerName" maxLength={80} defaultValue={invoice.customer_name ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                    <label className={labelClass}>
-                      Company (optional)
-                      <Input name="customerCompany" maxLength={80} defaultValue={invoice.customer_company ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                    <label className={labelClass}>
-                      Email
-                      <Input name="customerEmail" type="email" maxLength={120} defaultValue={invoice.customer_email ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                    <label className={labelClass}>
-                      Phone (optional)
-                      <Input name="customerPhone" maxLength={30} defaultValue={invoice.customer_phone ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                  </div>
-                  <AddressFields address={invoiceAddress(invoice)} />
-                </fieldset>
-
-                <fieldset className="flex flex-col gap-3">
-                  <legend className="font-semibold">Line items</legend>
-                  {fromQuote ? (
-                    <>
-                      <p className="text-sm text-slate">Copied from the approved quote. To change the pricing, change it on the quote, not here.</p>
-                      <ItemTable items={invoice.items} />
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-sm text-slate">Leave a price blank if it isn&apos;t confirmed yet. To remove a line, clear its description, quantity and price.</p>
-                      <LineItems
-                        ssOn={isSsConfigured()}
-                        initial={rows.map((item) => ({
-                          description: item?.description ?? "",
-                          style: item?.style ?? "",
-                          quantity: item ? String(item.quantity) : "",
-                          price: dollars(item?.unitCents),
-                          fromEmail: item?.fromEmail ?? false,
-                        }))}
-                      />
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <label className={labelClass}>
-                          Setup fee
-                          <Input name="setupFee" inputMode="decimal" maxLength={12} defaultValue={dollars(extra(invoice.items, "setup"))} autoComplete="off" className={fieldClass} />
-                        </label>
-                        <label className={labelClass}>
-                          Shipping charge
-                          <Input name="shipping" inputMode="decimal" maxLength={12} defaultValue={dollars(extra(invoice.items, "shipping"))} autoComplete="off" className={fieldClass} />
-                        </label>
-                        <label className={labelClass}>
-                          Discount (amount off)
-                          <Input name="discount" inputMode="decimal" maxLength={12} defaultValue={dollars(extra(invoice.items, "discount"))} autoComplete="off" className={fieldClass} />
-                        </label>
-                      </div>
-                    </>
-                  )}
-                </fieldset>
-
-                <fieldset className="flex flex-col gap-3">
-                  <legend className="font-semibold">Tax and payment terms</legend>
-                  {fromQuote ? (
-                    <p className="text-sm text-slate">Sales tax: {TAX_LABELS["in-quote"]}.</p>
-                  ) : (
-                    <div className="flex flex-col gap-2 text-sm">
-                      <label className="flex items-center gap-2">
-                        <input type="radio" name="taxTreatment" value="none" defaultChecked={invoice.tax_treatment === "none"} /> {TAX_LABELS.none}
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input type="radio" name="taxTreatment" value="added" defaultChecked={invoice.tax_treatment === "added"} /> {TAX_LABELS.added}
-                      </label>
-                      <label className={`${labelClass} max-w-xs`}>
-                        Sales tax amount (only if added)
-                        <Input name="taxAmount" inputMode="decimal" maxLength={12} defaultValue={dollars(invoice.tax_cents)} autoComplete="off" className={fieldClass} />
-                      </label>
-                    </div>
-                  )}
-                  <label className={`${labelClass} max-w-xs`}>
-                    Payment due
-                    <select name="dueDays" defaultValue={invoice.due_days === null ? "" : String(invoice.due_days)} className={selectClass}>
+              <Part id="order" title="Order details">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field name="fulfillment" label="Pickup or shipping">
+                    <select id={fieldId("fulfillment")} name="fulfillment" defaultValue={fields.fulfillment} className={selectClass}>
                       <option value="">Choose</option>
-                      {DUE_DAY_OPTIONS.map((days) => (
-                        <option key={days} value={days}>
-                          {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
-                        </option>
-                      ))}
+                      <option value="pickup">Pickup</option>
+                      <option value="shipping">Shipping</option>
                     </select>
-                  </label>
-                  <label className={labelClass}>
-                    Notes (the customer sees these on the invoice)
-                    <textarea name="notes" maxLength={500} defaultValue={invoice.notes ?? ""} className={areaClass} />
-                  </label>
-                </fieldset>
-
-                <div>
-                  <Button type="submit" size="md">
-                    Save draft
-                  </Button>
-                  <p className="mt-2 text-sm text-slate">Saving sends nothing. The preview updates when you save.</p>
+                  </Field>
+                  <DeadlineField saved={invoice.deadline} />
+                  <Field name="decoration" label="Decoration details" className="sm:col-span-2">
+                    <Input id={fieldId("decoration")} name="decoration" maxLength={200} defaultValue={fields.decoration} autoComplete="off" className={fieldClass} />
+                  </Field>
                 </div>
-              </form>
-            ) : (
+              </Part>
+
+              <Part id="customer" title="Customer">
+                <Field name="customerId" label="Choose a customer">
+                  <select id={fieldId("customerId")} name="customerId" defaultValue={fields.customerId} className={selectClass}>
+                    <option value={fields.customerId}>{invoice.customer_id ? "Keep the customer below" : "Type a new customer below"}</option>
+                    {invoice.customer_id ? <option value="new">Add a new customer from the details below</option> : null}
+                    {others.map((customer) => (
+                      <option key={customer.id} value={customer.id}>
+                        {[customer.name, customer.company, customer.email].filter(Boolean).join(" · ") || "Unnamed customer"}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field name="customerName" label="Name">
+                    <Input id={fieldId("customerName")} name="customerName" maxLength={80} defaultValue={fields.customerName} autoComplete="off" className={fieldClass} />
+                  </Field>
+                  <Field name="customerCompany" label="Company (optional)">
+                    <Input id={fieldId("customerCompany")} name="customerCompany" maxLength={80} defaultValue={fields.customerCompany} autoComplete="off" className={fieldClass} />
+                  </Field>
+                  <Field name="customerEmail" label="Email">
+                    <Input id={fieldId("customerEmail")} name="customerEmail" type="email" maxLength={120} defaultValue={fields.customerEmail} autoComplete="off" className={fieldClass} />
+                  </Field>
+                  <Field name="customerPhone" label="Phone (optional)">
+                    <Input id={fieldId("customerPhone")} name="customerPhone" maxLength={30} defaultValue={fields.customerPhone} autoComplete="off" className={fieldClass} />
+                  </Field>
+                </div>
+                <AddressFields address={invoiceAddress(invoice)} />
+              </Part>
+
+              <Part
+                id="items"
+                title="Line items"
+                help={
+                  fromQuote
+                    ? "Copied from the approved quote. To change the pricing, change it on the quote, not here."
+                    : "Leave a price blank if it isn't confirmed yet. To remove a line, clear its description, quantity and price."
+                }
+              >
+                {fromQuote ? (
+                  <ItemTable items={invoice.items} />
+                ) : (
+                  <>
+                    <LineItems
+                      ssOn={isSsConfigured()}
+                      initial={rows.map((item, index) => ({
+                        description: fields[`desc_${index}`] ?? "",
+                        style: fields[`style_${index}`] ?? "",
+                        quantity: fields[`qty_${index}`] ?? "",
+                        price: fields[`price_${index}`] ?? "",
+                        fromEmail: item?.fromEmail ?? false,
+                      }))}
+                    />
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      {[
+                        { name: "setupFee", label: "Setup fee" },
+                        { name: "shipping", label: "Shipping charge" },
+                        { name: "discount", label: "Discount (amount off)" },
+                      ].map(({ name, label }) => (
+                        <Field key={name} name={name} label={label}>
+                          <Input id={fieldId(name)} name={name} inputMode="decimal" maxLength={12} defaultValue={fields[name] ?? ""} autoComplete="off" className={fieldClass} />
+                        </Field>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </Part>
+
+              <Part id="terms" title="Tax and payment terms">
+                {fromQuote ? (
+                  <p className="text-sm text-slate">Sales tax: {TAX_LABELS["in-quote"]}.</p>
+                ) : (
+                  <>
+                    <fieldset id={fieldId("taxTreatment")} className="flex flex-col gap-3 text-sm">
+                      <legend className="mb-2 text-slate">Sales tax</legend>
+                      {(["none", "added"] as const).map((treatment) => (
+                        <label key={treatment} className="flex items-center gap-3">
+                          <input type="radio" name="taxTreatment" value={treatment} defaultChecked={invoice.tax_treatment === treatment} className="size-4 accent-lime" /> {TAX_LABELS[treatment]}
+                        </label>
+                      ))}
+                      <FieldNote name="taxTreatment" />
+                    </fieldset>
+                    <Field name="taxAmount" label="Sales tax amount (only if added)" className="max-w-xs">
+                      <Input id={fieldId("taxAmount")} name="taxAmount" inputMode="decimal" maxLength={12} defaultValue={fields.taxAmount} autoComplete="off" className={fieldClass} />
+                    </Field>
+                  </>
+                )}
+                <Field name="dueDays" label="Payment due" className="max-w-xs">
+                  <select id={fieldId("dueDays")} name="dueDays" defaultValue={fields.dueDays} className={selectClass}>
+                    <option value="">Choose</option>
+                    {DUE_DAY_OPTIONS.map((days) => (
+                      <option key={days} value={days}>
+                        {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field name="notes" label="Notes (the customer sees these on the invoice)">
+                  <textarea id={fieldId("notes")} name="notes" maxLength={500} defaultValue={fields.notes} className={areaClass} />
+                </Field>
+              </Part>
+
+              <div>
+                <Button type="submit" size="md" variant="outline">
+                  Save draft
+                </Button>
+                <p className="mt-2 text-sm text-slate">Saving sends nothing.</p>
+              </div>
+            </DraftForm>
+          ) : (
+            <section aria-labelledby="details-heading" className={cardClass}>
+              <h2 id="details-heading" className="text-lg font-semibold">
+                What was invoiced
+              </h2>
               <div className="mt-4 flex flex-col gap-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="text-sm">
@@ -426,8 +425,8 @@ export default async function InvoicePage({
                 </p>
                 {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
           <FilesSection
             ownerType="invoice"
@@ -441,83 +440,44 @@ export default async function InvoicePage({
           />
         </div>
 
-        <div className="flex flex-col gap-6">
-          <section aria-labelledby="preview-heading" className={`${cardClass} border-lime`}>
-            <h2 id="preview-heading" className="text-lg font-semibold">
-              Preview
-            </h2>
-            <dl className="mt-4 flex flex-col gap-2 text-sm">
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate">Subtotal</dt>
-                <dd className="font-semibold">{sum.subtotalCents === null ? "A price is missing" : formatCents(sum.subtotalCents)}</dd>
-              </div>
-              {sum.discountCents > 0 ? (
-                <div className="flex justify-between gap-4">
-                  <dt className="text-slate">Discount</dt>
-                  <dd className="font-semibold">−{formatCents(sum.discountCents)}</dd>
+        <div className={`flex min-w-0 flex-col gap-6 ${isDraft ? "xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] xl:overflow-y-auto" : ""}`}>
+          {isDraft ? (
+            <>
+              <section aria-labelledby="preview-heading" className={cardClass}>
+                <LivePreview />
+                <div className="mt-5">
+                  <SaveButton />
                 </div>
-              ) : null}
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate">Sales tax</dt>
-                <dd className="text-right font-semibold">
-                  {invoice.tax_treatment === null
-                    ? "Not chosen"
-                    : invoice.tax_treatment === "added"
-                      ? formatCents(sum.taxCents)
-                      : invoice.tax_treatment === "none"
-                        ? "None on this invoice"
-                        : "As approved on the quote"}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4 border-t border-line pt-2 text-base">
-                <dt className="font-semibold">Total</dt>
-                <dd className="font-semibold">
-                  {invoice.total_cents !== null ? formatCents(invoice.total_cents) : sum.totalCents === null ? "Not known yet" : formatCents(sum.totalCents)}
-                </dd>
-              </div>
-            </dl>
-
-            {isDraft ? (
-              <>
-                {open.length > 0 ? (
-                  <div className="mt-5">
-                    <p className="text-sm font-semibold">{blocking.length > 0 ? "Confirm before finalizing" : "Worth a look"}</p>
-                    <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm">
-                      {open.map((problem) => (
-                        <li key={problem.text} className={problem.blocking ? "text-notice" : "text-slate"}>
-                          {problem.text}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
+                <form action={finalizeInvoiceAction} className="mt-3">
+                  <input type="hidden" name="id" value={invoice.id} />
+                  <FinalizeButton>
+                    Finalizing makes the invoice in Stripe and gives you its payment link. It can&apos;t be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment.
+                    {isStripeTestMode() ? " Stripe is in test mode: no real money moves." : ""}
+                  </FinalizeButton>
+                </form>
+              </section>
+              <section aria-labelledby="checklist-heading" className={cardClass}>
+                <Checklist />
                 {invoice.needs_review ? (
-                  <form action={markReviewedAction} className="mt-5 rounded-xl border border-line p-4">
+                  <form action={markReviewedAction} className="mt-3 border-t border-line pt-4">
                     <input type="hidden" name="id" value={invoice.id} />
-                    <label className="flex items-start gap-2 text-sm">
-                      <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+                    <label className="flex items-start gap-3 text-sm">
+                      <input id={fieldId("review")} type="checkbox" name="confirm" value="yes" className="mt-0.5 size-4 shrink-0 accent-lime" />
                       <span>I checked this draft against the {invoice.source === "text" ? "conversation" : "email"}, and the customer has placed this order.</span>
                     </label>
-                    <Button type="submit" size="md" variant="outline" className="mt-3">
-                      Mark reviewed
-                    </Button>
+                    <ReviewButton />
                   </form>
                 ) : null}
-                <form action={finalizeInvoiceAction} className="mt-5">
-                  <input type="hidden" name="id" value={invoice.id} />
-                  <Button type="submit" size="md" disabled={!canFinalize(draft) || !stripeOn}>
-                    Finalize and get payment link
-                  </Button>
-                  <p className="mt-2 text-sm text-slate">
-                    {stripeOn
-                      ? "Finalizing makes the invoice in Stripe and gives you its payment link. It can't be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment below."
-                      : "Billing is not switched on for this site yet, so invoices can be drafted but not finalized."}
-                    {stripeOn && isStripeTestMode() ? " Stripe is in test mode: no real money moves." : ""}
-                  </p>
-                </form>
-              </>
-            ) : null}
-          </section>
+              </section>
+            </>
+          ) : (
+            <section aria-labelledby="preview-heading" className={cardClass}>
+              <h2 id="preview-heading" className="text-lg font-semibold">
+                Total
+              </h2>
+              <TotalsList draft={draft} finalCents={invoice.total_cents} />
+            </section>
+          )}
 
           {invoice.status === "open" || invoice.status === "paid" ? (
             <section aria-labelledby="copy-heading" className={cardClass}>
@@ -668,26 +628,38 @@ export default async function InvoicePage({
               ) : null}
             </section>
           ) : (
-            <section aria-labelledby="delete-heading" className={cardClass}>
-              <h2 id="delete-heading" className="text-lg font-semibold">
-                Delete draft
-              </h2>
-              <form action={deleteInvoiceAction} className="mt-3">
+            <details className={cardClass}>
+              <summary className="cursor-pointer text-sm font-medium text-slate hover:text-foreground">Delete this draft</summary>
+              <form action={deleteInvoiceAction} className="mt-4">
                 <input type="hidden" name="id" value={invoice.id} />
-                <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+                <label className="flex items-start gap-3 text-sm">
+                  <input type="checkbox" name="confirm" value="yes" className="mt-0.5 size-4 shrink-0" />
                   <span>Delete this unsent draft for good.</span>
                 </label>
                 <Button type="submit" size="md" variant="destructive" className="mt-3">
                   Delete draft
                 </Button>
               </form>
-            </section>
+            </details>
           )}
         </div>
-      </div>
+        </>,
+      )}
     </div>
     </AdminShell>
+  );
+}
+
+/** One part of the draft form, with the id the section links go to. */
+function Part({ id, title, help, children }: { id: string; title: string; help?: string; children: React.ReactNode }) {
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className={`${cardClass} scroll-mt-32 lg:scroll-mt-16`}>
+      <h2 id={`${id}-title`} className="text-lg font-semibold">
+        {title}
+      </h2>
+      {help ? <p className="mt-1 text-sm text-slate">{help}</p> : null}
+      <div className="mt-4 flex flex-col gap-4">{children}</div>
+    </section>
   );
 }
 

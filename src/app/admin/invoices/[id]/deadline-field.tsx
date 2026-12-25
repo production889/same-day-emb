@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 
+import { fieldId } from "../draft-form";
+import { useRefreshOn } from "./draft-editor";
+
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const fieldClass = "h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-3.5 text-base text-foreground [color-scheme:dark]";
 
@@ -13,14 +16,15 @@ export function DeadlineField({ saved }: { saved: string | null }) {
   const words = saved !== null && !ISO_DAY.test(saved) ? saved : null;
   const [day, setDay] = useState(saved !== null && ISO_DAY.test(saved) ? saved : "");
   const value = day !== "" ? day : (words ?? "");
+  useRefreshOn(value);
 
   return (
     <div className="flex flex-col gap-1.5 text-sm text-slate">
-      <label htmlFor="deadline-day">Needed by</label>
+      <label htmlFor={fieldId("deadline")}>Needed by</label>
       {words && day === "" ? <p className="text-foreground">Customer said: &ldquo;{words}&rdquo;. Pick the date you confirmed.</p> : null}
       <div className="flex gap-2">
         <input
-          id="deadline-day"
+          id={fieldId("deadline")}
           type="date"
           value={day}
           onChange={(event) => setDay(event.target.value)}

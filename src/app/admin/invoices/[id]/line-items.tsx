@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { blankLine } from "@/domain/blanks";
 
+import { fieldId } from "../draft-form";
+import { Field, useRefreshOn } from "./draft-editor";
+
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const MAX_ROWS = 40;
 
@@ -55,6 +58,8 @@ export function LineItems({ initial, ssOn }: { initial: Omit<LineRow, "key" | "i
   const nextKey = useRef(initial.length);
   const [rows, setRows] = useState<LineRow[]>(() => initial.map((row, index) => ({ ...row, key: index, image: null })));
 
+  useRefreshOn(rows);
+
   const update = (key: number, field: "description" | "style" | "quantity" | "price", value: string) =>
     setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
 
@@ -71,45 +76,30 @@ export function LineItems({ initial, ssOn }: { initial: Omit<LineRow, "key" | "i
   return (
     <>
       {ssOn ? <BlankPicker onAdd={addBlank} /> : null}
-      <div className="overflow-x-auto">
-        <div className="grid min-w-[40rem] grid-cols-[2.75rem_2fr_1.4fr_0.6fr_0.8fr] gap-2 text-xs font-semibold tracking-wider text-slate uppercase">
-          <span />
-          <span>Description</span>
-          <span>Style</span>
-          <span>Qty</span>
-          <span>Price each</span>
-        </div>
+      {/* Each line is a row of fields where there is room, and a small stack on a phone. */}
+      <ul className="@container flex flex-col divide-y divide-line border-y border-line">
         {rows.map((row, index) => (
-          <div key={row.key} className="mt-2 grid min-w-[40rem] grid-cols-[2.75rem_2fr_1.4fr_0.6fr_0.8fr] items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
-            {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain" /> : <span />}
+          <li key={row.key} className="grid grid-cols-2 items-start gap-3 py-4 @xl:grid-cols-[2fr_1.4fr_5rem_6.5rem]">
             <input type="hidden" name={`from_${index}`} value={row.fromEmail ? "email" : "staff"} />
-            <Input name={`desc_${index}`} aria-label={`Line ${index + 1} description`} maxLength={120} value={row.description} onChange={(event) => update(row.key, "description", event.target.value)} autoComplete="off" className={fieldClass} />
-            <Input
-              name={`style_${index}`}
-              aria-label={`Line ${index + 1} style`}
-              maxLength={80}
-              value={row.style}
-              onChange={(event) => update(row.key, "style", event.target.value)}
-              placeholder={row.fromEmail && !row.style ? "Not confirmed" : ""}
-              autoComplete="off"
-              className={fieldClass}
-            />
-            <Input name={`qty_${index}`} aria-label={`Line ${index + 1} quantity`} inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={fieldClass} />
-            <Input
-              name={`price_${index}`}
-              aria-label={`Line ${index + 1} price each`}
-              inputMode="decimal"
-              maxLength={12}
-              value={row.price}
-              onChange={(event) => update(row.key, "price", event.target.value)}
-              placeholder={row.image ? "Type price" : row.description && row.price === "" ? "Not set" : ""}
-              autoComplete="off"
-              className={fieldClass}
-            />
-          </div>
+            <Field name={`desc_${index}`} label="Description" className="col-span-2 @xl:col-span-1">
+              <span className="flex gap-2">
+                {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
+                {row.image ? <img src={row.image} alt="" className="size-11 shrink-0 rounded-md bg-white object-contain" /> : null}
+                <Input id={fieldId(`desc_${index}`)} name={`desc_${index}`} aria-label={`Line ${index + 1} description`} maxLength={120} value={row.description} onChange={(event) => update(row.key, "description", event.target.value)} autoComplete="off" className={fieldClass} />
+              </span>
+            </Field>
+            <Field name={`style_${index}`} label="Style" className="col-span-2 @xl:col-span-1">
+              <Input id={fieldId(`style_${index}`)} name={`style_${index}`} aria-label={`Line ${index + 1} style`} maxLength={80} value={row.style} onChange={(event) => update(row.key, "style", event.target.value)} autoComplete="off" className={fieldClass} />
+            </Field>
+            <Field name={`qty_${index}`} label="Quantity">
+              <Input id={fieldId(`qty_${index}`)} name={`qty_${index}`} aria-label={`Line ${index + 1} quantity`} inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={fieldClass} />
+            </Field>
+            <Field name={`price_${index}`} label="Price each">
+              <Input id={fieldId(`price_${index}`)} name={`price_${index}`} aria-label={`Line ${index + 1} price each`} inputMode="decimal" maxLength={12} value={row.price} onChange={(event) => update(row.key, "price", event.target.value)} autoComplete="off" className={fieldClass} />
+            </Field>
+          </li>
         ))}
-      </div>
+      </ul>
       {rows.length < MAX_ROWS ? (
         <Button type="button" size="md" variant="outline" className="self-start" onClick={addRow}>
           Add a line

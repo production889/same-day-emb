@@ -92,10 +92,16 @@ export function totals(draft: Pick<InvoiceDraft, "items" | "taxTreatment" | "tax
   return { subtotalCents: subtotal, discountCents: discount, taxCents: tax, totalCents: subtotal === null ? null : subtotal - discount + tax };
 }
 
+/** What on the draft a problem is about, so the page can link to it. */
+export type ProblemField = "customerName" | "customerEmail" | "items" | "quantity" | "price" | "style" | "fulfillment" | "deadline" | "tax" | "taxAmount" | "dueDays" | "review";
+
 export interface Problem {
   /** Blocking problems stop finalization. Notes are for staff to read. */
   blocking: boolean;
   text: string;
+  field: ProblemField;
+  /** Which of the draft's items, for a quantity, price or style. */
+  item?: number;
 }
 
 function itemName(item: InvoiceItem): string {
@@ -105,24 +111,25 @@ function itemName(item: InvoiceItem): string {
 /** Everything staff must confirm before this draft can be finalized, plus notes worth reading. */
 export function problems(draft: InvoiceDraft): Problem[] {
   const list: Problem[] = [];
-  const block = (text: string) => list.push({ blocking: true, text });
-  const note = (text: string) => list.push({ blocking: false, text });
+  const block = (field: ProblemField, text: string, item?: number) => list.push({ blocking: true, text, field, item });
+  const note = (field: ProblemField, text: string, item?: number) => list.push({ blocking: false, text, field, item });
 
-  if (!draft.customerName) block("Add the customer's name.");
+  if (!draft.customerName) block("customerName", "Add the customer's name.");
   const goods = draft.items.filter((item) => item.kind === "item");
-  if (goods.length === 0) block("Add at least one line item.");
-  for (const item of draft.items) {
-    if (item.kind !== "discount" && item.quantity <= 0) block(`Enter a quantity for "${item.description}".`);
-    if (item.unitCents === null) block(`Confirm the price for ${itemName(item)}. No price was given, and one is never guessed.`);
-    else if (item.kind === "item" && item.unitCents <= 0) block(`The price for ${itemName(item)} must be above zero.`);
-    if (item.kind === "item" && item.fromEmail && !item.style) block(`Confirm the style for ${itemName(item)}. The email did not say which one.`);
+  if (goods.length === 0) block("items", "Add at least one line item.");
+  for (const [index, item] of draft.items.entries()) {
+    if (item.kind !== "discount" && item.quantity <= 0) block("quantity", `Enter a quantity for "${item.description}".`, index);
+    if (item.unitCents === null) block("price", `Confirm the price for ${itemName(item)}. No price was given, and one is never guessed.`, index);
+    else if (item.kind === "item" && item.unitCents <= 0) block("price", `The price for ${itemName(item)} must be above zero.`, index);
+    if (item.kind === "item" && item.fromEmail && !item.style) block("style", `Confirm the style for ${itemName(item)}. The email did not say which one.`, index);
   }
-  if (draft.fulfillment === null) block("Choose pickup or shipping.");
-  if (draft.taxTreatment === null) block("Choose how sales tax is handled on this invoice.");
-  if (draft.taxTreatment === "added" && (draft.taxCents === null || draft.taxCents <= 0)) block("Enter the sales tax amount, or choose no sales tax.");
-  if (draft.dueDays === null) block("Choose when payment is due.");
+  if (draft.fulfillment === null) block("fulfillment", "Choose pickup or shipping.");
+  if (draft.taxTreatment === null) block("tax", "Choose how sales tax is handled on this invoice.");
+  if (draft.taxTreatment === "added" && (draft.taxCents === null || draft.taxCents <= 0)) block("taxAmount", "Enter the sales tax amount, or choose no sales tax.");
+  if (draft.dueDays === null) block("dueDays", "Choose when payment is due.");
   if (draft.needsReview) {
     block(
+      "review",
       draft.source === "text"
         ? "This draft was read from a text conversation. Check the items, quantities and prices against it and mark it reviewed."
         : draft.emailKind === "quote-request" || draft.emailKind === "other" || draft.emailKind === "follow-up"
@@ -131,13 +138,15 @@ export function problems(draft: InvoiceDraft): Problem[] {
     );
   }
   const sum = totals(draft);
-  if (sum.totalCents !== null && sum.totalCents <= 0) block("The total must be above zero.");
+  if (sum.totalCents !== null && sum.totalCents <= 0) block("items", "The total must be above zero.");
   if (draft.source === "text") {
-    for (const item of goods) if (!item.style) note(`No style was given for ${itemName(item)}. Add it if we are supplying the garment.`);
-    if (!draft.deadline) note("The conversation gave no deadline. Confirm one with the customer if it matters.");
+    for (const [index, item] of draft.items.entries()) {
+      if (item.kind === "item" && !item.style) note("style", `No style was given for ${itemName(item)}. Add it if we are supplying the garment.`, index);
+    }
+    if (!draft.deadline) note("deadline", "The conversation gave no deadline. Confirm one with the customer if it matters.");
   }
-  if (draft.source === "email" && !draft.deadline) note("The email gave no deadline. Confirm one with the customer if it matters.");
-  if (!draft.customerEmail) note("No email address on file, so Stripe cannot email this invoice. You can still copy the payment link.");
+  if (draft.source === "email" && !draft.deadline) note("deadline", "The email gave no deadline. Confirm one with the customer if it matters.");
+  if (!draft.customerEmail) note("customerEmail", "No email address on file, so Stripe cannot email this invoice. You can still copy the payment link.");
   return list;
 }
 
