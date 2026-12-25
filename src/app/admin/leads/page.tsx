@@ -53,9 +53,12 @@ const addressLine = (lead: LeadRow) => `${lead.street}, ${lead.city} ${lead.zip}
 /** Buttons for one lead. Each calls moveLeadAction with the lead and the new status. */
 function MoveButtons({ lead }: { lead: LeadRow }) {
   const moves: Array<{ to: "picked" | "skipped" | "do_not_mail"; label: string }> = [];
-  if (lead.status === "new" || lead.status === "skipped" || lead.status === "failed") moves.push({ to: "picked", label: "Pick" });
+  if (!lead.address_suppressed && (lead.status === "new" || lead.status === "skipped" || lead.status === "failed")) moves.push({ to: "picked", label: "Pick" });
   if (lead.status === "new" || lead.status === "failed") moves.push({ to: "skipped", label: "Skip" });
-  if (lead.status !== "mailed" && lead.status !== "do_not_mail" && !(lead.status === "approved" && lead.send_mode !== null)) moves.push({ to: "do_not_mail", label: "Do not mail" });
+  // Do not mail blocks the whole street address, so it is offered on sent leads too (for a business that asks
+  // for no more mail), until the address is on the list.
+  if (lead.status !== "do_not_mail" && !lead.address_suppressed) moves.push({ to: "do_not_mail", label: "Do not mail" });
+  if (lead.address_suppressed && lead.status !== "do_not_mail") return <p className="text-sm font-semibold text-danger">Address on Do not mail list</p>;
   return (
     <div className="flex flex-wrap gap-2">
       {moves.map((move) => (

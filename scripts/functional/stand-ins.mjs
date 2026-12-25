@@ -345,7 +345,16 @@ export async function startStandIns() {
         // Lob address check. Like Lob's test mode it gives no verdict, except for streets marked UNDELIVERABLE.
         const input = JSON.parse(body);
         lobVerifications.push(input);
-        response.end(JSON.stringify({ deliverability: /UNDELIVERABLE/i.test(input.primary_line ?? "") ? "undeliverable" : "", primary_line: "", secondary_line: "", components: {} }));
+        const answer = () => response.end(JSON.stringify({ deliverability: /UNDELIVERABLE/i.test(input.primary_line ?? "") ? "undeliverable" : "", primary_line: "", secondary_line: "", components: {} }));
+        // With holdLobVerify set, the answer waits until a test clears it, to act in the middle of a send.
+        if (!settings.holdLobVerify) answer();
+        else {
+          const waiting = setInterval(() => {
+            if (settings.holdLobVerify) return;
+            clearInterval(waiting);
+            answer();
+          }, 20);
+        }
       } else if (request.method === "POST" && url.startsWith("/v1/postcards")) {
         if (request.headers.authorization !== `Basic ${Buffer.from("test_functionalstandin0000:").toString("base64")}`) {
           response.statusCode = 401;

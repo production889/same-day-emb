@@ -26,6 +26,7 @@ import {
   recordReport,
   recordSendFailed,
   recordSendUnsure,
+  stopIfSuppressed,
   recordSent,
   sendTotals,
   type FbnSettings,
@@ -112,7 +113,7 @@ export async function runFbnLeads(trigger: "schedule" | "owner"): Promise<RunRes
         for (const sorted of await sortFilings(report.filings)) {
           const key = addressKey(sorted.filing.street, sorted.filing.zip);
           const taken = sorted.status === "picked" && (await isAddressTaken(key));
-          const added = await insertLead({
+          const stored = await insertLead({
             filing: sorted.filing,
             messageId: email.messageId,
             addressKey: key,
@@ -121,9 +122,9 @@ export async function runFbnLeads(trigger: "schedule" | "owner"): Promise<RunRes
             reason: taken ? "a postcard already went to this address" : sorted.reason,
             decidedBy: taken ? "rules" : sorted.decidedBy,
           });
-          if (added) {
+          if (stored.added) {
             result.added += 1;
-            if (sorted.status === "picked" && !taken) result.picked += 1;
+            if (sorted.status === "picked" && !taken && !stored.doNotMail) result.picked += 1;
           }
         }
         await recordReport({
@@ -141,7 +142,8 @@ export async function runFbnLeads(trigger: "schedule" | "owner"): Promise<RunRes
       if (reports.length === 0) result.note = "No new county report was found in the mailbox.";
     } catch (error) {
       console.error("FBN leads run failed:", error instanceof Error ? error.message : "unknown error");
-      result.note = "The run failed while reading the mailbox. See the server log.";
+      // Nothing about the failing report is recorded, so the next run reads it again from the start.
+      result.note = "The run failed and stopped. See the server log.";
     }
   }
 
@@ -158,6 +160,8 @@ export interface SendResult {
   failed: number;
   unsure: number;
   skipped: number;
+  /** Approved leads not sent because their address is on the Do not mail list. */
+  blocked: number;
   /** Approved leads left waiting because a cap was reached. */
   waiting: number;
   stoppedBy: "daily" | "monthly" | null;
@@ -165,12 +169,15 @@ export interface SendResult {
 }
 
 export function sentSummary(result: SendResult): string {
-  if (result.problem) return result.problem;
+  const handled = result.sent + result.failed + result.unsure + result.skipped + result.blocked;
+  if (result.problem && handled === 0) return result.problem;
   const parts = [`${result.sent} postcard(s) sent${result.mode === "test" ? " in TEST mode (nothing is printed or mailed)" : ""}`];
   if (result.failed) parts.push(`${result.failed} failed`);
   if (result.unsure) parts.push(`${result.unsure} not confirmed by Lob yet (will be retried safely)`);
   if (result.skipped) parts.push(`${result.skipped} skipped because that address already got one`);
+  if (result.blocked) parts.push(`${result.blocked} not sent because the address is on the Do not mail list`);
   if (result.stoppedBy) parts.push(`stopped at the ${result.stoppedBy === "daily" ? "daily postcard" : "monthly spend"} cap with ${result.waiting} still waiting`);
+  if (result.problem) parts.push(result.problem);
   return parts.join(", ");
 }
 
@@ -184,7 +191,7 @@ function recipient(lead: LeadRow): LobRecipient {
 /** Sends every approved lead that fits under the caps. Every send is claimed first, so nothing goes twice. */
 export async function sendApproved(): Promise<SendResult> {
   const mode = lobMode();
-  const result: SendResult = { mode, sent: 0, failed: 0, unsure: 0, skipped: 0, waiting: 0, stoppedBy: null, problem: null };
+  const result: SendResult = { mode, sent: 0, failed: 0, unsure: 0, skipped: 0, blocked: 0, waiting: 0, stoppedBy: null, problem: null };
   if (mode === null) {
     result.problem = "Nothing was sent: LOB_API_KEY is not set.";
     return result;
@@ -219,15 +226,41 @@ export async function sendApproved(): Promise<SendResult> {
   };
 
   for (const lead of waiting.slice(0, room.allowed)) {
-    const claim = await claimForSend(lead.file_number, mode);
+    // Fails closed: if the Do not mail list cannot be checked, nothing more is sent in this batch.
+    let claim: Awaited<ReturnType<typeof claimForSend>>;
+    try {
+      claim = await claimForSend(lead.file_number, mode);
+    } catch (error) {
+      console.error("FBN send stopped at the claim:", error instanceof Error ? error.message : "unknown error");
+      result.problem = "Sending stopped: the Do not mail list could not be checked. Nothing more was sent.";
+      break;
+    }
     if (claim === "address-taken") result.skipped += 1;
+    if (claim === "suppressed") result.blocked += 1;
     if (claim !== "claimed") continue;
     const to = recipient(lead);
+    const earlierAttempt = lead.send_mode !== null;
     try {
       const checked = await verifyUsAddress(to);
       if (checked.deliverability === "undeliverable") {
         await recordSendFailed(lead.file_number, "Lob's address check says this address is undeliverable.");
         result.failed += 1;
+        continue;
+      }
+      // The last check, right before Lob is asked for the card: the owner may have marked the address
+      // Do not mail while the claim and the address check ran.
+      let stopped: boolean;
+      try {
+        stopped = await stopIfSuppressed(lead, earlierAttempt);
+      } catch (error) {
+        console.error("FBN send stopped at the last check:", error instanceof Error ? error.message : "unknown error");
+        await recordSendUnsure(lead.file_number, "The Do not mail list could not be checked, so nothing was sent. It is checked again before any retry.").catch(() => {});
+        result.unsure += 1;
+        result.problem = "Sending stopped: the Do not mail list could not be checked. Nothing more was sent.";
+        break;
+      }
+      if (stopped) {
+        result.blocked += 1;
         continue;
       }
       const postcard = await createPostcard({

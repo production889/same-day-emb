@@ -77,6 +77,31 @@ describe("addressKey", () => {
     expect(addressKey("1 MAIN ST #1", "92335")).not.toBe(addressKey("1 MAIN ST #2", "92335"));
     expect(addressKey("1 MAIN ST", "92335")).not.toBe(addressKey("1 MAIN ST", "92336"));
   });
+  // The Do not mail list is keyed on addressKey, so these say which later filings an opt-out blocks.
+  it("blocks the same address whatever its case, punctuation, spacing, suffix, direction or unit word", () => {
+    const optedOut = addressKey("4821 North Example Avenue, Suite 12", "92399");
+    for (const later of ["4821 N EXAMPLE AVE STE 12", "4821  n.  example   ave.  # 12", "4821 NORTH EXAMPLE AV UNIT 12", "4821 N Example Avenue Apt 12"]) {
+      expect(addressKey(later, "92399-0001")).toBe(optedOut);
+    }
+    expect(addressKey("77 SAMPLE ROAD", "92398")).toBe(addressKey("77 Sample Rd.", "92398"));
+  });
+  it("handles odd characters in a street without crashing or matching a different street", () => {
+    expect(addressKey("9 PLACEHOLDER\uFFFDS WAY", "92397")).toBe(addressKey("9 PLACEHOLDER'S WAY", "92397"));
+    expect(addressKey("9 PLACEHOLDER\u0000 WAY", "92397")).toBe(addressKey("9 PLACEHOLDER WAY", "92397"));
+    expect(addressKey("9 PLACEHOLDER WAY", "92397")).not.toBe(addressKey("19 PLACEHOLDER WAY", "92397"));
+  });
+  it("never lets an opt-out at one unit block a neighbour in another unit", () => {
+    expect(addressKey("500 FICTION BLVD #A", "92396")).not.toBe(addressKey("500 FICTION BLVD #B", "92396"));
+    expect(addressKey("500 FICTION BLVD SUITE 100", "92396")).not.toBe(addressKey("500 FICTION BLVD SUITE 1000", "92396"));
+  });
+  it("known limit: a street with no unit and the same street with a unit are different addresses", () => {
+    expect(addressKey("500 FICTION BLVD", "92396")).not.toBe(addressKey("500 FICTION BLVD #A", "92396"));
+  });
+  it("known limit: spelled-out numbers, unmapped unit words and typos are not matched", () => {
+    expect(addressKey("10 FIRST ST", "92395")).not.toBe(addressKey("10 1ST ST", "92395"));
+    expect(addressKey("10 MAIN ST BLDG 2", "92395")).not.toBe(addressKey("10 MAIN ST #2", "92395"));
+    expect(addressKey("10 MIAN ST", "92395")).not.toBe(addressKey("10 MAIN ST", "92395"));
+  });
 });
 
 describe("firstNameFromCountyName", () => {

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireOwner } from "@/server/auth";
-import { approveDay, getFbnSettings, saveFbnSettings, setLeadStatusByOwner } from "@/server/fbn-db";
+import { approveDay, getFbnSettings, markDoNotMail, saveFbnSettings, setLeadStatusByOwner } from "@/server/fbn-db";
 import { runFbnLeads, sendApproved, sentSummary } from "@/server/fbn-leads";
 
 const PAGE = "/admin/leads";
@@ -12,6 +12,16 @@ const FILE_NUMBER = z.string().regex(/^[A-Z0-9-]{4,40}$/);
 
 function back(message: string, kind: "ok" | "problem" = "ok"): never {
   redirect(`${PAGE}?${new URLSearchParams({ [kind]: message.slice(0, 400) })}`);
+}
+
+/** Sends the approved leads. If the leads or the Do not mail list cannot be read, nothing is sent and the owner is told. */
+async function sendOrStop(): Promise<Awaited<ReturnType<typeof sendApproved>>> {
+  try {
+    return await sendApproved();
+  } catch (error) {
+    console.error("FBN send stopped:", error instanceof Error ? error.message : "unknown error");
+    back("Nothing was sent: the leads or the Do not mail list could not be read. See the server log.", "problem");
+  }
 }
 
 /** Checks the mailbox for the county report now. Sends nothing unless Auto-send is on. */
@@ -38,14 +48,14 @@ export async function approveAndSendAction(formData: FormData): Promise<void> {
     .map((value) => FILE_NUMBER.safeParse(value))
     .flatMap((parsed) => (parsed.success ? [parsed.data] : []));
   const approved = await approveDay(day.data, files);
-  const result = await sendApproved();
+  const result = await sendOrStop();
   back(`${approved} approved. ${sentSummary(result)}.`, result.problem ? "problem" : "ok");
 }
 
 /** Sends approved leads still waiting (after a cap, or a send Lob did not confirm). */
 export async function sendWaitingAction(): Promise<void> {
   await requireOwner();
-  const result = await sendApproved();
+  const result = await sendOrStop();
   back(`${sentSummary(result)}.`, result.problem ? "problem" : "ok");
 }
 
@@ -56,8 +66,18 @@ export async function moveLeadAction(fileNumber: unknown, status: unknown): Prom
   await requireOwner();
   const parsed = moveSchema.safeParse([fileNumber, status]);
   if (!parsed.success) back("That change could not be read.", "problem");
-  const changed = await setLeadStatusByOwner(parsed.data[0], parsed.data[1]);
-  back(changed ? `${parsed.data[0]} updated.` : `${parsed.data[0]} can no longer be changed.`, changed ? "ok" : "problem");
+  const [file, to] = parsed.data;
+  if (to === "do_not_mail") {
+    const result = await markDoNotMail(file);
+    if (!result.changed) back(`${file} is already on the Do not mail list, or can no longer be changed.`, "problem");
+    const parts = [`${file}: its address is on the Do not mail list for good`];
+    if (result.alsoBlocked > 0) parts.push(`${result.alsoBlocked} other filing(s) at the same address were marked Do not mail too`);
+    if (result.mailed > 0) parts.push("a postcard already went to this address earlier");
+    if (result.inFlight > 0) parts.push("a postcard to this address is being sent or was not confirmed by Lob. Check the Lob dashboard and cancel it there if it is listed");
+    back(`${parts.join(". ")}.`, result.inFlight > 0 ? "problem" : "ok");
+  }
+  const changed = await setLeadStatusByOwner(file, to);
+  back(changed ? `${file} updated.` : `${file} can no longer be changed.`, changed ? "ok" : "problem");
 }
 
 const optional = (max: number) =>

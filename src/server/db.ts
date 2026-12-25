@@ -432,6 +432,24 @@ CREATE INDEX IF NOT EXISTS fbn_leads_recording ON fbn_leads (recording_date DESC
 CREATE INDEX IF NOT EXISTS fbn_leads_address ON fbn_leads (address_key);
 -- Never two postcards to one street address in the same mode, however many filings share it.
 CREATE UNIQUE INDEX IF NOT EXISTS fbn_leads_one_send_per_address ON fbn_leads (address_key, send_mode) WHERE send_mode IS NOT NULL;
+-- Street addresses the owner said never to mail, by the same address_key as fbn_leads (street normalized,
+-- 5-digit ZIP). It holds for test and live mode alike, and nothing in the app removes a row: a later filing
+-- at the same address is stored as do_not_mail and can never be claimed for a postcard.
+CREATE TABLE IF NOT EXISTS fbn_suppressions (
+  address_key TEXT PRIMARY KEY,
+  source_file_number TEXT,
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Backfill, safe to run on every start: a filing marked Do not mail before fbn_suppressions existed blocks
+-- its address too, and every lead at a blocked address that was never handed to Lob is marked do_not_mail.
+INSERT INTO fbn_suppressions (address_key, source_file_number, reason)
+  SELECT DISTINCT ON (address_key) address_key, file_number, 'marked Do not mail by the owner'
+  FROM fbn_leads WHERE status = 'do_not_mail' ORDER BY address_key, updated_at, file_number
+  ON CONFLICT (address_key) DO NOTHING;
+UPDATE fbn_leads SET status = 'do_not_mail', reason = 'same address as a filing marked Do not mail', decided_by = 'owner', updated_at = now()
+  WHERE address_key IN (SELECT address_key FROM fbn_suppressions)
+    AND (status IN ('new', 'picked', 'skipped') OR (status IN ('failed', 'approved') AND send_mode IS NULL));
 -- One row of settings. Auto-send is off until the owner turns it on.
 CREATE TABLE IF NOT EXISTS fbn_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
