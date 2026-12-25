@@ -7,6 +7,7 @@
  */
 
 import { parseCsv } from "./customer-import";
+import { businessToday } from "./pricing";
 
 export const VIDEO_STATUSES = ["not-started", "filming", "editing", "scheduled", "posted"] as const;
 export type VideoStatus = (typeof VIDEO_STATUSES)[number];
@@ -32,6 +33,10 @@ export interface VideoDetails {
   /** The month it is planned for, as "2026-12". Null for older posts kept without one. */
   month: string | null;
   postedOn: string | null;
+  /** The day it should be posted by. */
+  due: string | null;
+  /** Who does the next step. Anyone, with a login or not. */
+  assignedTo: string | null;
   styles: string[];
   people: string[];
   platforms: string[];
@@ -51,6 +56,31 @@ export const monthOf = (video: Pick<VideoDetails, "month" | "postedOn">): string
 export function monthLabel(month: string | null): string {
   if (month === null) return "Older posts";
   return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
+}
+
+/** Past its due date and still not posted. The due date itself is not late. */
+export const isLate = (video: Pick<VideoDetails, "status" | "due">, today: string): boolean => video.due !== null && video.due < today && video.status !== "posted";
+
+/** Soonest due first, then the ones without a date in the order they came. */
+export const byDue = <T extends Pick<VideoDetails, "due">>(videos: T[]): T[] => [...videos].sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"));
+
+/**
+ * "12 days in this stage", counted on the shop's calendar. When it was already in the stage before anyone
+ * recorded it, only the least it can be is known: "12+ days". Null when there is nothing true to say yet.
+ */
+export function timeInStage(video: { status: VideoStatus; stageSince: string; stageExact: boolean }, now: Date = new Date()): string | null {
+  if (video.status === "posted") return null;
+  const day = (date: Date) => Date.parse(`${businessToday(date)}T00:00:00Z`);
+  const days = Math.max(0, Math.round((day(now) - day(new Date(video.stageSince))) / 86_400_000));
+  if (days === 0) return video.stageExact ? "In this stage since today" : null;
+  return `${days}${video.stageExact ? "" : "+"} ${days === 1 && video.stageExact ? "day" : "days"} in this stage`;
+}
+
+/** The name as it is already written, so "juliet" and "Juliet" stay one person. Null when empty. */
+export function sameName(typed: string, known: string[]): string | null {
+  const name = clean(typed).slice(0, 60);
+  // A dash would be read as "nobody" by the board's filter.
+  return name.replace(/-/g, "") === "" ? null : (known.find((other) => other.toLowerCase() === name.toLowerCase()) ?? name);
 }
 
 export type StatusCounts = Record<VideoStatus, number>;
@@ -183,6 +213,8 @@ export function readPlanner(csv: string): SheetPlan | null {
       status: status ?? "not-started",
       month,
       postedOn: status === "posted" ? postedOn : null,
+      due: null,
+      assignedTo: null,
       styles: splitList(cell("style")),
       people: splitList(cell("people")).map(personName),
       platforms: splitList(splitList(cell("platforms")).map((platform) => SHEET_PLATFORMS[platform.toLowerCase()] ?? platform).join(",")),

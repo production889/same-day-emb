@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { MAX_CAPTION, MAX_TITLE, VIDEO_STATUSES, isMonth, readPlanner, splitList, webLink, type VideoDetails } from "@/domain/marketing";
+import { MAX_CAPTION, MAX_TITLE, VIDEO_STATUSES, isMonth, readPlanner, sameName, splitList, webLink, type VideoDetails } from "@/domain/marketing";
 import { requireMarketing } from "@/server/auth";
-import { addVideo, deleteVideo, importVideos, moveVideo, saveVideo } from "@/server/marketing-db";
+import { addVideo, assignableNames, deleteVideo, importVideos, moveVideo, saveVideo } from "@/server/marketing-db";
 
 const BOARD = "/admin/marketing";
 const MAX_SHEET_BYTES = 2 * 1024 * 1024;
@@ -25,7 +25,7 @@ export interface VideoFormState {
   error: string | null;
 }
 
-function readForm(formData: FormData): VideoDetails | { error: string } {
+async function readForm(formData: FormData): Promise<VideoDetails | { error: string }> {
   const title = text(formData, "title").replace(/\s+/g, " ").slice(0, MAX_TITLE);
   if (title === "") return { error: "Give the video a name." };
   const status = z.enum(VIDEO_STATUSES).safeParse(formData.get("status"));
@@ -39,6 +39,9 @@ function readForm(formData: FormData): VideoDetails | { error: string } {
   const postedOn = z.iso.date().safeParse(typedDate);
   if (typedDate !== "" && !postedOn.success) return { error: "That date posted doesn't look right." };
   if (typedDate !== "" && status.data !== "posted") return { error: "A date posted needs the status Posted. Change the status, or clear the date." };
+  const typedDue = text(formData, "due");
+  const due = z.iso.date().safeParse(typedDue);
+  if (typedDue !== "" && !due.success) return { error: "That due date doesn't look right." };
   const several = (name: string) => splitList(formData.getAll(name).join(","));
   return {
     title,
@@ -46,6 +49,8 @@ function readForm(formData: FormData): VideoDetails | { error: string } {
     status: status.data,
     month: month || null,
     postedOn: postedOn.success ? postedOn.data : null,
+    due: due.success ? due.data : null,
+    assignedTo: sameName(text(formData, "assignedTo"), await assignableNames()),
     styles: several("styles"),
     people: several("people"),
     platforms: several("platforms"),
@@ -57,7 +62,7 @@ function readForm(formData: FormData): VideoDetails | { error: string } {
 /** Adds a video, or saves the one the form names. */
 export async function saveVideoAction(_previous: VideoFormState, formData: FormData): Promise<VideoFormState> {
   await requireMarketing();
-  const video = readForm(formData);
+  const video = await readForm(formData);
   if ("error" in video) return video;
   if (formData.get("id") === null) {
     await addVideo(video);

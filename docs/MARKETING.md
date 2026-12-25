@@ -9,6 +9,13 @@ checks who is asking), `src/app/admin/marketing` (pages). Functional checks: `sc
 - The board shows one month at a time, starting on the current one. The button on a card moves it to the next stage.
   Open the video to set any stage or change its details.
 - Moving a video to Posted fills in today's date. Moving it back clears the date.
+- **Due date** is the day a video should be posted by. Setting it also sets the planned month. From the day after,
+  a video that isn't posted is marked late, and the "late" count at the top opens every late one from any month.
+  In each stage, the soonest due come first.
+- **Assigned to** is who does the next step. It is a name, not a login, so it can be anyone. It suggests people with
+  a shop or marketing login. Nobody is notified.
+- **Time in stage** counts days since the video entered its stage. Imported videos, and ones from before this was
+  recorded, show a minimum ("3+ days") until they move.
 - A posted video with a date counts in the month it went out. Any other video counts in its planned month, and
   one with no month is under Older posts. This is how the sheet counted.
 - The owner, the front office and **Marketing** logins can all add, change and delete videos. A Marketing login

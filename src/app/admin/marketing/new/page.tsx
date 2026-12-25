@@ -5,6 +5,8 @@ import { isMonth } from "@/domain/marketing";
 import { businessToday } from "@/domain/pricing";
 import { requireMarketing } from "@/server/auth";
 
+import { assignableNames } from "@/server/marketing-db";
+
 import { AdminShell } from "../../admin-shell";
 import { VideoForm } from "../video-form";
 
@@ -25,7 +27,8 @@ export default async function NewVideoPage({ searchParams }: { searchParams: Pro
         <VideoForm
           id={null}
           today={today}
-          video={{ title: "", link: null, status: "not-started", month: month && isMonth(month) ? month : today.slice(0, 7), postedOn: null, styles: [], people: [], platforms: [], caption: null, onScreen: null }}
+          names={await assignableNames()}
+          video={{ title: "", link: null, status: "not-started", month: month && isMonth(month) ? month : today.slice(0, 7), postedOn: null, due: null, assignedTo: null, styles: [], people: [], platforms: [], caption: null, onScreen: null }}
         />
       </div>
     </AdminShell>
