@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { byMonth, monthLabel, monthOf, nextStatus, onlyNew, readPlanner, sheetDate, splitList, webLink } from "./marketing";
+import { byDue, byMonth, isLate, monthLabel, monthOf, nextStatus, onlyNew, readPlanner, sameName, sheetDate, splitList, timeInStage, webLink } from "./marketing";
 
 const HEAD = "r,video links,Style,Actors ,Status,Date Posted,Platforms,Bottom captions,on screen captions";
 const plan = (...lines: string[]) => readPlanner([HEAD, ...lines].join("\r\n"));
@@ -20,6 +20,42 @@ describe("months", () => {
     const rows = byMonth([{ status: "filming", month: "2026-12", postedOn: null }, { status: "posted", month: null, postedOn: null }], ["2027-01"]);
     expect(rows.map((row) => [monthLabel(row.month), row.total])).toEqual([["Older posts", 1], ["December 2026", 1], ["January 2027", 0]]);
     expect(rows[1]?.counts.filming).toBe(1);
+  });
+});
+
+describe("due dates", () => {
+  it("make a video late the day after, unless it is posted", () => {
+    expect(isLate({ status: "editing", due: "2026-12-24" }, "2026-12-24")).toBe(false);
+    expect(isLate({ status: "editing", due: "2026-12-24" }, "2026-12-25")).toBe(true);
+    expect(isLate({ status: "posted", due: "2026-12-24" }, "2026-12-25")).toBe(false);
+    expect(isLate({ status: "editing", due: null }, "2026-12-25")).toBe(false);
+  });
+  it("sort soonest first, with undated ones last in their own order", () => {
+    expect(byDue([{ id: 1, due: null }, { id: 2, due: "2027-01-02" }, { id: 3, due: null }, { id: 4, due: "2026-12-30" }]).map((video) => video.id)).toEqual([4, 2, 1, 3]);
+  });
+});
+
+describe("timeInStage", () => {
+  const now = new Date("2026-12-25T20:00:00Z");
+  const say = (stageSince: string, stageExact = true, status: "editing" | "posted" = "editing") => timeInStage({ status, stageSince, stageExact }, now);
+  it("counts days on the shop's calendar", () => {
+    expect(say("2026-12-25T18:00:00Z")).toBe("In this stage since today");
+    // 11 pm the evening before in California.
+    expect(say("2026-12-25T07:00:00Z")).toBe("1 day in this stage");
+    expect(say("2026-12-13T20:00:00Z")).toBe("12 days in this stage");
+  });
+  it("only claims a minimum when the start wasn't recorded, and nothing once posted", () => {
+    expect(say("2026-12-22T20:00:00Z", false)).toBe("3+ days in this stage");
+    expect(say("2026-12-25T18:00:00Z", false)).toBeNull();
+    expect(say("2026-12-13T20:00:00Z", true, "posted")).toBeNull();
+  });
+});
+
+describe("sameName", () => {
+  it("keeps one spelling per person", () => {
+    expect(sameName(" juliet ", ["JR", "Juliet"])).toBe("Juliet");
+    expect(sameName("Ale", ["JR"])).toBe("Ale");
+    expect([sameName(" ", []), sameName("-", [])]).toEqual([null, null]);
   });
 });
 

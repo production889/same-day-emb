@@ -119,10 +119,11 @@ export async function runTaggingChecks({ visitor, jenny, maria, check, page, pos
   check("the tag shows on their page", (await read(jenny, "/admin/inbox")).includes("can we print this?"));
 
   const jennyView = await read(jenny, at("/admin/inbox"));
-  // Next.js names each form action with a long random id, which can contain any digits.
-  const withoutActionIds = (html) => html.replace(/[0-9a-f]{40,}/g, "");
+  // Random ids can contain any digits: form actions and their keys, row ids, and the page's nonce.
+  const withoutIds = (html) => html.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,}|nonce(=|\\*":)\\*"[\w+/=]+/g, "");
+  const price = withoutIds(jennyView).match(/.{0,60}350.{0,60}/)?.[0] ?? "";
   check("production staff see the customer's message, the note and the picture", jennyView.includes("Can you use the image I sent?") && jennyView.includes("Internal note") && jennyView.includes(tagPicture) && (await jenny.get(tagPicture)).status === 200);
-  check("nothing about money reaches their browser", !jennyView.includes("secretquotetoken") && !withoutActionIds(jennyView).includes("350") && jennyView.includes("handled by the front office") && !/\/admin\/(invoices|quotes|customers)/.test(jennyView));
+  check("nothing about money reaches their browser", !jennyView.includes("secretquotetoken") && price === "" && jennyView.includes("handled by the front office") && !/\/admin\/(invoices|quotes|customers)/.test(jennyView), price);
   check("the office still sees it all", officeView.includes("secretquotetoken") && officeView.includes("$350.00"));
   check("a tag opens only that conversation", (await jenny.get(at("/admin/inbox", other))).headers.get("location") === "/admin/inbox" && (await jenny.get(otherPicture)).status === 404 && (await jenny.get(at("/admin/texts"))).headers.get("location") === "/admin/inbox");
   check("opening it counts as seen", (await alerts(jenny)).unread === 0 && /· seen /.test(await read(maria, at("/admin/texts"))));

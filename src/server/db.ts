@@ -519,6 +519,14 @@ CREATE TABLE IF NOT EXISTS marketing_videos (
   caption TEXT,
   on_screen TEXT
 );
+ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS due DATE;
+ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS assigned_to TEXT;
+-- When the video entered its stage. stage_exact is false when it was already there before that was recorded
+-- (imported, or older than these columns): then it has been there at least since stage_since.
+ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_since TIMESTAMPTZ;
+UPDATE marketing_videos SET stage_since = updated_at WHERE stage_since IS NULL;
+ALTER TABLE marketing_videos ALTER COLUMN stage_since SET DEFAULT now();
+ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_exact BOOLEAN NOT NULL DEFAULT false;
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.

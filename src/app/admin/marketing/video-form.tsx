@@ -38,12 +38,15 @@ function Choices({ legend, name, options, chosen, onChange }: { legend: string; 
 }
 
 /** Adds a video, or edits the one with this id. What was typed stays when something needs fixing. */
-export function VideoForm({ id, video, today }: { id: string | null; video: VideoDetails; today: string }) {
+export function VideoForm({ id, video, today, names }: { id: string | null; video: VideoDetails; today: string; names: string[] }) {
   const [state, action, saving] = useActionState(saveVideoAction, { error: null });
-  const [values, setValues] = useState({ ...video, link: video.link ?? "", month: video.month ?? "", postedOn: video.postedOn ?? "", people: video.people.join(", "), caption: video.caption ?? "", onScreen: video.onScreen ?? "" });
-  const set = (field: "title" | "link" | "month" | "postedOn" | "people" | "caption" | "onScreen") => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
+  const [values, setValues] = useState({ ...video, link: video.link ?? "", month: video.month ?? "", postedOn: video.postedOn ?? "", due: video.due ?? "", assignedTo: video.assignedTo ?? "", people: video.people.join(", "), caption: video.caption ?? "", onScreen: video.onScreen ?? "" });
+  const set = (field: "title" | "link" | "month" | "postedOn" | "assignedTo" | "people" | "caption" | "onScreen") => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
   // Marking it posted fills in today, and taking that back clears the date. Either can be changed.
   const setStatus = (status: VideoStatus) => setValues((current) => ({ ...current, status, postedOn: status !== "posted" ? "" : current.status === "posted" ? current.postedOn : today }));
+
+  // The planned month follows the due date, so the video shows under the month it is due. It can still be changed.
+  const setDue = (due: string) => setValues((current) => ({ ...current, due, month: due === "" ? current.month : due.slice(0, 7) }));
 
   return (
     <form action={action} className="mt-6 flex flex-col gap-5">
@@ -62,6 +65,19 @@ export function VideoForm({ id, video, today }: { id: string | null; video: Vide
               </option>
             ))}
           </select>
+        </label>
+        <label className={labelClass}>
+          Assigned to
+          <Input name="assignedTo" list="assignable" maxLength={60} value={values.assignedTo} onChange={set("assignedTo")} autoComplete="off" className={fieldClass} />
+          <datalist id="assignable">
+            {names.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </label>
+        <label className={labelClass}>
+          Due date
+          <Input name="due" type="date" value={values.due} onChange={(event) => setDue(event.target.value)} className={fieldClass} />
         </label>
         <label className={labelClass}>
           Planned month
