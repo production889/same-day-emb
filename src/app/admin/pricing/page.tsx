@@ -23,9 +23,9 @@ export const metadata: Metadata = { title: "Pricing" };
 
 type Sheet = ReadonlyArray<{ minQuantity: number; each: number }>;
 
-const cardClass = "rounded-2xl border border-line bg-charcoal p-6 break-inside-avoid";
+const cardClass = "rounded-xl border border-line bg-charcoal p-5 md:p-6 break-inside-avoid";
 const cellClass = "border-t border-line px-3 py-2 text-right font-semibold tabular-nums whitespace-nowrap";
-const headClass = "px-3 py-2 text-right text-xs font-semibold text-slate whitespace-nowrap";
+const headClass = "px-3 py-2 text-right text-sm print:text-xs font-semibold text-slate whitespace-nowrap";
 
 /** "1", "2–4", "144+": the pieces each step covers. */
 function stepLabel(sheet: Sheet, index: number): string {
@@ -91,11 +91,11 @@ export default async function PricingPage() {
 
   return (
     <AdminShell active="pricing">
-      <div className="mx-auto max-w-6xl px-5 py-12 md:px-8 print:max-w-none print:p-0">
+      <div className="mx-auto max-w-6xl px-5 py-8 md:px-8 lg:py-10 print:max-w-none print:p-0">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="display-type text-title">Pricing</h1>
-            <p className="mt-2 max-w-2xl text-slate">
+            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Pricing</h1>
+            <p className="mt-1 max-w-2xl text-sm text-slate">
               The embroidery price list. Prices are per piece for one design, up to left-chest size, before sales tax and
               any shipping. The website chat and text quotes use these same numbers.
             </p>

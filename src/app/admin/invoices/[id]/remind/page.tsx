@@ -39,11 +39,11 @@ export default async function PaymentReminderPage({ params, searchParams }: { pa
 
   return (
     <AdminShell active="invoices">
-    <div className="mx-auto max-w-2xl px-5 py-12 md:px-8">
+    <div className="mx-auto max-w-2xl px-5 py-8 md:px-8 lg:py-10">
       <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
         ← All invoices
       </Link>
-      <h1 className="display-type mt-4 text-title">Payment reminder</h1>
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight md:text-3xl">Payment reminder</h1>
       {invoice === null ? (
         <p className="mt-4 text-slate">
           Invoice {found.number} isn&apos;t waiting for payment, so there is nothing to remind about.{" "}
@@ -53,7 +53,7 @@ export default async function PaymentReminderPage({ params, searchParams }: { pa
         </p>
       ) : (
         <>
-          <p className="mt-2 text-slate">
+          <p className="mt-1 text-sm text-slate">
             Invoice {invoice.number} · {invoice.customer_name ?? "No name on file"}. The wording is made from the invoice. Change anything before you send.
           </p>
           {text && TEXT_NOTICES[text] ? (

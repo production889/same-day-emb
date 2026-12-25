@@ -60,7 +60,7 @@ export function NewTextForm({ contacts }: { contacts: TextContact[] }) {
             ))}
           </ul>
         ) : null}
-        <p id="new-text-to-help" aria-live="polite" className={`text-xs ${chosen?.optedOut ? "font-semibold text-notice" : "text-slate"}`}>
+        <p id="new-text-to-help" aria-live="polite" className={`text-sm ${chosen?.optedOut ? "font-semibold text-notice" : "text-slate"}`}>
           {chosen?.optedOut
             ? "This customer replied STOP, so they can't be texted until they reply START."
             : chosen
@@ -77,7 +77,7 @@ export function NewTextForm({ contacts }: { contacts: TextContact[] }) {
           Message
         </label>
         <textarea id="new-text-body" name="body" rows={6} maxLength={MAX_LENGTH} value={body} onChange={(event) => setBody(event.target.value)} className={`py-3 ${fieldClass}`} />
-        <p className="text-xs text-slate">
+        <p className="text-sm text-slate">
           {body.length} of {MAX_LENGTH} characters
         </p>
       </div>

@@ -12,7 +12,7 @@ export interface DayRow {
   content: React.ReactNode;
 }
 
-const NewCount = ({ count }: { count: number }) => (count > 0 ? <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{count} new</span> : null);
+const NewCount = ({ count }: { count: number }) => (count > 0 ? <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-sm font-semibold text-ink">{count} new</span> : null);
 const unreadIn = (rows: DayRow[]) => rows.reduce((sum, row) => sum + row.unread, 0);
 
 /** One day's conversations under a heading that opens and closes them. What staff open stays open while they move between chats. */

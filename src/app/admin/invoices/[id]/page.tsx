@@ -399,7 +399,7 @@ export default async function InvoicePage({
                       {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ") || "No details"}
                     </p>
                     <div className="mt-3 rounded-xl border border-line px-4 py-3">
-                      <p className="text-xs font-semibold tracking-wider text-slate uppercase">Billing address</p>
+                      <p className="text-sm font-semibold text-slate">Billing address</p>
                       {addressLines(invoiceAddress(invoice)).length ? (
                         addressLines(invoiceAddress(invoice)).map((line) => (
                           <p key={line} className="mt-1">

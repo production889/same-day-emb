@@ -138,7 +138,7 @@ function DigitizingOrders({ quoteId, orders }: { quoteId: string; orders: Office
       ) : null}
       <form action={createOrderAction} className="mt-3">
         <input type="hidden" name="quoteId" value={quoteId} />
-        <Button type="submit" size="sm" variant="outline">
+        <Button type="submit" size="md" variant="outline">
           {orders.length > 0 ? "Add another logo" : "Start a digitizing order"}
         </Button>
       </form>
@@ -181,7 +181,7 @@ function CheckRow({
       <Icon aria-hidden="true" className={`size-4 shrink-0 ${check.state === "done" ? "text-lime" : "text-slate"}`} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{check.label}</p>
-        <p className="text-xs text-slate">{detail}</p>
+        <p className="text-sm text-slate">{detail}</p>
       </div>
       {locked ? null : <CheckActions check={check} job={job} back={back} ownGarments={ownGarments} />}
     </li>
@@ -210,7 +210,7 @@ function Mark({ job, back, mark, on, label }: { job: JobView; back: string; mark
       <input type="hidden" name="back" value={back} />
       <input type="hidden" name="mark" value={mark} />
       <input type="hidden" name="on" value={on ? "yes" : "no"} />
-      <Button type="submit" size="sm" variant={on ? "outline" : "ghost"}>
+      <Button type="submit" size="md" variant={on ? "outline" : "ghost"}>
         {label}
       </Button>
     </form>

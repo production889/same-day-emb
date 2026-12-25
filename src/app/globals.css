@@ -157,6 +157,12 @@
   }
 }
 
+/* Back office pages only (src/app/admin/layout.tsx): lighter secondary text than on the public pages. */
+.back-office {
+  --sde-slate: #b4bfcc; /* 9:1 on charcoal */
+  --muted-foreground: var(--sde-slate);
+}
+
 @layer components {
   /* Expanded cut of Archivo used for headlines and the wordmark. */
   .display-type {

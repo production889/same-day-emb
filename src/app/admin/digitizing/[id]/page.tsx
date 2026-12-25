@@ -358,7 +358,7 @@ function Files({ order, files, removable }: { order: DigitizerOrder; files: Orde
               <img src={`/admin/digitizing/files/${file.id}`} alt={`Open ${file.file_name}`} loading="lazy" className="size-14 rounded-md bg-white object-contain" />
             </a>
           ) : (
-            <span aria-hidden="true" className="flex size-14 shrink-0 items-center justify-center rounded-md bg-raised text-xs font-semibold uppercase">
+            <span aria-hidden="true" className="flex size-14 shrink-0 items-center justify-center rounded-md bg-raised text-sm font-semibold uppercase">
               {file.file_name.split(".").at(-1)}
             </span>
           )}
@@ -471,7 +471,7 @@ function Existing({ order, designs }: { order: DigitizerOrder; designs: LibraryD
             <img src={`/admin/digitizing/library/${design.id}/preview`} alt={`Stitch drawing of ${design.fileName}`} loading="lazy" className="h-32 w-full bg-white object-contain p-2" />
             <div className="flex flex-1 flex-col gap-1 p-3">
               <p className="text-sm font-semibold break-words">{design.fileName}</p>
-              <p className="text-xs text-slate">{design.facts ? describeDesign(design.facts) : null}</p>
+              <p className="text-sm text-slate">{design.facts ? describeDesign(design.facts) : null}</p>
               <form action={reuseDesignAction} className="mt-auto pt-2">
                 <input type="hidden" name="orderId" value={order.id} />
                 <input type="hidden" name="attachmentId" value={design.id} />

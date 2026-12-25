@@ -203,7 +203,7 @@ export function SectionNav() {
   const total = totals(draft).totalCents;
   return (
     <div className="sticky top-[3.625rem] z-30 -mx-5 mt-6 border-b border-line bg-ink/95 px-5 backdrop-blur md:-mx-8 md:px-8 lg:top-0">
-      <nav aria-label="Sections of this invoice" className="overflow-x-auto">
+      <nav aria-label="Sections of this invoice" className="relative overflow-x-auto">
         <ul className="flex min-w-max gap-1">
           {(Object.keys(SECTIONS) as Section[]).map((section) => {
             const missing = todos.filter((todo) => todo.blocking && todo.section === section).length;

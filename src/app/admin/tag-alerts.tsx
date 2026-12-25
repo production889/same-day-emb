@@ -109,7 +109,7 @@ export function TagAlerts() {
     <aside aria-label="Tags" className="fixed right-4 bottom-4 z-40 flex max-w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2 print:hidden">
       <div role="status">
         {newest ? (
-          <Link href={`/admin/inbox?phone=${encodeURIComponent(newest.phone)}`} onClick={() => setAlerts({ ...alerts, unread: 0, newest: null })} className="block rounded-2xl border border-lime bg-raised p-4 text-sm shadow-lg hover:bg-charcoal">
+          <Link href={`/admin/inbox?phone=${encodeURIComponent(newest.phone)}`} onClick={() => setAlerts({ ...alerts, unread: 0, newest: null })} className="block rounded-xl border border-lime bg-raised p-4 text-sm shadow-lg hover:bg-charcoal">
             <span className="font-semibold text-lime">{unread === 1 ? "New for you" : `${unread} new for you`}</span>
             <span className="mt-1 block font-semibold">{newest.name}</span>
             <span className="line-clamp-3 block break-words">
@@ -122,7 +122,7 @@ export function TagAlerts() {
       <button
         type="button"
         onClick={() => void toggleSound()}
-        className={`flex items-center justify-center gap-2 rounded-full border bg-raised font-semibold max-lg:size-11 max-lg:p-0 ${onTexts ? "max-lg:hidden" : ""} ${sound === "on" ? "h-9 border-line-strong px-3.5 text-xs text-slate hover:text-foreground" : "h-11 border-notice px-5 text-sm text-notice"}`}
+        className={`flex items-center justify-center gap-2 rounded-full border bg-raised font-semibold max-lg:size-11 max-lg:p-0 ${onTexts ? "max-lg:hidden" : ""} ${sound === "on" ? "h-9 border-line-strong px-3.5 text-sm text-slate hover:text-foreground" : "h-11 border-notice px-5 text-sm text-notice"}`}
       >
         {sound === "on" ? <Bell aria-hidden="true" className="size-4 lg:hidden" /> : <BellOff aria-hidden="true" className="size-4 lg:hidden" />}
         <span className="max-lg:sr-only">{sound === "on" ? "Sound is on" : sound === "waiting" ? "Click to turn the sound back on" : "Turn on sound"}</span>

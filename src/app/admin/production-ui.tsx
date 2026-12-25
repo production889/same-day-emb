@@ -11,7 +11,7 @@ export const TONE_CLASSES = {
 } as const;
 
 export function Pill({ tone, children }: { tone: keyof typeof TONE_CLASSES; children: React.ReactNode }) {
-  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${TONE_CLASSES[tone]}`}>{children}</span>;
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-sm font-semibold whitespace-nowrap ${TONE_CLASSES[tone]}`}>{children}</span>;
 }
 
 export function departmentName(job: Pick<JobView, "department">): string {

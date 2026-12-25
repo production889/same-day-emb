@@ -48,13 +48,13 @@ export default async function BlanksPage({ searchParams }: { searchParams: Promi
 
   return (
     <AdminShell active="blanks">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <h1 className="display-type text-title">Blanks</h1>
-      <p className="mt-2 max-w-2xl text-slate">S&amp;S Activewear stock and your cost. Costs are for you only; customers never see them. Orders are still placed by hand.</p>
+    <div className="mx-auto max-w-6xl px-5 py-8 md:px-8 lg:py-10">
+      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Blanks</h1>
+      <p className="mt-1 max-w-2xl text-sm text-slate">S&amp;S Activewear stock and your cost. Costs are for you only; customers never see them. Orders are still placed by hand.</p>
 
 
       {!connected ? (
-        <section className="mt-5 rounded-2xl border border-line bg-charcoal p-6">
+        <section className="mt-5 rounded-xl border border-line bg-charcoal p-5 md:p-6">
           <h2 className="font-semibold">S&amp;S isn&apos;t connected yet</h2>
           <p className="mt-1 text-sm text-slate">Add SS_ACCOUNT_NUMBER and SS_API_KEY in Vercel (Production), then redeploy.</p>
         </section>
@@ -95,7 +95,7 @@ const styleLabel = (style: SsStyle) => `${style.brandName} ${style.styleName}`.t
 function StyleList({ styles, query }: { styles: SsStyle[]; query: string }) {
   if (styles.length === 0) return <p className="mt-5 text-slate">Nothing at S&amp;S matches &ldquo;{query}&rdquo;.</p>;
   return (
-    <ul className="mt-5 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-charcoal">
+    <ul className="mt-5 divide-y divide-line overflow-hidden rounded-xl border border-line bg-charcoal">
       {styles.map((style) => (
         <li key={style.styleID}>
           <Link href={`/admin/blanks?q=${encodeURIComponent(query)}&style=${style.styleID}`} className="flex items-center gap-4 px-6 py-3 hover:bg-raised/60">
@@ -136,10 +136,10 @@ function StyleDetail({ style, styleID, grid, query }: { style: SsStyle | null; s
       {grid.colors.length === 0 ? (
         <p className="mt-4 text-slate">S&amp;S returned no colors or sizes for this style.</p>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-charcoal">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-charcoal">
           <table className="w-full min-w-[40rem] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-line text-xs tracking-wider text-slate uppercase">
+              <tr className="border-b border-line text-sm text-slate">
                 <th scope="col" className="px-4 py-3 font-semibold">
                   Color
                 </th>
@@ -166,7 +166,7 @@ function StyleDetail({ style, styleID, grid, query }: { style: SsStyle | null; s
                   {color.cells.map((cell, index) => (
                     <td key={grid.sizes[index]} className={`px-3 py-2.5 text-right ${cell === null ? "text-slate" : cell.qty === 0 ? "text-danger" : ""}`}>
                       {cell === null ? "–" : cell.qty.toLocaleString("en-US")}
-                      {cell?.costCents != null ? <span className="block text-xs text-slate">{formatCents(cell.costCents)}</span> : null}
+                      {cell?.costCents != null ? <span className="block text-sm text-slate">{formatCents(cell.costCents)}</span> : null}
                     </td>
                   ))}
                   <td className="px-4 py-2.5 text-right font-semibold">{color.totalQty.toLocaleString("en-US")}</td>

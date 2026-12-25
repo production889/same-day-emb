@@ -82,7 +82,7 @@ function NavList({ items, active }: { items: NavItem[]; active: AdminSection }) 
               <Icon aria-hidden="true" className={`size-4 ${current ? "text-foreground" : "text-slate"}`} />
               <span className="flex-1">{item.label}</span>
               {item.count ? (
-                <span className="rounded-full bg-ink px-2 py-0.5 text-xs font-semibold text-foreground tabular-nums">
+                <span className="rounded-full bg-ink px-2 py-0.5 text-sm font-semibold text-foreground tabular-nums">
                   {item.count}
                   <span className="sr-only"> {item.countLabel}</span>
                 </span>
@@ -103,10 +103,10 @@ function SignedIn({ user }: { user: CurrentUser }) {
           <span className="sr-only">Signed in as </span>
           {user.name}
         </span>
-        <span className="block text-xs text-slate capitalize">{ROLE_LABELS[user.role]}</span>
+        <span className="block text-sm text-slate capitalize">{ROLE_LABELS[user.role]}</span>
       </p>
       <form action={signOutAction}>
-        <Button type="submit" variant="ghost" size="sm" className="text-slate">
+        <Button type="submit" variant="ghost" size="md" className="text-slate">
           Sign out
         </Button>
       </form>

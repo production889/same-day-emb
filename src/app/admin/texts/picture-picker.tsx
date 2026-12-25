@@ -123,7 +123,7 @@ export function PicturePicker({ onChange }: { onChange: (state: { count: number;
               {/* A local preview; next/image sets an inline style the CSP blocks. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={picture.preview} alt={`Picture ${index + 1}`} className="size-20 rounded-lg bg-white object-contain" />
-              <button type="button" onClick={() => remove(picture)} aria-label={`Remove picture ${index + 1}`} className="text-xs font-semibold text-slate hover:text-foreground hover:underline">
+              <button type="button" onClick={() => remove(picture)} aria-label={`Remove picture ${index + 1}`} className="text-sm font-semibold text-slate hover:text-foreground hover:underline">
                 Remove
               </button>
             </li>
@@ -134,7 +134,7 @@ export function PicturePicker({ onChange }: { onChange: (state: { count: number;
         <Button type="button" size="md" variant="outline" disabled={preparing || pictures.length >= MAX_TEXT_PICTURES} onClick={() => chooser.current?.click()}>
           {preparing ? "Preparing…" : "Add pictures"}
         </Button>
-        <span className="text-xs text-slate">PNG or JPG, up to {MAX_TEXT_PICTURES}.</span>
+        <span className="text-sm text-slate">PNG or JPG, up to {MAX_TEXT_PICTURES}.</span>
       </div>
       {problem ? (
         <p role="alert" className="text-sm font-semibold text-notice">

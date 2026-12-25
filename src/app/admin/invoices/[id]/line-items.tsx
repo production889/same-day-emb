@@ -249,7 +249,7 @@ function BlankPicker({ onAdd }: { onAdd: (line: { description: string; style: st
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[30rem] border-collapse text-sm">
                 <thead>
-                  <tr className="text-xs tracking-wider text-slate uppercase">
+                  <tr className="text-sm text-slate">
                     <th scope="row" className="py-1 pr-3 text-left font-semibold">
                       Size
                     </th>

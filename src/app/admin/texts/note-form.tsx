@@ -19,7 +19,7 @@ export function NoteForm({ phone, people }: { phone: string; people: Taggable[] 
   }
 
   return (
-    <form action={action} className="mt-6 flex flex-col gap-3 rounded-2xl border border-dashed border-notice p-4">
+    <form action={action} className="mt-6 flex flex-col gap-3 rounded-xl border border-dashed border-notice p-4">
       <input type="hidden" name="phone" value={phone} />
       <label htmlFor="note" className="text-sm font-semibold text-notice">
         Internal note. The customer won&apos;t see it.

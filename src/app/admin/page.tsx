@@ -18,6 +18,7 @@ import { AdminShell } from "./admin-shell";
 import { STATUS_LABELS, calendarDay, decorationLine, jobTitle, money } from "./format";
 import { DueBadge } from "./due-badge";
 import { QueueSkeleton } from "./queue-skeleton";
+import { EmptyState } from "./page-ui";
 import { QuoteStatusTabs } from "./quote-status-tabs";
 import {
   DUE_FILTERS,
@@ -167,13 +168,21 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
         </p>
 
         {shown.length === 0 ? (
-          <div className="mt-3 rounded-xl border border-dashed border-line px-6 py-12 text-center">
-            <p className="font-medium">{filtered ? "No quotes match these filters." : EMPTY[status]}</p>
-            {filtered ? (
-              <Link href={`/admin?status=${status}`} className="mt-3 inline-block text-sm font-medium text-foreground underline underline-offset-4 hover:text-lime">
-                Clear search and filters
-              </Link>
-            ) : null}
+          <div className="mt-3">
+            <EmptyState
+              title={filtered ? "No quotes match these filters." : EMPTY[status]}
+              action={
+                filtered ? (
+                  <Link href={`/admin?status=${status}`} className={buttonVariants({ variant: "outline", size: "md" })}>
+                    Clear search and filters
+                  </Link>
+                ) : status === "awaiting-approval" ? (
+                  <Link href="/admin?status=in-progress" className={buttonVariants({ variant: "outline", size: "md" })}>
+                    See chats in progress
+                  </Link>
+                ) : null
+              }
+            />
           </div>
         ) : (
           <ul className="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line bg-charcoal">
@@ -210,24 +219,24 @@ function QuoteItem({ quote, draftTotal, today, paymentLinks }: { quote: QuoteRow
         </p>
       </div>
       <div className="text-sm">
-        <p className="text-xs text-slate md:sr-only">Needed by</p>
+        <p className="text-sm text-slate md:sr-only">Needed by</p>
         <p className="font-medium">{calendarDay(quote.requested_date)}</p>
         {quote.status !== "rejected" ? <DueBadge date={quote.requested_date} today={today} /> : null}
-        {quote.rush_percent ? <p className="mt-0.5 text-xs text-notice">Rush +{quote.rush_percent}%</p> : null}
+        {quote.rush_percent ? <p className="mt-0.5 text-sm text-notice">Rush +{quote.rush_percent}%</p> : null}
       </div>
       <div className="text-sm">
-        <p className="text-xs text-slate md:sr-only">Price</p>
+        <p className="text-sm text-slate md:sr-only">Price</p>
         {price.kind === "approved" || price.kind === "draft" ? (
           <>
             <p className="font-medium tabular-nums">{money(price.total)}</p>
-            <p className="text-xs text-slate">{price.kind === "approved" ? "Approved price" : "Jr's draft, before tax"}</p>
+            <p className="text-sm text-slate">{price.kind === "approved" ? "Approved price" : "Jr's draft, before tax"}</p>
           </>
         ) : price.kind === "estimate" ? (
           <>
             <p className="font-medium tabular-nums">
               {money(price.low)}–{money(price.high)}
             </p>
-            <p className="text-xs text-slate">Starting estimate</p>
+            <p className="text-sm text-slate">Starting estimate</p>
           </>
         ) : (
           <p className="text-slate">No estimate</p>
@@ -243,7 +252,7 @@ function QuoteItem({ quote, draftTotal, today, paymentLinks }: { quote: QuoteRow
           <span />
         )}
         {/* The title above is the same link, so this one is for the mouse and touch only: one keyboard stop per row. */}
-        <Link href={href} tabIndex={-1} aria-hidden="true" className={buttonVariants({ variant: "outline", size: "sm" })}>
+        <Link href={href} tabIndex={-1} aria-hidden="true" className={buttonVariants({ variant: "outline", size: "md" })}>
           {quote.status === "awaiting-approval" ? "Review" : "Open"}
         </Link>
       </div>
@@ -288,17 +297,17 @@ function InvoiceItem({ invoice, today }: { invoice: InvoiceRow; today: string })
         </p>
       </div>
       <div className="text-sm">
-        <p className="text-xs text-slate md:sr-only">Needed by</p>
+        <p className="text-sm text-slate md:sr-only">Needed by</p>
         <p className="font-medium">{invoice.deadline ? (isoDeadline ? calendarDay(invoice.deadline) : invoice.deadline) : "Not given"}</p>
         {isoDeadline ? <DueBadge date={invoice.deadline} today={today} /> : null}
       </div>
       <div className="text-sm">
-        <p className="text-xs text-slate md:sr-only">Price</p>
+        <p className="text-sm text-slate md:sr-only">Price</p>
         <p className="font-medium tabular-nums">{total === null ? "Not set" : formatCents(total)}</p>
-        <p className="text-xs text-slate">Paid</p>
+        <p className="text-sm text-slate">Paid</p>
       </div>
       <div className="flex items-center justify-end md:col-span-3 xl:col-span-1 xl:items-start">
-        <Link href={href} className={buttonVariants({ variant: "outline", size: "sm" })} aria-label={`Open invoice ${invoice.number}`}>
+        <Link href={href} className={buttonVariants({ variant: "outline", size: "md" })} aria-label={`Open invoice ${invoice.number}`}>
           Open
         </Link>
       </div>

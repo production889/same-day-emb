@@ -37,7 +37,7 @@ export const dynamic = "force-dynamic";
 /** Turning the AI back on can start a mockup, which is drawn after the page answers. */
 export const maxDuration = 300;
 
-const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
+const cardClass = "rounded-xl border border-line bg-charcoal p-5 md:p-6";
 /** On phones, the customer details, AI controls, tags and notes come after the messages and reply box. */
 const DETAILS = "max-lg:order-2";
 
@@ -100,14 +100,14 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
         <span className="flex items-center justify-between gap-3">
           <span className="font-semibold">{names.get(thread.phone) ?? thread.phone}</span>
           {thread.unread > 0 ? (
-            <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">{thread.unread} new</span>
+            <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-sm font-semibold text-ink">{thread.unread} new</span>
           ) : null}
         </span>
         <span className="mt-0.5 block truncate text-sm text-slate">
           {(thread.match?.direction ?? thread.last_direction) === "out" ? "You: " : ""}
           {search && thread.match ? matchSnippet(thread.match.body, search.words) : thread.last_body || "(picture)"}
         </span>
-        <span className="block text-xs text-slate">
+        <span className="block text-sm text-slate">
           {timestamp(thread.match?.at ?? thread.last_at)}
           {taggedNames.has(thread.phone) ? <span className="font-semibold text-notice"> · waiting on {taggedNames.get(thread.phone)?.join(", ")}</span> : null}
         </span>
@@ -124,10 +124,10 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
 
   return (
     <AdminShell active="texts">
-    <div className={`mx-auto max-w-6xl px-5 md:px-8 ${open ? "py-4 lg:py-6" : "py-12"}`}>
+    <div className={`mx-auto max-w-6xl px-5 md:px-8 ${open ? "py-4 lg:py-6" : "py-8 lg:py-10"}`}>
       {/* With a chat open on a phone, the chat itself is the top of the page. */}
-      <h1 className={`display-type text-title ${open ? "max-lg:sr-only" : ""}`}>Texts</h1>
-      <p className={`mt-2 max-w-2xl text-slate ${open ? "hidden" : ""}`}>
+      <h1 className={`text-2xl font-semibold tracking-tight md:text-3xl ${open ? "max-lg:sr-only" : ""}`}>Texts</h1>
+      <p className={`mt-1 max-w-2xl text-sm text-slate ${open ? "hidden" : ""}`}>
         {isTwilioConfigured()
           ? `Texts with customers on the shop's number, ${shopTextNumber()}. ${ownerAlertPhone() ? "New replies are also texted to your phone." : ""}`
           : "Texting isn't set up yet. Once the Twilio settings are added, customer texts show up here."}
@@ -156,7 +156,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   : `${threads.length} ${threads.length === 1 ? "conversation" : "conversations"} found`}
           </p>
           {threads.length === 0 ? (
-            search ? null : <p className="mt-3 text-sm text-slate">No texts yet.</p>
+            search ? null : <p className="mt-3 text-sm text-slate">No texts yet. Customer texts to the shop number show here.{isTwilioConfigured() ? " You can also start one with New text." : ""}</p>
           ) : search ? (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {threads.map((thread) => (

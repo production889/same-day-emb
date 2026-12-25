@@ -111,6 +111,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   check("until a reset link is used, the old password and sign-ins keep working", resetLink !== null && (await jenny.get("/admin/inbox")).status === 200);
   const jennyAgain = await choose(resetLink, "a brand new password");
   check("a reset signs out every other device and ends the old password", (await jenny.get("/admin/inbox")).headers.get("location") === "/admin/sign-in" && (await signIn("jenny", "thread and needle")).location?.includes("error=wrong") && (await as(jennyAgain.cookie).get("/admin/inbox")).status === 200);
+  check("turning off a login asks first", (await page("/admin/staff")).includes("They are signed out everywhere at once."));
   await owner(await personForm("maria", "Turn off login"));
   check("turning off a login signs them out at once, and they can't sign back in", (await maria.get("/admin")).headers.get("location") === "/admin/sign-in" && (await signIn("maria", "boxes of blank hats")).location?.includes("error=wrong"));
   const forged = await as(`sde_admin=staff.${"a".repeat(43)}`).get("/admin/inbox");

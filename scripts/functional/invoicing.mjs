@@ -357,6 +357,9 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("both emails are attached to the one draft", (await one("SELECT count(*)::int AS n FROM invoice_emails WHERE invoice_id = $1", [hats[0].id])).n === 2);
 
+  const hatsToFix = await page(hatsPath);
+  check("each thing to confirm links to its field, and Finalize is locked", ["price_0", "style_0", "taxTreatment", "dueDays"].every((name) => hatsToFix.includes(`href="#field-${name}"`) && hatsToFix.includes(`id="field-${name}"`)));
+
   const hatFinalizeBlocked = await submit(hatsPath, "Finalize and get payment link");
   check("the email draft can't be finalized before staff confirm style and price", hatFinalizeBlocked.location?.includes("error=not-ready") && standIns.invoices.size === stripeInvoicesBefore);
 
@@ -475,6 +478,17 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     stripeCustomer?.get("address[line1]") === "123 Main St" && stripeCustomer?.get("address[state]") === "CA" && stripeCustomer?.get("address[postal_code]") === "92408" && stripeCustomer?.get("address[country]") === "US",
   );
   check("the invoice shows the address in its box", (await page(walkInPath)).includes("San Bernardino, CA 92408"));
+  // Searching and filtering the lists.
+  const hatNumber = (await one("SELECT number FROM invoices WHERE id = $1", [hats[0].id])).number;
+  const hatLink = `/admin/invoices/${hats[0].id}`;
+  const finds = async (query) => (await page(`/admin/invoices?${new URLSearchParams(query)}`)).includes(hatLink);
+  check("invoices are found by customer, item and number", (await finds({ q: "whitfield" })) && (await finds({ q: "black HATS dana" })) && (await finds({ q: `#${hatNumber}` })));
+  check("a search that matches nothing says so, and odd characters are just text", !(await finds({ q: "100%_' OR 1=1 --" })) && (await page("/admin/invoices?q=zzzz")).includes("No invoices match."));
+  check("invoices are filtered by status, and an unknown filter is ignored", !(await finds({ status: "draft" })) && (await finds({ status: "nope", date: "nope", sort: "nope" })));
+  for (const query of ["date=late", "date=week", "date=overdue", "date=month&sort=value", "sort=needed", "sort=newest"]) check(`the invoice list opens with ${query}`, (await page(`/admin/invoices?${query}`)).includes("Search and sort invoices"));
+  check("customers are found by name", (await page("/admin/customers?q=whitfield")).includes("Dana Whitfield") && !(await page("/admin/customers?q=zzzz")).includes("Dana Whitfield"));
+  for (const query of ["view=unpaid", "view=draft", "view=missing", "last=30&sort=name", "last=365&sort=recent", "last=old", "last=none"]) check(`the customer list opens with ${query}`, (await page(`/admin/customers?${query}`)).includes("Search and sort customers"));
+
   const customersTab = (await page("/admin/customers")).replace(/<!-- -->/g, "");
   check("the Customers tab shows where customers are, by state and city", customersTab.includes("California") && customersTab.includes("San Bernardino, CA") && customersTab.includes("123 Main St"));
 

@@ -47,11 +47,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
   return (
     <AdminShell active="customers">
-    <div className="mx-auto max-w-3xl px-5 py-12 md:px-8">
+    <div className="mx-auto max-w-3xl px-5 py-8 md:px-8 lg:py-10">
       <Link href={invoiceId.success ? `/admin/invoices/${invoiceId.data}` : from ? `/admin/texts?phone=${encodeURIComponent(from)}` : "/admin/customers"} className="text-sm font-semibold text-slate hover:text-lime">
         ← {invoiceId.success ? "Back to the invoice" : from ? "Back to the conversation" : "All customers"}
       </Link>
-      <h1 className="display-type mt-4 text-title">{customer.name ?? customer.company ?? customer.email ?? "Customer"}</h1>
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight md:text-3xl">{customer.name ?? customer.company ?? customer.email ?? "Customer"}</h1>
       {error && ERRORS[error] ? (
         <p role="alert" className="mt-4 font-semibold text-danger">
           {ERRORS[error]}
@@ -68,7 +68,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </p>
       ) : null}
 
-      <section aria-labelledby="conversations-heading" className="mt-6 rounded-2xl border border-line bg-charcoal p-6">
+      <section aria-labelledby="conversations-heading" className="mt-6 rounded-xl border border-line bg-charcoal p-5 md:p-6">
         <h2 id="conversations-heading" className="text-lg font-semibold">
           Conversations
         </h2>
@@ -86,7 +86,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         )}
       </section>
 
-      <form action={saveCustomerAction} className="mt-6 flex flex-col gap-4 rounded-2xl border border-line bg-charcoal p-6">
+      <form action={saveCustomerAction} className="mt-6 flex flex-col gap-4 rounded-xl border border-line bg-charcoal p-5 md:p-6">
         <input type="hidden" name="id" value={customer.id} />
         {invoiceId.success ? <input type="hidden" name="invoice" value={invoiceId.data} /> : null}
         {from ? <input type="hidden" name="from" value={from} /> : null}

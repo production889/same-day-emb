@@ -21,7 +21,7 @@ const NOTICES: Record<string, string> = {
   failed: "The review could not be completed. Try again in a minute.",
 };
 
-const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
+const cardClass = "rounded-xl border border-line bg-charcoal p-5 md:p-6";
 
 export default async function ConversationReviewPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   await requireOwner();
@@ -31,14 +31,14 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
 
   return (
     <AdminShell active="review">
-    <div className="mx-auto max-w-4xl px-5 py-12 md:px-8">
-      <Link href="/admin" className="text-sm font-semibold text-lime hover:underline">
-        Back to quotes
+    <div className="mx-auto max-w-4xl px-5 py-8 md:px-8 lg:py-10">
+      <Link href="/admin" className="text-sm font-medium text-slate hover:text-foreground">
+        ← Back to quotes
       </Link>
       <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="display-type text-title">Conversation review</h1>
-          <p className="mt-2 max-w-2xl text-slate">
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Conversation review</h1>
+          <p className="mt-1 max-w-2xl text-sm text-slate">
             An AI reads the last {REVIEW_PERIOD_DAYS} days of chats and suggests how the assistant could do better. Nothing
             changes until you approve a suggestion.
           </p>
@@ -94,7 +94,7 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
 
             {review.findings.unansweredQuestions.length > 0 ? (
               <>
-                <h3 className="mt-5 text-sm font-semibold tracking-wider text-slate uppercase">Questions it couldn&apos;t answer well</h3>
+                <h3 className="mt-5 text-sm font-semibold text-slate">Questions it couldn&apos;t answer well</h3>
                 <ul className="mt-2 list-disc pl-5 leading-relaxed">
                   {review.findings.unansweredQuestions.map((item, index) => (
                     <li key={index}>{item}</li>
@@ -105,7 +105,7 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
 
             {review.findings.dropOffPoints.length > 0 ? (
               <>
-                <h3 className="mt-5 text-sm font-semibold tracking-wider text-slate uppercase">Where customers left</h3>
+                <h3 className="mt-5 text-sm font-semibold text-slate">Where customers left</h3>
                 <ul className="mt-2 list-disc pl-5 leading-relaxed">
                   {review.findings.dropOffPoints.map((item, index) => (
                     <li key={index}>{item}</li>
@@ -115,7 +115,7 @@ export default async function ConversationReviewPage({ searchParams }: { searchP
             ) : null}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold tracking-wider text-slate uppercase">Suggestions</h3>
+              <h3 className="text-sm font-semibold text-slate">Suggestions</h3>
               {review.suggestions.filter((suggestion) => suggestion.status === "pending").length > 1 ? (
                 <form action={approveAllAction}>
                   <input type="hidden" name="reviewId" value={review.id} />

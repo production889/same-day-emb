@@ -146,7 +146,7 @@ export function FolderImport() {
 
   return (
     <div className="mt-8 flex flex-col gap-6">
-      <label className="flex flex-col gap-2 rounded-2xl border border-line bg-charcoal p-6 text-sm text-slate">
+      <label className="flex flex-col gap-2 rounded-xl border border-line bg-charcoal p-5 md:p-6 text-sm text-slate">
         Folder. Your browser may ask to upload everything in it: that only lets this page read the folder.
         <input
           type="file"
@@ -168,7 +168,7 @@ export function FolderImport() {
             {plan.groups.length === 0 ? " There is nothing to import." : ""}
           </p>
           {plan.problems.length > 0 ? (
-            <details className="rounded-2xl border border-line bg-charcoal p-6">
+            <details className="rounded-xl border border-line bg-charcoal p-5 md:p-6">
               <summary className="cursor-pointer font-semibold">{plural(plan.problems.length, "file")} marked Sure can&apos;t be imported</summary>
               <ul className="mt-3 flex flex-col gap-1 text-sm">
                 {plan.problems.map((item, index) => (
@@ -186,7 +186,7 @@ export function FolderImport() {
         const group = rows.filter((row) => row.match.status === status);
         if (group.length === 0) return null;
         return (
-          <section key={status} aria-label={heading} className="rounded-2xl border border-line bg-charcoal p-6">
+          <section key={status} aria-label={heading} className="rounded-xl border border-line bg-charcoal p-5 md:p-6">
             <h2 className="text-lg font-semibold">
               {heading} · {group.length}
             </h2>
@@ -245,7 +245,7 @@ export function FolderImport() {
       })}
 
       {rows.length > 0 ? (
-        <div className="sticky bottom-0 flex flex-wrap items-center gap-4 rounded-2xl border border-line-strong bg-raised p-5">
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-4 rounded-xl border border-line-strong bg-raised p-5">
           <Button type="button" size="md" disabled={busy !== null || chosen.length === 0} onClick={runImport}>
             {busy === "importing" ? "Importing…" : "Import"}
           </Button>
