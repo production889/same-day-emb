@@ -30,7 +30,7 @@ export interface CustomerRow {
   instagram: string | null;
 }
 
-const CUSTOMER_COLUMNS = "id, name, company, email, phone, stripe_customer_id, address_line1, address_line2, city, state, postal_code, instagram";
+export const CUSTOMER_COLUMNS = "id, name, company, email, phone, stripe_customer_id, address_line1, address_line2, city, state, postal_code, instagram";
 
 export const customerAddress = (customer: Pick<CustomerRow, "address_line1" | "address_line2" | "city" | "state" | "postal_code">): Address => ({
   line1: customer.address_line1,
@@ -104,7 +104,7 @@ export interface InvoiceEmailRow {
   received_at: string | null;
 }
 
-const INVOICE_SELECT = `
+export const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.text_phone, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
          i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,

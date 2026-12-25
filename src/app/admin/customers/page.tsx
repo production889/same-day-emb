@@ -3,110 +3,231 @@ import Link from "next/link";
 
 import { buttonVariants } from "@/components/ui/button";
 import { US_STATES, addressLines } from "@/domain/address";
+import { businessToday } from "@/domain/pricing";
 import { requireAdmin } from "@/server/auth";
-import { customerAddress, customerPlaces, listCustomers } from "@/server/invoice-db";
-import { AdminShell } from "../admin-shell";
+import { customerAddress, customerPlaces } from "@/server/invoice-db";
+import { CUSTOMER_VIEWS, LIST_PAGE, searchCustomers, type ListedCustomer } from "@/server/list-search";
 
+import { AdminShell } from "../admin-shell";
+import { readLimit, shortMoment, standing } from "../invoices/invoice-list";
+import { EmptyState, ListSearch, ListTabs, PageHeader, cardClass, listClass, listHref, pageClass } from "../page-ui";
+import { LAST_ORDERS, LAST_ORDER_LABELS, SORTS, SORT_LABELS, VIEW_LABELS, isFiltered, readCustomerQuery } from "./customer-list";
 
 export const metadata: Metadata = { title: "Customers" };
 export const dynamic = "force-dynamic";
 
-/** Every customer, with where they are: counts by state and city, then the list. */
-export default async function CustomersPage() {
+type Params = { q?: string; view?: string; last?: string; sort?: string; show?: string };
+
+/** Every customer, with their latest order and what is open for them. Where they are is below the list. */
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireAdmin();
-  const [customers, places] = await Promise.all([listCustomers(), customerPlaces()]);
-  const top = places.states[0]?.total ?? 0;
+  const params = await searchParams;
+  const query = readCustomerQuery(params);
+  const limit = readLimit(params.show, LIST_PAGE);
+  const today = businessToday();
+  const [{ customers, total, counts }, places] = await Promise.all([searchCustomers({ ...query, limit, today }), customerPlaces()]);
+
+  const filtered = isFiltered(query);
+  const narrowed = query.q !== "" || query.last !== "any";
+  const words = (count: number) => `${count} customer${count === 1 ? "" : "s"}`;
+  const tabHref = (view: string) => listHref("/admin/customers", { view: view === "all" ? null : view, q: query.q, last: query.last === "any" ? null : query.last, sort: query.sort === "action" ? null : query.sort });
+  const clearHref = listHref("/admin/customers", { view: query.view === "all" ? null : query.view });
 
   return (
     <AdminShell active="customers">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <h1 className="display-type text-title">Customers</h1>
-      <p className="mt-2 text-slate">
-        {customers.length} customers. {places.withoutAddress} without an address yet.
-      </p>
+      <div className={pageClass}>
+        <PageHeader title="Customers" action={<ImportLink />}>
+          Customers are added when you save an invoice or link a text conversation.
+        </PageHeader>
 
+        <ListTabs label="Customer lists" active={query.view} tabs={CUSTOMER_VIEWS.map((view) => ({ key: view, href: tabHref(view), label: VIEW_LABELS[view], count: counts[view] }))} />
+        <ListSearch
+          action="/admin/customers"
+          label="Search and sort customers"
+          placeholder="Name, company, email, phone or city"
+          q={query.q}
+          hidden={query.view === "all" ? {} : { view: query.view }}
+          filters={[
+            { name: "last", label: "Last order", value: query.last, options: LAST_ORDERS.map((last) => ({ value: last, label: LAST_ORDER_LABELS[last] })) },
+            { name: "sort", label: "Sort by", value: query.sort, options: SORTS.map((sort) => ({ value: sort, label: SORT_LABELS[sort] })) },
+          ]}
+          clearHref={filtered ? clearHref : null}
+        />
 
-      <Link href="/admin/customers/import" className={`mt-5 ${buttonVariants({ size: "md", variant: "outline" })}`}>
-        Import files from a folder
-      </Link>
+        {counts.all === 0 ? null : (
+          <p className="mt-4 text-sm text-slate" aria-live="polite">
+            {narrowed ? `${total} of ${words(counts[query.view])} match.` : `${words(total)}.`}
+          </p>
+        )}
 
-      <div className="mt-5 grid gap-5 md:grid-cols-2">
-        <section aria-labelledby="states-heading" className="rounded-2xl border border-line bg-charcoal p-6">
-          <h2 id="states-heading" className="font-semibold">
-            By state
-          </h2>
-          {places.states.length === 0 ? (
-            <p className="mt-2 text-sm text-slate">No addresses yet. They fill in as you add billing addresses.</p>
-          ) : (
-            <ul className="mt-3 flex flex-col gap-2">
-              {places.states.map((row) => (
-                <li key={row.state} className="grid grid-cols-[8rem_1fr_2.5rem] items-center gap-3 text-sm">
-                  <span className="truncate">{US_STATES[row.state] ?? row.state}</span>
-                  <meter min={0} max={top} value={row.total} className="h-2 w-full" aria-label={`${row.total} customers`} />
-                  <span className="text-right font-semibold">{row.total}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section aria-labelledby="cities-heading" className="rounded-2xl border border-line bg-charcoal p-6">
-          <h2 id="cities-heading" className="font-semibold">
-            Top cities
-          </h2>
-          {places.cities.length === 0 ? (
-            <p className="mt-2 text-sm text-slate">No cities yet.</p>
-          ) : (
-            <ul className="mt-3 flex max-h-80 flex-col gap-1.5 overflow-y-auto text-sm">
-              {places.cities.map((row) => (
-                <li key={`${row.city}-${row.state}`} className="flex justify-between gap-3">
-                  <span>
-                    {row.city}
-                    {row.state ? `, ${row.state}` : ""}
-                  </span>
-                  <span className="font-semibold">{row.total}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
-
-      <div className="mt-5 overflow-x-auto rounded-2xl border border-line bg-charcoal">
-        <div className="min-w-[48rem]">
-          <div className="grid grid-cols-[1.4fr_1.4fr_1.6fr_0.6fr] gap-4 border-b border-line px-6 py-3.5 text-xs font-semibold tracking-wider text-slate uppercase">
-            <span>Customer</span>
-            <span>Contact</span>
-            <span>Billing address</span>
-            <span>Action</span>
-          </div>
-          {customers.length === 0 ? (
-            <p className="px-6 py-10 text-slate">No customers yet.</p>
-          ) : (
-            customers.map((customer) => {
-              const lines = addressLines(customerAddress(customer));
-              return (
-                <div key={customer.id} className="grid grid-cols-[1.4fr_1.4fr_1.6fr_0.6fr] items-center gap-4 border-b border-line px-6 py-4 last:border-b-0">
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{customer.name ?? "No name"}</p>
-                    {customer.company ? <p className="truncate text-sm text-slate">{customer.company}</p> : null}
-                  </div>
-                  <div className="min-w-0 text-sm">
-                    <p className="truncate">{customer.email ?? "No email"}</p>
-                    {customer.phone ? <p className="truncate text-slate">{customer.phone}</p> : null}
-                  </div>
-                  <div className="min-w-0 text-sm">{lines.length ? lines.map((line) => <p key={line} className="truncate">{line}</p>) : <p className="text-slate">Not on file</p>}</div>
-                  <div>
-                    <Link href={`/admin/customers/${customer.id}`} className={buttonVariants({ size: "md", variant: "outline" })}>
-                      Edit
+        <div className="mt-3">
+          {customers.length > 0 ? (
+            <>
+              <div aria-hidden="true" className={`${ROW} hidden pb-2 text-sm text-slate xl:grid`}>
+                <span>Customer</span>
+                <span>Contact</span>
+                <span>Last order</span>
+                <span>Open work</span>
+                <span>Billing address</span>
+              </div>
+              <ul className={listClass}>
+                {customers.map((customer) => (
+                  <CustomerItem key={customer.id} customer={customer} today={today} />
+                ))}
+              </ul>
+              {total > customers.length ? (
+                <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-slate">
+                  Showing {customers.length} of {total}.
+                  {limit < LIST_PAGE * 10 ? (
+                    <Link href={listHref("/admin/customers", { ...params, show: String(limit + LIST_PAGE) })} scroll={false} className={buttonVariants({ variant: "outline", size: "md" })}>
+                      Show more
                     </Link>
-                  </div>
-                </div>
-              );
-            })
+                  ) : (
+                    " Search to find the rest."
+                  )}
+                </p>
+              ) : null}
+            </>
+          ) : counts.all === 0 ? (
+            <EmptyState title="No customers yet" action={<ImportLink />}>
+              They are added when you save an invoice. You can also import past files.
+            </EmptyState>
+          ) : narrowed ? (
+            <EmptyState
+              title="No customers match."
+              action={
+                <Link href={clearHref} className={buttonVariants({ variant: "outline", size: "md" })}>
+                  Clear search and filters
+                </Link>
+              }
+            >
+              Try part of a name, a phone number, or another last order date.
+            </EmptyState>
+          ) : (
+            <EmptyState
+              title={{ all: "No customers yet", unpaid: "Nobody has an unpaid invoice", draft: "Nobody has a draft open", missing: "Nobody is missing details" }[query.view]}
+              action={
+                <Link href="/admin/customers" className={buttonVariants({ variant: "outline", size: "md" })}>
+                  See all customers
+                </Link>
+              }
+            />
           )}
         </div>
+
+        <Places places={places} />
       </div>
-    </div>
     </AdminShell>
+  );
+}
+
+const ImportLink = () => (
+  <Link href="/admin/customers/import" className={buttonVariants({ size: "md", variant: "outline" })}>
+    Import files from a folder
+  </Link>
+);
+
+const ROW = "grid grid-cols-2 gap-x-6 gap-y-3 px-5 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]";
+const TONES = { late: "text-danger", notice: "text-notice", quiet: "text-slate" } as const;
+
+function CustomerItem({ customer, today }: { customer: ListedCustomer; today: string }) {
+  const lines = addressLines(customerAddress(customer));
+  const goods = (customer.last_items ?? []).filter((item) => item.kind === "item");
+  const work = customer.work ? { invoice: customer.work, ...standing(customer.work, today) } : null;
+  return (
+    <li className={`${ROW} items-start py-4 text-sm`}>
+      <div className="col-span-2 min-w-0 lg:col-span-1">
+        <Link href={`/admin/customers/${customer.id}`} className="text-base font-semibold break-words hover:underline">
+          {customer.name ?? customer.company ?? customer.email ?? "No name"}
+        </Link>
+        {customer.name && customer.company ? <p className="mt-0.5 break-words text-slate">{customer.company}</p> : null}
+        {!customer.name && customer.company ? <p className="mt-0.5 text-notice">No contact name</p> : null}
+      </div>
+      <div className="col-span-2 min-w-0 lg:col-span-1">
+        <p className={`break-words ${customer.email ? "" : "text-notice"}`}>{customer.email ?? "No email"}</p>
+        {customer.phone ? <p className="mt-0.5 break-words text-slate">{customer.phone}</p> : null}
+      </div>
+      <div className="min-w-0">
+        <p className="text-slate xl:sr-only">Last order</p>
+        {customer.last_at ? (
+          <>
+            <p className="font-medium">{shortMoment(customer.last_at, today)}</p>
+            <p className="mt-0.5 line-clamp-2 break-words text-slate">{goods.length === 0 ? "No line items yet" : goods.map((item) => `${item.quantity} ${item.description}`).join(", ")}</p>
+          </>
+        ) : (
+          <p className="text-slate">None yet</p>
+        )}
+      </div>
+      <div className="min-w-0">
+        <p className="text-slate xl:sr-only">Open work</p>
+        {work ? (
+          <>
+            <Link href={`/admin/invoices/${work.invoice.id}`} className="font-medium underline underline-offset-4 hover:text-lime">
+              {work.invoice.status === "draft" ? "Draft" : "Invoice"} {work.invoice.number}
+            </Link>
+            <p className={`mt-0.5 ${TONES[work.tone]}`}>{work.tone === "late" ? work.when : work.step}</p>
+          </>
+        ) : (
+          <p className="text-slate">None</p>
+        )}
+      </div>
+      <div className="min-w-0">
+        <p className="text-slate xl:sr-only">Billing address</p>
+        {lines.length ? (
+          lines.map((line) => (
+            <p key={line} className="break-words">
+              {line}
+            </p>
+          ))
+        ) : (
+          <p className="text-notice">No address</p>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** How many customers are in each state and city. */
+function Places({ places }: { places: Awaited<ReturnType<typeof customerPlaces>> }) {
+  const top = places.states[0]?.total ?? 0;
+  if (places.states.length === 0 && places.cities.length === 0) return null;
+  return (
+    <details className={`mt-10 ${cardClass}`}>
+      <summary className="cursor-pointer font-semibold">
+        Where customers are <span className="text-sm font-normal text-slate">({places.withoutAddress} without an address yet)</span>
+      </summary>
+      <div className="mt-5 grid gap-8 md:grid-cols-2">
+        <section aria-labelledby="states-heading">
+          <h2 id="states-heading" className="text-sm font-semibold">
+            By state
+          </h2>
+          <ul className="mt-3 flex flex-col gap-2">
+            {places.states.map((row) => (
+              <li key={row.state} className="grid grid-cols-[8rem_1fr_2.5rem] items-center gap-3 text-sm">
+                <span className="truncate">{US_STATES[row.state] ?? row.state}</span>
+                <meter min={0} max={top} value={row.total} className="h-2 w-full" aria-label={`${row.total} customers`} />
+                <span className="text-right font-semibold">{row.total}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section aria-labelledby="cities-heading">
+          <h2 id="cities-heading" className="text-sm font-semibold">
+            Top cities
+          </h2>
+          <ul className="mt-3 flex max-h-80 flex-col gap-1.5 overflow-y-auto text-sm">
+            {places.cities.map((row) => (
+              <li key={`${row.city}-${row.state}`} className="flex justify-between gap-3">
+                <span>
+                  {row.city}
+                  {row.state ? `, ${row.state}` : ""}
+                </span>
+                <span className="font-semibold">{row.total}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </details>
   );
 }
