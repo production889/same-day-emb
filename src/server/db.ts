@@ -529,6 +529,15 @@ ALTER TABLE marketing_videos ALTER COLUMN stage_since SET DEFAULT now();
 ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_exact BOOLEAN NOT NULL DEFAULT false;
 `;
 
+// Every new server instance runs SCHEMA, and instances often start together. Two at once deadlock: each takes a
+// share lock on quotes (CREATE INDEX), then each needs the other gone for its ALTER TABLE. So the setup first
+// takes a lock of its own and the instances go one at a time.
+//
+// It must stay one query with no parameters: Postgres runs that as a single transaction, so the lock is held to
+// the end, is released by itself on success or failure, and works through a connection pooler in transaction
+// mode. The number only has to differ from any other advisory lock in this database; there are none.
+const SCHEMA_SETUP = `SELECT pg_advisory_xact_lock(7331020261);\n${SCHEMA}`;
+
 // One pool and one schema check per server process, kept across hot reloads in development.
 const globalStore = globalThis as typeof globalThis & { sdePool?: Pool; sdeSchemaReady?: Promise<void> };
 
@@ -554,7 +563,7 @@ export async function pool(): Promise<Pool> {
     });
   }
   const database = globalStore.sdePool;
-  globalStore.sdeSchemaReady ??= database.query(SCHEMA).then(
+  globalStore.sdeSchemaReady ??= database.query(SCHEMA_SETUP).then(
     () => undefined,
     (error: unknown) => {
       globalStore.sdeSchemaReady = undefined; // try again on the next request

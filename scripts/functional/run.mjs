@@ -12,6 +12,7 @@ import pg from "pg";
 import { runCustomerImportChecks } from "./customer-import.mjs";
 import { runInvoicingChecks } from "./invoicing.mjs";
 import { isolatedEnvironment, isolationProblems } from "./isolation.mjs";
+import { runSchemaSetupChecks } from "./schema-setup.mjs";
 import { startStandIns } from "./stand-ins.mjs";
 
 const problems = isolationProblems(process.env);
@@ -55,6 +56,7 @@ try {
   }
   if (!ready) throw new Error("The site did not start. Run `npm run build` first.\n" + siteLog.slice(-2000));
   await database.connect();
+  await runSchemaSetupChecks({ databaseUrl: process.env.TEST_DATABASE_URL, check });
   // Earlier runs against this test database must not count toward this run's rate limits.
   await database.query("DELETE FROM rate_limits").catch(() => {});
 

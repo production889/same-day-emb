@@ -61,6 +61,8 @@ It posts one test comment.
   a database containing "test". `DATABASE_URL` is never used as a fallback.
 - It starts its own stand-ins for OpenAI, Resend and Stripe on this machine and gives the site an
   environment built from scratch, so a real key in the caller's environment does not reach the site.
+- It also starts several copies of the database setup (`src/server/db.ts`) at once, in a temporary schema of
+  the test database, to prove that server instances starting together do not deadlock.
 - In "Checks" it runs against a throwaway Postgres that exists only for that run. No secret is involved.
 - Vercel preview builds have no database setting (checked 2026-11-28), so the chat fails there and a
   preview cannot touch production data. Previews are for looking at pages. An earlier version of this
