@@ -202,7 +202,7 @@ export default async function InvoicePage({
       ) : null}
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-        <div className="flex flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           {emails.length > 0 ? (
             <section aria-labelledby="source-heading" className={cardClass}>
               <h2 id="source-heading" className="text-lg font-semibold">
@@ -255,7 +255,7 @@ export default async function InvoicePage({
               <form action={saveInvoiceAction} className="mt-4 flex flex-col gap-6">
                 <input type="hidden" name="id" value={invoice.id} />
 
-                <fieldset className="flex flex-col gap-3">
+                <fieldset className="flex min-w-0 flex-col gap-3">
                   <legend className="font-semibold">Order details</legend>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className={labelClass}>
@@ -274,7 +274,7 @@ export default async function InvoicePage({
                   </div>
                 </fieldset>
 
-                <fieldset className="flex flex-col gap-3">
+                <fieldset className="flex min-w-0 flex-col gap-3">
                   <legend className="font-semibold">Customer</legend>
                   <label className={labelClass}>
                     Choose a customer
@@ -311,7 +311,7 @@ export default async function InvoicePage({
                   <AddressFields address={invoiceAddress(invoice)} />
                 </fieldset>
 
-                <fieldset className="flex flex-col gap-3">
+                <fieldset className="flex min-w-0 flex-col gap-3">
                   <legend className="font-semibold">Line items</legend>
                   {fromQuote ? (
                     <>
@@ -349,7 +349,7 @@ export default async function InvoicePage({
                   )}
                 </fieldset>
 
-                <fieldset className="flex flex-col gap-3">
+                <fieldset className="flex min-w-0 flex-col gap-3">
                   <legend className="font-semibold">Tax and payment terms</legend>
                   {fromQuote ? (
                     <p className="text-sm text-slate">Sales tax: {TAX_LABELS["in-quote"]}.</p>
