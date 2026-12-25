@@ -230,6 +230,17 @@ export async function runFbnLeadsChecks({ origin, database, standIns, check }) {
   await submit("Save settings", {}, ["auto_send"]);
   check("Auto-send can be turned off again", (await database.query("SELECT auto_send FROM fbn_settings")).rows[0].auto_send === false);
 
+  // --- A filing whose recording date is blank or unreadable is stored without one -------------
+  const undatedRow = row("FBN20269990098", "UNDATED TEST ROOFING", "1 UNDATED WAY", "ID", "DOE AL").replace('"12/18/2026"', '""');
+  standIns.deliver({ id: "fbnreport0098", threadId: "fbnreport0098", from: "ERHelpDesk@arc.sbcounty.gov", subject: "FBN Listing from San Bernardino  County", body: "x", csv: [HEADER, undatedRow].join("\r\n") });
+  await cron();
+  const undatedPage = await get("/admin/leads");
+  check(
+    "a filing with no recording date is stored and does not break the Leads tab",
+    (await lead("FBN20269990098"))?.recording_date === null && undatedPage.status === 200 && (await undatedPage.text()).includes("UNDATED TEST ROOFING"),
+  );
+  await database.query("DELETE FROM fbn_leads WHERE file_number = 'FBN20269990098'");
+
   await runDoNotMailChecks({ database, standIns, check, page, formOn, post, notice, submit, pressRowButton, lead, count, cron });
 }
 

@@ -56,7 +56,8 @@ export interface FbnSettings {
   last_result: string | null;
 }
 
-const LEAD_COLUMNS = `file_number, created_at, to_char(recording_date, 'YYYY-MM-DD') AS recording_date, business_names, street, city, state, zip,
+// created_at as text: pg returns a Date object otherwise, and the page cuts the day out of it with slice.
+const LEAD_COLUMNS = `file_number, created_at::text AS created_at, to_char(recording_date, 'YYYY-MM-DD') AS recording_date, business_names, street, city, state, zip,
   address_key, business_type, owners, first_name, status, reason, decided_by, send_mode, send_claimed_at, lob_postcard_id, lob_url,
   to_char(expected_delivery_date, 'YYYY-MM-DD') AS expected_delivery_date, cost_cents, sent_at, send_error,
   EXISTS (SELECT 1 FROM fbn_suppressions s WHERE s.address_key = fbn_leads.address_key) AS address_suppressed`;
