@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarDays, FileText, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarDays, FileText, Plus, Search, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { formatCents, totals } from "@/domain/invoice";
@@ -83,7 +83,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   return (
     <AdminShell active="invoices">
       <div className="invoice-fly min-h-dvh">
-        <div className="mx-auto flex max-w-4xl flex-col gap-5 px-4 pt-6 pb-32 md:px-8">
+        <div className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 pt-6 pb-28 md:px-0">
           <header className="grid grid-cols-[3rem_1fr_3rem] items-center">
             <span aria-hidden />
             <h1 className="text-center text-2xl font-semibold">Invoices</h1>
@@ -140,7 +140,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
 
               {/* Newest month first, laid out right to left, so the strip opens on this month. */}
               <nav aria-label="Months" className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
-                <ul className="flex flex-row-reverse gap-2 pb-1">
+                <ul className="flex flex-row-reverse gap-1.5 pb-1">
                   {[...summaries].reverse().map((entry) => (
                     <li key={entry.key} className="shrink-0">
                       <MonthCard entry={entry} selected={entry.key === selected} />
@@ -150,7 +150,10 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
               </nav>
 
               <div className="text-center">
-                <p className="text-4xl font-semibold tabular-nums">{formatCents(summary.totalCents)}</p>
+                <p className="text-4xl font-semibold tabular-nums">
+                  {formatCents(summary.totalCents).slice(0, -3)}
+                  <span className="text-xl">{formatCents(summary.totalCents).slice(-3)}</span>
+                </p>
                 <p className="mt-1 text-sm text-slate">
                   Balance due:{" "}
                   <span className={summary.balanceCents > 0 ? "font-semibold text-danger" : "font-semibold"}>{formatCents(summary.balanceCents)}</span>
@@ -159,7 +162,10 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
             </>
           )}
 
-          <ul className={`${flyCardClass} flex flex-col p-0`} aria-label={query ? "Matching invoices" : `Invoices for ${monthLabel(selected, "long")}`}>
+          <ul
+            className="flex flex-col rounded-2xl bg-charcoal/80 py-1 shadow-sm"
+            aria-label={query ? "Matching invoices" : `Invoices for ${monthLabel(selected, "long")}`}
+          >
             {shown.length === 0 ? (
               <li className="px-5 py-10 text-center text-slate">{query ? "No invoices match." : "No invoices this month."}</li>
             ) : (
@@ -167,25 +173,25 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                 const status = listStatus(invoice, now);
                 const owed = balanceCents(invoice);
                 return (
-                  <li key={invoice.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
-                    <Link href={`/admin/invoices/${invoice.id}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl hover:bg-raised/60">
-                      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-raised text-slate">
-                        <FileText className="size-5" aria-hidden />
+                  <li key={invoice.id} className="flex items-center gap-3 px-3">
+                    <Link href={`/admin/invoices/${invoice.id}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2.5 hover:bg-raised/60">
+                      <span className="flex size-[2.125rem] shrink-0 items-center justify-center rounded-full bg-raised text-slate">
+                        <FileText className="size-4" aria-hidden />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-semibold">{invoice.customer_name ?? invoice.customer_company ?? "No customer yet"}</span>
-                        <span className="block truncate text-sm text-slate">
+                        <span className="block truncate text-sm font-medium">{invoice.customer_name ?? invoice.customer_company ?? "No customer yet"}</span>
+                        <span className="block truncate text-[0.6875rem] text-slate">
                           INV{invoice.number}
                           {invoice.status === "draft" ? ` · ${SOURCE_LABELS[invoice.source]}` : ""}
                         </span>
                       </span>
-                      <span className="flex shrink-0 flex-col items-end gap-1">
-                        <span className="font-semibold tabular-nums">{invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}</span>
-                        <span className="flex gap-1">
-                          {invoice.status === "draft" && invoice.needs_review ? (
-                            <span className="inline-flex h-6 items-center rounded-md bg-notice/15 px-2 text-xs font-semibold text-notice">Needs review</span>
-                          ) : null}
-                          <span className={`inline-flex h-6 items-center rounded-md px-2 text-xs font-semibold ${LIST_STATUS_CLASSES[status]}`}>
+                      <span className="flex shrink-0 flex-col items-end">
+                        <span className="text-sm font-medium tabular-nums">
+                          {invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}
+                        </span>
+                        <span className="flex gap-2 text-[0.6875rem] font-medium">
+                          {invoice.status === "draft" && invoice.needs_review ? <span className="text-notice">Needs review</span> : null}
+                          <span className={LIST_STATUS_CLASSES[status]}>
                             {LIST_STATUS_LABELS[status]}
                             {owed > 0 && invoice.totalCents !== null && owed < invoice.totalCents ? ` · ${formatCents(owed)} left` : ""}
                           </span>
@@ -195,7 +201,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                     {invoice.status === "open" ? (
                       <Link
                         href={`/admin/invoices/${invoice.id}/remind`}
-                        className="hidden h-8 shrink-0 items-center rounded-full border border-line-strong px-3 text-xs font-semibold hover:border-lime hover:text-lime sm:inline-flex"
+                        className="hidden h-7 shrink-0 items-center rounded-full border border-line-strong px-3 text-xs font-medium hover:border-lime hover:text-lime sm:inline-flex"
                       >
                         Text reminder
                       </Link>
@@ -229,11 +235,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </section>
         </div>
 
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 bg-linear-to-t from-background via-background/90 to-transparent pt-8 pb-5 lg:left-60">
-          <form action={createInvoiceAction} className="pointer-events-auto mx-auto max-w-4xl px-4 md:px-8">
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 bg-linear-to-t from-background via-background/90 to-transparent pt-8 pb-4 lg:left-60">
+          <form action={createInvoiceAction} className="pointer-events-auto mx-auto max-w-[55rem] px-4 md:px-0">
             <input type="hidden" name="id" value={randomUUID()} />
-            <button type="submit" className={`${flyButtonClass} h-12 shadow-lg`}>
-              <Plus className="size-5" aria-hidden />
+            <button type="submit" className={`${flyButtonClass} h-10 text-sm tracking-wide uppercase shadow-lg`}>
+              <Plus className="size-4" aria-hidden />
               Create invoice
             </button>
           </form>
@@ -250,11 +256,11 @@ function MonthCard({ entry, selected }: { entry: MonthSummary; selected: boolean
     <Link
       href={`/admin/invoices?month=${entry.key}`}
       aria-current={selected ? "page" : undefined}
-      className={`flex w-36 flex-col gap-1 rounded-2xl px-3 py-2.5 ${selected ? "bg-charcoal shadow-md ring-1 ring-lime/40" : "bg-charcoal/60 hover:bg-charcoal"}`}
+      className={`flex h-[4.25rem] w-[9.25rem] flex-col justify-center gap-1.5 rounded-xl px-3 ${selected ? "bg-charcoal shadow-md ring-1 ring-lime/40" : "bg-charcoal/60 hover:bg-charcoal"}`}
     >
-      <span className="flex items-center justify-between text-xs text-slate">
+      <span className="flex items-center justify-between text-[0.8125rem] text-slate">
         {monthLabel(entry.key)}
-        <svg viewBox="0 0 20 20" className="size-5 -rotate-90" aria-label={`${Math.round(paidShare * 100)}% paid`} role="img">
+        <svg viewBox="0 0 20 20" className="size-[1.375rem] -rotate-90" aria-label={`${Math.round(paidShare * 100)}% paid`} role="img">
           <circle cx="10" cy="10" r="8" fill="none" strokeWidth="2.5" className="stroke-line" />
           {paidShare > 0 ? (
             <circle
@@ -271,11 +277,11 @@ function MonthCard({ entry, selected }: { entry: MonthSummary; selected: boolean
         </svg>
       </span>
       <span className="flex items-baseline justify-between gap-2">
-        <span className="font-semibold tabular-nums">{shortMoney(entry.totalCents)}</span>
+        <span className="text-[0.9375rem] font-semibold tabular-nums">{shortMoney(entry.totalCents)}</span>
         {entry.changePercent === null ? null : (
-          <span className={`text-xs font-semibold ${entry.changePercent >= 0 ? "text-emerald-700" : "text-danger"}`}>
-            {entry.changePercent >= 0 ? "+" : ""}
-            {entry.changePercent}%
+          <span className={`inline-flex items-center text-xs font-semibold ${entry.changePercent >= 0 ? "text-emerald-700" : "text-danger"}`}>
+            {entry.changePercent >= 0 ? <ArrowUp className="size-3" aria-label="up" /> : <ArrowDown className="size-3" aria-label="down" />}
+            {Math.abs(entry.changePercent)}%
           </span>
         )}
       </span>
