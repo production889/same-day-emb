@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { ISSUE_LISTS, ISSUE_LIST_LABELS, shortDate, type IssueList } from "@/domain/eos";
-import { requireLeadership } from "@/server/auth";
+import { eosToolsFor, requireEosTool } from "@/server/auth";
 import { leadershipPeople, listOpenIssues, listSolvedIssues, type Issue, type Person } from "@/server/eos-db";
 
 import { addIssueAction, deleteIssueAction, reopenIssueAction, saveIssueAction, solveIssueAction, topRankAction } from "../actions";
@@ -11,7 +11,7 @@ import { EosFrame, Empty, PersonSelect, areaClass, cardClass, fieldClass, labelC
 export const metadata: Metadata = { title: "Issues" };
 export const dynamic = "force-dynamic";
 
-function IssueCard({ issue, people }: { issue: Issue; people: Person[] }) {
+function IssueCard({ issue, people, todos }: { issue: Issue; people: Person[]; todos: boolean }) {
   return (
     <li className={`${cardClass} flex flex-col gap-3 p-4 ${issue.topRank !== null ? "border-lime/60" : ""}`}>
       <div className="flex items-start gap-3">
@@ -46,13 +46,15 @@ function IssueCard({ issue, people }: { issue: Issue; people: Person[] }) {
             What was decided (optional)
             <textarea name="solution" maxLength={4000} className={areaClass} />
           </label>
-          <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
-            <label className={labelClass}>
-              To-do that comes out of it (optional)
-              <input name="todo" maxLength={200} className={fieldClass} />
-            </label>
-            <PersonSelect people={people} label="To-do for" />
-          </div>
+          {todos ? (
+            <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+              <label className={labelClass}>
+                To-do that comes out of it (optional)
+                <input name="todo" maxLength={200} className={fieldClass} />
+              </label>
+              <PersonSelect people={people} label="To-do for" />
+            </div>
+          ) : null}
           <div>
             <button type="submit" className={primaryButton}>
               Mark solved
@@ -107,7 +109,8 @@ function ListSelect({ value }: { value: IssueList }) {
 
 /** Everything that needs solving. In the Level 10, pick the top three and IDS them in order. */
 export default async function IssuesPage({ searchParams }: { searchParams: Promise<{ list?: string }> }) {
-  await requireLeadership();
+  const user = await requireEosTool("issues");
+  const todos = (await eosToolsFor(user)).includes("todos");
   const typed = (await searchParams).list;
   const list: IssueList | "solved" = typed === "long-term" || typed === "solved" ? typed : "short-term";
   const [people, open, solved] = await Promise.all([leadershipPeople(), listOpenIssues(), list === "solved" ? listSolvedIssues(50) : Promise.resolve([])]);
@@ -147,7 +150,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
         <ul className="grid gap-3 lg:grid-cols-2">
           {shown.length === 0 ? <Empty>No open issues on this list.</Empty> : null}
           {shown.map((issue) => (
-            <IssueCard key={issue.id} issue={issue} people={people} />
+            <IssueCard key={issue.id} issue={issue} people={people} todos={todos} />
           ))}
         </ul>
       )}

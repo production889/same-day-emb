@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { L10_AGENDA, ROCK_LABELS, ROCK_STATUSES, TODO_DAYS, addDays, averageRating, formatValue, goalText, lastWeekOf, onGoal, quarterLabel, quarterOf, shortDate, todoCompletion } from "@/domain/eos";
+import { L10_AGENDA, ROCK_LABELS, ROCK_STATUSES, TODO_DAYS, addDays, averageRating, formatValue, goalText, lastWeekOf, onGoal, quarterLabel, quarterOf, shortDate, todoCompletion, type EosTool } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
-import { requireLeadership } from "@/server/auth";
+import { eosToolsFor, requireEosTool } from "@/server/auth";
 import { leadershipPeople, listMeasurables, listMeetings, listOpenIssues, listRocks, listScores, listTodos, listTodosDue } from "@/server/eos-db";
 
 import { Pill } from "../../production-ui";
@@ -31,20 +31,28 @@ function Part({ id, children }: { id: (typeof L10_AGENDA)[number]["key"]; childr
   );
 }
 
+/** In place of a part whose tool the owner hasn't shared with this person. */
+function NotShared() {
+  return <p className="text-sm text-slate">Not shared with you. The owner chooses who sees this.</p>;
+}
+
 /** The weekly leadership meeting, in the EOS order, with everything it needs on one page. */
 export default async function LevelTenPage() {
-  await requireLeadership();
+  const user = await requireEosTool("l10");
+  const tools = await eosToolsFor(user);
+  const can = (tool: EosTool) => tools.includes(tool);
+  const when = <T,>(tool: EosTool, read: () => Promise<T[]>): Promise<T[]> => (can(tool) ? read() : Promise.resolve([]));
   const today = businessToday();
   const quarter = quarterOf(today);
   const lastWeek = lastWeekOf(today);
   const [people, measurables, scores, rocks, issues, todos, dueLastWeek, meetings] = await Promise.all([
     leadershipPeople(),
-    listMeasurables(),
-    listScores([lastWeek]),
-    listRocks(quarter),
-    listOpenIssues(),
-    listTodos(addDays(today, -TODO_DAYS)),
-    listTodosDue(addDays(today, -TODO_DAYS), today),
+    when("scorecard", () => listMeasurables()),
+    can("scorecard") ? listScores([lastWeek]) : Promise.resolve(new Map<string, number>()),
+    when("rocks", () => listRocks(quarter)),
+    when("issues", () => listOpenIssues()),
+    when("todos", () => listTodos(addDays(today, -TODO_DAYS))),
+    when("todos", () => listTodosDue(addDays(today, -TODO_DAYS), today)),
     listMeetings(8),
   ]);
   const top = issues.filter((issue) => issue.topRank !== null);
@@ -62,6 +70,8 @@ export default async function LevelTenPage() {
       <Part id="segue" />
 
       <Part id="scorecard">
+        {can("scorecard") ? (
+          <>
         {measurables.length === 0 ? (
           <p className="text-sm text-slate">
             No numbers yet. <Link href="/admin/eos/scorecard" className="underline">Set up the Scorecard.</Link>
@@ -85,9 +95,15 @@ export default async function LevelTenPage() {
         <p className="mt-3 text-sm text-slate">
           Week of {shortDate(lastWeek)}. <Link href="/admin/eos/scorecard" className="underline">Enter numbers</Link>
         </p>
+          </>
+        ) : (
+          <NotShared />
+        )}
       </Part>
 
       <Part id="rocks">
+        {can("rocks") ? (
+          <>
         {rocks.length === 0 ? (
           <p className="text-sm text-slate">No Rocks for {quarterLabel(quarter)}.</p>
         ) : (
@@ -108,6 +124,10 @@ export default async function LevelTenPage() {
             ))}
           </ul>
         )}
+          </>
+        ) : (
+          <NotShared />
+        )}
       </Part>
 
       <Part id="headlines">
@@ -115,6 +135,8 @@ export default async function LevelTenPage() {
       </Part>
 
       <Part id="todos">
+        {can("todos") ? (
+          <>
         <p className="mb-2 text-sm text-slate">{rate.percent === null ? "None were due in the last 7 days." : `${rate.done} of ${rate.total} due in the last 7 days done on time: ${rate.percent}%.`}</p>
         {reviewTodos.length === 0 ? (
           <Empty>No to-dos.</Empty>
@@ -125,9 +147,15 @@ export default async function LevelTenPage() {
             ))}
           </ul>
         )}
+          </>
+        ) : (
+          <NotShared />
+        )}
       </Part>
 
       <Part id="ids">
+        {can("issues") ? (
+          <>
         <h3 className="text-sm font-semibold">Top three</h3>
         {top.length === 0 ? (
           <p className="mt-1 text-sm text-slate">
@@ -147,11 +175,15 @@ export default async function LevelTenPage() {
                     Decided
                     <input name="solution" maxLength={4000} className={fieldClass} />
                   </label>
-                  <label className={labelClass}>
-                    To-do (optional)
-                    <input name="todo" maxLength={200} className={fieldClass} />
-                  </label>
-                  <PersonSelect people={people} label="For" />
+                  {can("todos") ? (
+                    <>
+                      <label className={labelClass}>
+                        To-do (optional)
+                        <input name="todo" maxLength={200} className={fieldClass} />
+                      </label>
+                      <PersonSelect people={people} label="For" />
+                    </>
+                  ) : null}
                   <button type="submit" className={primaryButton}>
                     Solved
                   </button>
@@ -165,13 +197,21 @@ export default async function LevelTenPage() {
             {shortTerm.length} more on this quarter&apos;s list. <Link href="/admin/eos/issues" className="underline">Open the Issues list</Link>
           </p>
         ) : null}
+          </>
+        ) : (
+          <NotShared />
+        )}
       </Part>
 
       <Part id="conclude">
+        {can("todos") ? (
+          <>
         <h3 className="text-sm font-semibold">New to-dos</h3>
         <div className="mt-2">
           <AddTodoForm people={people} today={today} />
         </div>
+          </>
+        ) : null}
         <form action={finishMeetingAction} className="mt-6 flex flex-col gap-4 border-t border-line pt-4">
           <h3 className="text-sm font-semibold">Finish the meeting</h3>
           <label className={labelClass}>

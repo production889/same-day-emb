@@ -8,6 +8,7 @@ import {
   ISSUE_LISTS,
   MAX_BODY,
   MAX_TITLE,
+  EOS_TOOLS,
   ROCK_STATUSES,
   TODO_DAYS,
   UNITS,
@@ -21,7 +22,7 @@ import {
   weekStart,
 } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
-import { requireLeadership } from "@/server/auth";
+import { eosToolsFor, requireEosTool, requireOwner } from "@/server/auth";
 import {
   addIssue,
   addMeasurable,
@@ -49,11 +50,12 @@ import {
   saveVto,
   setRockStatus,
   setTodoDone,
+  setIntegratorAccess,
   setTopRank,
   solveIssue,
 } from "@/server/eos-db";
 
-/** Every action here checks for the owner or the Integrator first, then refreshes the EOS pages. */
+/** Every action here checks first that the person may use its EOS tool (the owner, or an Integrator given it), then refreshes the EOS pages. */
 
 const EOS = "/admin/eos";
 const done = () => revalidatePath(EOS, "layout");
@@ -88,14 +90,14 @@ async function readMeasurable(formData: FormData) {
 }
 
 export async function addMeasurableAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("scorecard");
   const measurable = await readMeasurable(formData);
   if (measurable) await addMeasurable(measurable);
   done();
 }
 
 export async function saveMeasurableAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("scorecard");
   const measurableId = id(formData);
   const measurable = await readMeasurable(formData);
   if (measurableId && measurable) await saveMeasurable({ id: measurableId, ...measurable });
@@ -103,14 +105,14 @@ export async function saveMeasurableAction(formData: FormData): Promise<void> {
 }
 
 export async function archiveMeasurableAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("scorecard");
   const measurableId = id(formData);
   if (measurableId) await archiveMeasurable(measurableId);
   done();
 }
 
 export async function moveMeasurableAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("scorecard");
   const measurableId = id(formData);
   const direction = z.enum(["up", "down"]).safeParse(formData.get("direction"));
   if (measurableId && direction.success) await moveMeasurable(measurableId, direction.data);
@@ -119,7 +121,7 @@ export async function moveMeasurableAction(formData: FormData): Promise<void> {
 
 /** The whole grid in one save. Fields are named `score:<measurable id>:<Monday>`; an emptied cell clears the number. */
 export async function saveScoresAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("scorecard");
   const { key } = await me();
   const latestWeek = weekStart(businessToday());
   for (const [name, value] of formData.entries()) {
@@ -138,7 +140,7 @@ export async function saveScoresAction(formData: FormData): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function addRockAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("rocks");
   const name = title(formData);
   const person = await who(formData);
   const quarter = text(formData, "quarter");
@@ -149,7 +151,7 @@ export async function addRockAction(formData: FormData): Promise<void> {
 }
 
 export async function saveRockAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("rocks");
   const rockId = id(formData);
   const name = title(formData);
   const person = await who(formData);
@@ -161,7 +163,7 @@ export async function saveRockAction(formData: FormData): Promise<void> {
 }
 
 export async function rockStatusAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("rocks");
   const rockId = id(formData);
   const status = z.enum(ROCK_STATUSES).safeParse(formData.get("status"));
   if (rockId && status.success) await setRockStatus(rockId, status.data);
@@ -169,7 +171,7 @@ export async function rockStatusAction(formData: FormData): Promise<void> {
 }
 
 export async function deleteRockAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("rocks");
   const rockId = id(formData);
   if (rockId) await deleteRock(rockId);
   done();
@@ -180,7 +182,7 @@ export async function deleteRockAction(formData: FormData): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function addIssueAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("issues");
   const { key } = await me();
   const name = title(formData);
   const list = z.enum(ISSUE_LISTS).safeParse(formData.get("list"));
@@ -189,7 +191,7 @@ export async function addIssueAction(formData: FormData): Promise<void> {
 }
 
 export async function saveIssueAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("issues");
   const issueId = id(formData);
   const name = title(formData);
   const list = z.enum(ISSUE_LISTS).safeParse(formData.get("list"));
@@ -198,7 +200,7 @@ export async function saveIssueAction(formData: FormData): Promise<void> {
 }
 
 export async function topRankAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("issues");
   const issueId = id(formData);
   const rank = z.enum(["1", "2", "3", "none"]).safeParse(formData.get("rank"));
   if (issueId && rank.success) await setTopRank(issueId, rank.data === "none" ? null : (Number(rank.data) as 1 | 2 | 3));
@@ -207,26 +209,27 @@ export async function topRankAction(formData: FormData): Promise<void> {
 
 /** Solves an issue, with the to-do that came out of it if one was typed. */
 export async function solveIssueAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  const user = await requireEosTool("issues");
   const issueId = id(formData);
   if (!issueId) return;
   const today = businessToday();
   const todo = text(formData, "todo").replace(/\s+/g, " ").slice(0, MAX_TITLE);
   const person = await who(formData);
-  if (todo !== "" && person !== null) await addTodo({ title: todo, who: person, due: addDays(today, TODO_DAYS), issueId });
+  // The to-do is made only for someone who may use To-dos.
+  if (todo !== "" && person !== null && (await eosToolsFor(user)).includes("todos")) await addTodo({ title: todo, who: person, due: addDays(today, TODO_DAYS), issueId });
   await solveIssue(issueId, optionalBody(formData, "solution"), today);
   done();
 }
 
 export async function reopenIssueAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("issues");
   const issueId = id(formData);
   if (issueId) await reopenIssue(issueId);
   done();
 }
 
 export async function deleteIssueAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("issues");
   const issueId = id(formData);
   if (issueId) await deleteIssue(issueId);
   done();
@@ -242,7 +245,7 @@ function dueDate(formData: FormData): string {
 }
 
 export async function addTodoAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("todos");
   const name = title(formData);
   const person = await who(formData);
   if (name !== "" && person !== null) await addTodo({ title: name, who: person, due: dueDate(formData), issueId: null });
@@ -250,7 +253,7 @@ export async function addTodoAction(formData: FormData): Promise<void> {
 }
 
 export async function saveTodoAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("todos");
   const todoId = id(formData);
   const name = title(formData);
   const person = await who(formData);
@@ -259,14 +262,14 @@ export async function saveTodoAction(formData: FormData): Promise<void> {
 }
 
 export async function todoDoneAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("todos");
   const todoId = id(formData);
   if (todoId) await setTodoDone(todoId, formData.get("done") === "yes" ? businessToday() : null);
   done();
 }
 
 export async function deleteTodoAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("todos");
   const todoId = id(formData);
   if (todoId) await deleteTodo(todoId);
   done();
@@ -278,7 +281,7 @@ export async function deleteTodoAction(formData: FormData): Promise<void> {
 
 /** Records a finished meeting: the day, headlines, and each person's 1-10 rating. */
 export async function finishMeetingAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("l10");
   const { key } = await me();
   const ratings: Record<string, number> = {};
   for (const person of await leadershipPeople()) {
@@ -295,7 +298,7 @@ export async function finishMeetingAction(formData: FormData): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function saveVtoAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("vto");
   const { key } = await me();
   const current = await getVto();
   for (const field of VTO_KEYS) {
@@ -324,14 +327,14 @@ async function readSeat(formData: FormData, seatId: string | null) {
 }
 
 export async function addSeatAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("accountability");
   const seat = await readSeat(formData, null);
   if (seat) await addSeat(seat);
   done();
 }
 
 export async function saveSeatAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("accountability");
   const seatId = id(formData);
   const seat = seatId ? await readSeat(formData, seatId) : null;
   if (seatId && seat) await saveSeat({ id: seatId, ...seat });
@@ -339,8 +342,21 @@ export async function saveSeatAction(formData: FormData): Promise<void> {
 }
 
 export async function deleteSeatAction(formData: FormData): Promise<void> {
-  await requireLeadership();
+  await requireEosTool("accountability");
   const seatId = id(formData);
   if (seatId) await deleteSeat(seatId);
+  done();
+}
+
+// ---------------------------------------------------------------------------
+// Access (the owner only)
+// ---------------------------------------------------------------------------
+
+/** Saves which EOS tools one Integrator may open: the boxes ticked on the Access page. */
+export async function setEosAccessAction(formData: FormData): Promise<void> {
+  await requireOwner();
+  const staffId = id(formData, "staffId");
+  const tools = formData.getAll("tools").filter((value): value is (typeof EOS_TOOLS)[number] => (EOS_TOOLS as readonly unknown[]).includes(value));
+  if (staffId) await setIntegratorAccess(staffId, tools);
   done();
 }

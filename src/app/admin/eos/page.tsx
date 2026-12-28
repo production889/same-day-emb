@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { addDays, averageRating, isTodoLate, lastWeekOf, onGoal, quarterLabel, quarterOf, rockCompletion, shortDate, todoCompletion } from "@/domain/eos";
+import { TODO_DAYS, addDays, averageRating, isTodoLate, lastWeekOf, onGoal, quarterLabel, quarterOf, rockCompletion, shortDate, todoCompletion, type EosTool } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
-import { requireLeadership } from "@/server/auth";
+import { eosToolsFor, requireLeadership } from "@/server/auth";
 import { listMeasurables, listMeetings, listOpenIssues, listRocks, listScores, listTodos, listTodosDue } from "@/server/eos-db";
 
 import { EosFrame, cardClass } from "./eos-ui";
@@ -21,34 +21,50 @@ function Tile({ href, label, value, detail }: { href: string; label: string; val
   );
 }
 
-/** The leadership team's week at a glance, with a way into each EOS tool. */
+/** Reads a tool's data only for someone who may open it. */
+const when = <T,>(allowed: boolean, read: () => Promise<T>): Promise<T | null> => (allowed ? read() : Promise.resolve(null));
+
+async function scorecardTile(today: string) {
+  const lastWeek = lastWeekOf(today);
+  const [measurables, scores] = await Promise.all([listMeasurables(), listScores([lastWeek])]);
+  const entered = measurables.map((measurable) => onGoal(measurable, scores.get(`${measurable.id} ${lastWeek}`) ?? null));
+  const missing = entered.filter((value) => value === null).length;
+  return (
+    <Tile
+      href="/admin/eos/scorecard"
+      label={`Scorecard, week of ${shortDate(lastWeek)}`}
+      value={measurables.length === 0 ? "—" : `${entered.filter((value) => value === true).length} of ${measurables.length}`}
+      detail={measurables.length === 0 ? "No numbers yet" : `on goal${missing > 0 ? ` · ${missing} not entered` : ""}`}
+    />
+  );
+}
+
+/** The week at a glance, with a way into each EOS tool this person may open. */
 export default async function EosPage() {
   const user = await requireLeadership();
+  const tools = await eosToolsFor(user);
+  const can = (tool: EosTool) => tools.includes(tool);
   const today = businessToday();
   const quarter = quarterOf(today);
-  const lastWeek = lastWeekOf(today);
-  const [measurables, rocks, issues, todos, dueLastWeek, meetings] = await Promise.all([
-    listMeasurables(),
-    listRocks(quarter),
-    listOpenIssues(),
-    listTodos(today),
-    listTodosDue(addDays(today, -7), today),
-    listMeetings(1),
+  const [scorecard, rocks, issues, todos, dueLastWeek, meetings] = await Promise.all([
+    when(can("scorecard"), () => scorecardTile(today)),
+    when(can("rocks"), () => listRocks(quarter)),
+    when(can("issues"), () => listOpenIssues()),
+    when(can("todos"), () => listTodos(today)),
+    when(can("todos"), () => listTodosDue(addDays(today, -TODO_DAYS), today)),
+    when(can("l10"), () => listMeetings(1)),
   ]);
-  const scores = await listScores([lastWeek]);
-  const entered = measurables.map((measurable) => onGoal(measurable, scores.get(`${measurable.id} ${lastWeek}`) ?? null));
-  const onCount = entered.filter((value) => value === true).length;
-  const missing = entered.filter((value) => value === null).length;
-  const rockRate = rockCompletion(rocks.map((rock) => rock.status));
-  const offTrack = rocks.filter((rock) => rock.status === "off-track").length;
-  const open = todos.filter((todo) => todo.doneOn === null);
+  const rockRate = rocks ? rockCompletion(rocks.map((rock) => rock.status)) : null;
+  const offTrack = rocks ? rocks.filter((rock) => rock.status === "off-track").length : 0;
+  const open = todos ? todos.filter((todo) => todo.doneOn === null) : [];
+  const mine = open.filter((todo) => todo.who === (user.staffId ?? "owner"));
   const late = open.filter((todo) => isTodoLate(todo, today)).length;
-  const todoRate = todoCompletion(dueLastWeek, today);
-  const meeting = meetings[0];
+  const todoRate = dueLastWeek ? todoCompletion(dueLastWeek, today) : null;
+  const meeting = meetings?.[0];
   const rating = meeting ? averageRating(Object.values(meeting.ratings)) : null;
 
   return (
-    <EosFrame tab="home" title="EOS" intro={`Hi ${user.name}. The Scorecard, Rocks, Issues and To-dos for the leadership team, and the weekly Level 10 meeting.`}>
+    <EosFrame tab="home" title="EOS" intro={`Hi ${user.name}. Your EOS tools for running the shop.`}>
       <Link href="/admin/eos/guide" className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-lime/60 p-5 hover:border-lime`}>
         <span>
           <span className="block font-semibold">New to EOS? Start here.</span>
@@ -57,22 +73,27 @@ export default async function EosPage() {
         <span className="text-sm font-semibold text-lime">Open the guide →</span>
       </Link>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Tile
-          href="/admin/eos/scorecard"
-          label={`Scorecard, week of ${shortDate(lastWeek)}`}
-          value={measurables.length === 0 ? "—" : `${onCount} of ${measurables.length}`}
-          detail={measurables.length === 0 ? "No numbers yet" : `on goal${missing > 0 ? ` · ${missing} not entered` : ""}`}
-        />
-        <Tile
-          href="/admin/eos/rocks"
-          label={`Rocks, ${quarterLabel(quarter)}`}
-          value={rockRate.total === 0 ? "—" : `${rockRate.done} of ${rockRate.total}`}
-          detail={rockRate.total === 0 ? "No Rocks set for this quarter" : `done${offTrack > 0 ? ` · ${offTrack} off track` : ""}`}
-        />
-        <Tile href="/admin/eos/todos" label="To-dos" value={String(open.length)} detail={`open${late > 0 ? ` · ${late} late` : ""}${todoRate.percent === null ? "" : ` · ${todoRate.percent}% done last 7 days`}`} />
-        <Tile href="/admin/eos/issues" label="Issues" value={String(issues.length)} detail={`open · ${issues.filter((issue) => issue.topRank !== null).length} in the top three`} />
-        <Tile href="/admin/eos/l10" label="Level 10 meeting" value={rating === null ? "—" : String(rating)} detail={meeting ? `average rating, ${shortDate(meeting.heldOn)}` : "No meetings recorded yet"} />
-        <Tile href="/admin/eos/vto" label="Vision" value="V/TO" detail="Core values, focus, targets and plans · Accountability Chart" />
+        {todos ? (
+          <Tile
+            href="/admin/eos/todos"
+            label="To-dos"
+            value={String(open.length)}
+            detail={`open · ${mine.length} yours${late > 0 ? ` · ${late} late` : ""}${todoRate?.percent == null ? "" : ` · ${todoRate.percent}% done last 7 days`}`}
+          />
+        ) : null}
+        {scorecard}
+        {rockRate ? (
+          <Tile
+            href="/admin/eos/rocks"
+            label={`Rocks, ${quarterLabel(quarter)}`}
+            value={rockRate.total === 0 ? "—" : `${rockRate.done} of ${rockRate.total}`}
+            detail={rockRate.total === 0 ? "No Rocks set for this quarter" : `done${offTrack > 0 ? ` · ${offTrack} off track` : ""}`}
+          />
+        ) : null}
+        {issues ? <Tile href="/admin/eos/issues" label="Issues" value={String(issues.length)} detail={`open · ${issues.filter((issue) => issue.topRank !== null).length} in the top three`} /> : null}
+        {meetings ? <Tile href="/admin/eos/l10" label="Level 10 meeting" value={rating === null ? "—" : String(rating)} detail={meeting ? `average rating, ${shortDate(meeting.heldOn)}` : "No meetings recorded yet"} /> : null}
+        {can("vto") ? <Tile href="/admin/eos/vto" label="Vision" value="V/TO" detail="Core values, focus, targets and plans" /> : null}
+        {can("accountability") ? <Tile href="/admin/eos/accountability" label="Who does what" value="Seats" detail="The Accountability Chart" /> : null}
       </div>
     </EosFrame>
   );

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_INTEGRATOR_TOOLS,
+  EOS_TOOLS,
   L10_MINUTES,
   averageRating,
   formatValue,
@@ -14,6 +16,7 @@ import {
   quarterEnd,
   quarterOf,
   readNumber,
+  readTools,
   readRating,
   recentWeeks,
   rockCompletion,
@@ -118,5 +121,16 @@ describe("the Accountability Chart", () => {
   it("never lets a seat report to itself or a seat under it", () => {
     const seats = [seat("visionary", null), seat("integrator", "visionary"), seat("ops", "integrator"), seat("sales", null)];
     expect(possibleParents(seats, "integrator").map((option) => option.id)).toEqual(["visionary", "sales"]);
+  });
+});
+
+describe("EOS access", () => {
+  it("starts a new Integrator on To-dos only", () => {
+    expect(DEFAULT_INTEGRATOR_TOOLS).toEqual(["todos"]);
+  });
+  it("keeps only real tools, in the usual order", () => {
+    expect(readTools(["todos", "admin", "scorecard", 3, "todos"])).toEqual(["scorecard", "todos"]);
+    expect(readTools([])).toEqual([]);
+    expect(readTools([...EOS_TOOLS].reverse())).toEqual([...EOS_TOOLS]);
   });
 });

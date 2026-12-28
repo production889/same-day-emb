@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { L10_AGENDA, L10_MINUTES } from "@/domain/eos";
-import { requireLeadership } from "@/server/auth";
+import { L10_AGENDA, L10_MINUTES, type EosTool } from "@/domain/eos";
+import { eosToolsFor, requireLeadership } from "@/server/auth";
 
 import { EosFrame, cardClass } from "../eos-ui";
 
@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "EOS: start here" };
 export const dynamic = "force-dynamic";
 
 interface Lesson {
-  id: string;
+  id: EosTool;
   href: string;
   name: string;
   what: string;
@@ -121,6 +121,10 @@ const LESSONS: Lesson[] = [
 /** What each EOS tool is, why it matters and how to use it here, for anyone new to the leadership team. */
 export default async function GuidePage() {
   const user = await requireLeadership();
+  const tools = await eosToolsFor(user);
+  // Only the tools this person can open, so the guide never describes a page they can't reach.
+  const lessons = LESSONS.filter((lesson) => tools.includes(lesson.id));
+  const meets = tools.includes("l10");
 
   return (
     <EosFrame
@@ -131,15 +135,18 @@ export default async function GuidePage() {
       <section className={`${cardClass} p-5`}>
         <h2 className="font-semibold">How a week runs</h2>
         <ol className="mt-3 flex list-decimal flex-col gap-2 pl-5 text-sm">
-          <li>Before the meeting, each owner enters last week&apos;s numbers on the Scorecard and updates their to-dos.</li>
-          <li>During the week, anyone adds problems or ideas to the Issues list as they come up.</li>
-          <li>
-            At the weekly Level 10 meeting ({L10_MINUTES} minutes): {L10_AGENDA.map((part) => part.label).join(", ")}.
-          </li>
-          <li>Every 90 days, finish this quarter&apos;s Rocks, set the next ones, and review the V/TO.</li>
+          {tools.includes("scorecard") ? <li>Before the meeting, each owner enters last week&apos;s numbers on the Scorecard.</li> : null}
+          {tools.includes("todos") ? <li>Through the week, work through your to-dos and tick each one off when it&apos;s done. Each is due within 7 days.</li> : null}
+          {tools.includes("issues") ? <li>Anyone adds problems or ideas to the Issues list as they come up.</li> : null}
+          {meets ? (
+            <li>
+              At the weekly Level 10 meeting ({L10_MINUTES} minutes): {L10_AGENDA.map((part) => part.label).join(", ")}.
+            </li>
+          ) : null}
+          {tools.includes("rocks") ? <li>Every 90 days, finish this quarter&apos;s Rocks and set the next ones.</li> : null}
         </ol>
         <nav aria-label="Lessons" className="mt-5 flex flex-wrap gap-2 text-sm">
-          {LESSONS.map((lesson, index) => (
+          {lessons.map((lesson, index) => (
             <a key={lesson.id} href={`#${lesson.id}`} className="rounded-lg border border-line px-3 py-1.5 hover:border-line-strong">
               {index + 1}. {lesson.name}
             </a>
@@ -147,7 +154,7 @@ export default async function GuidePage() {
         </nav>
       </section>
 
-      {LESSONS.map((lesson, index) => (
+      {lessons.map((lesson, index) => (
         <section key={lesson.id} id={lesson.id} className={`${cardClass} scroll-mt-20 p-5`}>
           <h2 className="text-lg font-semibold">
             {index + 1}. {lesson.name}

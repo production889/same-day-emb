@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { possibleParents, seatTree, splitLines, type Seat, type SeatNode } from "@/domain/eos";
-import { requireLeadership } from "@/server/auth";
+import { requireEosTool } from "@/server/auth";
 import { listSeats } from "@/server/eos-db";
 
 import { addSeatAction, deleteSeatAction, saveSeatAction } from "../actions";
@@ -89,13 +89,13 @@ function SeatBox({ node, seats }: { node: SeatNode; seats: Seat[] }) {
 
 /** Who is accountable for what. The right structure first, then the right people in each seat. */
 export default async function AccountabilityPage() {
-  await requireLeadership();
+  await requireEosTool("accountability");
   const seats = await listSeats();
   const tree = seatTree(seats);
 
   return (
     <EosFrame
-      tab="chart"
+      tab="accountability"
       title="Accountability Chart"
       intro="Seats, not people: each seat has about five roles and one person. Start with Visionary and Integrator, then Sales and Marketing, Operations, and Finance and Admin."
     >

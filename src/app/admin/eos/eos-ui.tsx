@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import type { EosTool } from "@/domain/eos";
+import { currentUser, eosToolsFor } from "@/server/auth";
 import type { Person } from "@/server/eos-db";
 
 import { AdminShell } from "../admin-shell";
@@ -13,26 +15,37 @@ export const labelClass = "flex flex-col gap-1.5 text-sm font-semibold";
 export const smallButton = "inline-flex h-9 items-center rounded-lg border border-line-strong px-3 text-sm font-medium hover:bg-raised";
 export const primaryButton = "inline-flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-lime-deep";
 
+/** The EOS tabs. A tab with a tool shows only to someone who may open that tool; Access shows only to the owner. */
 export const EOS_TABS = [
   { key: "guide", href: "/admin/eos/guide", label: "Start here" },
   { key: "home", href: "/admin/eos", label: "Overview" },
-  { key: "scorecard", href: "/admin/eos/scorecard", label: "Scorecard" },
-  { key: "rocks", href: "/admin/eos/rocks", label: "Rocks" },
-  { key: "issues", href: "/admin/eos/issues", label: "Issues" },
-  { key: "todos", href: "/admin/eos/todos", label: "To-dos" },
-  { key: "l10", href: "/admin/eos/l10", label: "Level 10" },
-  { key: "vto", href: "/admin/eos/vto", label: "V/TO" },
-  { key: "chart", href: "/admin/eos/accountability", label: "Accountability" },
-] as const;
+  { key: "scorecard", href: "/admin/eos/scorecard", label: "Scorecard", tool: "scorecard" },
+  { key: "rocks", href: "/admin/eos/rocks", label: "Rocks", tool: "rocks" },
+  { key: "issues", href: "/admin/eos/issues", label: "Issues", tool: "issues" },
+  { key: "todos", href: "/admin/eos/todos", label: "To-dos", tool: "todos" },
+  { key: "l10", href: "/admin/eos/l10", label: "Level 10", tool: "l10" },
+  { key: "vto", href: "/admin/eos/vto", label: "V/TO", tool: "vto" },
+  { key: "accountability", href: "/admin/eos/accountability", label: "Accountability", tool: "accountability" },
+  { key: "access", href: "/admin/eos/access", label: "Who sees what", ownerOnly: true },
+] as const satisfies readonly { key: string; href: string; label: string; tool?: EosTool; ownerOnly?: true }[];
 
 export type EosTab = (typeof EOS_TABS)[number]["key"];
 
-export function EosFrame({ tab, title, intro, actions, children }: { tab: EosTab; title: string; intro?: string; actions?: React.ReactNode; children: React.ReactNode }) {
+/** The EOS tools the signed-in person may open. Pages have already checked who is asking. */
+export async function myEosTools(): Promise<EosTool[]> {
+  const user = await currentUser();
+  return user === null ? [] : eosToolsFor(user);
+}
+
+export async function EosFrame({ tab, title, intro, actions, children }: { tab: EosTab; title: string; intro?: string; actions?: React.ReactNode; children: React.ReactNode }) {
+  const user = await currentUser();
+  const tools = await myEosTools();
+  const tabs = EOS_TABS.filter((item) => ("tool" in item ? tools.includes(item.tool) : "ownerOnly" in item ? user?.role === "owner" : true));
   return (
     <AdminShell active="eos">
       <div className="mx-auto flex max-w-[80rem] flex-col gap-6 px-5 py-8 md:px-8 lg:py-10">
         <nav aria-label="EOS tools" className="-mx-1 flex gap-1 overflow-x-auto pb-1">
-          {EOS_TABS.map((item) => (
+          {tabs.map((item) => (
             <Link
               key={item.key}
               href={item.href}

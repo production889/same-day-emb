@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { ROCK_LABELS, ROCK_STATUSES, isQuarter, nextQuarter, previousQuarter, quarterEnd, quarterLabel, quarterOf, rockCompletion, shortDate, type RockStatus } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
-import { requireLeadership } from "@/server/auth";
+import { requireEosTool } from "@/server/auth";
 import { leadershipPeople, listRocks, type Person, type Rock } from "@/server/eos-db";
 
 import { Pill } from "../../production-ui";
@@ -73,7 +73,7 @@ function RockCard({ rock, people }: { rock: Rock; people: Person[] }) {
 
 /** Three to seven 90-day priorities a quarter, each with one owner. */
 export default async function RocksPage({ searchParams }: { searchParams: Promise<{ quarter?: string }> }) {
-  await requireLeadership();
+  await requireEosTool("rocks");
   const typed = (await searchParams).quarter ?? "";
   const current = quarterOf(businessToday());
   const quarter = isQuarter(typed) ? typed : current;

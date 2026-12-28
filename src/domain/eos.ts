@@ -4,6 +4,30 @@
  */
 
 export const MAX_TITLE = 200;
+
+// ---------------------------------------------------------------------------
+// Access: the owner sees every tool and chooses which ones each Integrator sees.
+// ---------------------------------------------------------------------------
+
+export const EOS_TOOLS = ["scorecard", "rocks", "issues", "todos", "l10", "vto", "accountability"] as const;
+export type EosTool = (typeof EOS_TOOLS)[number];
+export const EOS_TOOL_LABELS: Record<EosTool, string> = {
+  scorecard: "Scorecard",
+  rocks: "Rocks",
+  issues: "Issues",
+  todos: "To-dos",
+  l10: "Level 10 meeting",
+  vto: "V/TO",
+  accountability: "Accountability Chart",
+};
+
+/** What a new Integrator sees until the owner changes it. */
+export const DEFAULT_INTEGRATOR_TOOLS: readonly EosTool[] = ["todos"];
+
+/** Stored or submitted tool names, kept only when they are tools, in the usual order. */
+export function readTools(values: readonly unknown[]): EosTool[] {
+  return EOS_TOOLS.filter((tool) => values.includes(tool));
+}
 export const MAX_BODY = 4000;
 
 // ---------------------------------------------------------------------------

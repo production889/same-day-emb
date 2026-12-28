@@ -588,6 +588,12 @@ CREATE TABLE IF NOT EXISTS eos_meetings (
   headlines TEXT,
   ratings JSONB NOT NULL DEFAULT '{}'
 );
+-- Which EOS tools each Integrator may open, chosen by the owner. No row means DEFAULT_INTEGRATOR_TOOLS (src/domain/eos.ts).
+CREATE TABLE IF NOT EXISTS eos_access (
+  staff_id UUID PRIMARY KEY REFERENCES staff (id) ON DELETE CASCADE,
+  tools TEXT[] NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- The V/TO, one row per section.
 CREATE TABLE IF NOT EXISTS eos_vto (
   key TEXT PRIMARY KEY,

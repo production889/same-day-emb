@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { GOAL_DIRECTIONS, GOAL_LABELS, UNITS, UNIT_LABELS, formatValue, goalText, onGoal, recentWeeks, shortDate, type Measurable } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
-import { requireLeadership } from "@/server/auth";
+import { requireEosTool } from "@/server/auth";
 import { leadershipPeople, listMeasurables, listScores, type Person } from "@/server/eos-db";
 
 import { addMeasurableAction, archiveMeasurableAction, moveMeasurableAction, saveMeasurableAction, saveScoresAction } from "../actions";
@@ -52,7 +52,7 @@ const cellTone = (result: boolean | null) => (result === null ? "" : result ? "b
 
 /** Five to fifteen weekly numbers, each with one owner and a goal, for the last 13 weeks. */
 export default async function ScorecardPage() {
-  await requireLeadership();
+  await requireEosTool("scorecard");
   const weeks = recentWeeks(businessToday(), WEEKS);
   const [people, measurables, scores] = await Promise.all([leadershipPeople(), listMeasurables(), listScores(weeks)]);
 

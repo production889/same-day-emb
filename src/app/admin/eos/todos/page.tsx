@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { TODO_DAYS, addDays, todoCompletion } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
-import { requireLeadership } from "@/server/auth";
+import { requireEosTool } from "@/server/auth";
 import { leadershipPeople, listTodos, listTodosDue } from "@/server/eos-db";
 
 import { EosFrame, Empty, cardClass } from "../eos-ui";
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 /** Seven-day action items from the Level 10. Done ones stay visible for a week. */
 export default async function TodosPage() {
-  await requireLeadership();
+  await requireEosTool("todos");
   const today = businessToday();
   const [people, todos, dueLastWeek] = await Promise.all([leadershipPeople(), listTodos(addDays(today, -TODO_DAYS)), listTodosDue(addDays(today, -TODO_DAYS), today)]);
   const open = todos.filter((todo) => todo.doneOn === null);

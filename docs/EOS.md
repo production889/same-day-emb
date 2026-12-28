@@ -1,7 +1,17 @@
 # EOS tools (Traction)
 
 `/admin/eos` in the back office, for the leadership team: the owner (Visionary) and anyone with the **Integrator**
-role. Every page, action and data function checks `requireLeadership()`; nobody else can open them or reach the data.
+role. Nobody else can open them or reach the data.
+
+## Who sees what
+
+The owner sees every tool. On **Who sees what** (`/admin/eos/access`, owner only) the owner ticks which tools each
+Integrator can open; a new Integrator starts with **To-dos only**. Choices are kept in `eos_access`.
+
+Each tool page, action and data function checks `requireEosTool(tool)` (`src/server/auth.ts`), so a tool that isn't
+shared can't be opened or changed even with a link. The Overview, Start here guide, tabs and Level 10 page show only
+shared tools; the V/TO shows company Rocks only to someone who can open Rocks, and a to-do shows the issue it came from
+only to someone who can open Issues.
 
 The Integrator role otherwise has the same access as the front office (quotes, invoices, customers, texts, Today, the
 floor, digitizing, marketing), including approving quotes and finalizing invoices. It does not get API spend,
