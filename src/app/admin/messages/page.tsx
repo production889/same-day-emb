@@ -122,7 +122,7 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
 }
 
 function describe(kind: ThreadKind, others: string[]): string {
-  if (kind === "shop") return "Everyone in the shop: the owner, the front office and production.";
+  if (kind === "shop") return "Everyone in the shop: the owner, the Integrator, the front office and production.";
   if (kind === "direct") return "Just the two of you.";
   return `You, ${others.join(", ")}`;
 }

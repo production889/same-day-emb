@@ -301,3 +301,50 @@ html:has(.landing) {
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Invoice editor, laid out after the Invoice Fly app the owner pointed to: a light blue-grey page,
+ * white cards and a blue accent. Scoped to the invoice page only; the rest of the back office keeps
+ * its own colors. The semantic variables are set again here because :root resolves them to the dark
+ * values before they are inherited.
+ */
+.invoice-fly {
+  --sde-ink: #e8ebf3;
+  --sde-charcoal: #ffffff;
+  --sde-raised: #f1f3f8;
+  --sde-line: #e3e7ef;
+  --sde-line-strong: #b9c1cf;
+  --sde-lime: #2457d6;
+  --sde-lime-deep: #1c45b0;
+  --sde-white: #1d2433;
+  --sde-slate: #5b6576;
+  --sde-danger: #c0392b;
+  --sde-notice: #9a5a00;
+
+  --background: var(--sde-ink);
+  --foreground: var(--sde-white);
+  --card: var(--sde-charcoal);
+  --card-foreground: var(--sde-white);
+  --popover: var(--sde-charcoal);
+  --popover-foreground: var(--sde-white);
+  --primary: var(--sde-lime);
+  --primary-foreground: #ffffff;
+  --secondary: var(--sde-raised);
+  --secondary-foreground: var(--sde-white);
+  --muted: var(--sde-raised);
+  --muted-foreground: var(--sde-slate);
+  --accent: var(--sde-raised);
+  --accent-foreground: var(--sde-white);
+  --destructive: var(--sde-danger);
+  --border: var(--sde-line);
+  --input: var(--sde-line-strong);
+  --ring: var(--sde-lime);
+
+  color-scheme: light;
+  background-color: var(--sde-ink);
+  color: var(--sde-white);
+}
+
+.invoice-fly input[type="date"] {
+  color-scheme: light;
+}
