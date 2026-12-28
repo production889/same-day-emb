@@ -4,7 +4,7 @@
 export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, formOn, one, database }) {
   await database.query("DELETE FROM marketing_videos");
   const text = async (response) => (await response.text()).replace(/<!-- -->/g, "");
-  const video = (title) => one("SELECT *, id::text, to_char(month, 'YYYY-MM') AS month, posted_on::text FROM marketing_videos WHERE title = $1", [title]);
+  const video = (title) => one("SELECT *, id::text, to_char(month, 'YYYY-MM') AS month, posted_on::text, due::text AS due_on FROM marketing_videos WHERE title = $1", [title]);
 
   // --- Who gets in ----------------------------------------------------------------------------------
   const inAs = await choose(await addPerson("Mia Marketing", "mia", "marketing"), "lights camera thread");
@@ -51,6 +51,27 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
   check("posting fills in the date", /^\d{4}-\d{2}-\d{2}$/.test(posted.posted_on ?? ""), String(posted.posted_on));
   check("a posted video counts in the month it went out", (await text(await mia.get(`/admin/marketing?month=${posted.posted_on.slice(0, 7)}`))).includes("Puff test") && !(await text(await mia.get(path))).includes("Puff test"));
 
+  // --- Due dates, who has it, and time in stage ----------------------------------------------------------
+  await add({ title: "Late one", month: "2020-01", due: "2020-01-15", assignedTo: "mia marketing" });
+  await add({ title: "On time", month: "2099-02", due: "2099-02-10" });
+  const lateOne = await video("Late one");
+  check("a video keeps its due date, and the assigned name as the login has it", lateOne.due_on === "2020-01-15" && lateOne.assigned_to === "Mia Marketing" && lateOne.stage_exact === true, JSON.stringify(lateOne));
+  const lateBoard = await text(await mia.get("/admin/marketing?month=late"));
+  check("late videos show together from any month, marked late", lateBoard.includes("Late one") && lateBoard.includes("· late") && !lateBoard.includes("On time"));
+  const mine = await text(await mia.get("/admin/marketing?month=all&assigned=Mia+Marketing"));
+  const nobodys = await text(await mia.get("/admin/marketing?month=all&assigned=-"));
+  check("the board filters by who it is assigned to, or nobody", mine.includes("Late one") && !mine.includes("On time") && nobodys.includes("On time") && !nobodys.includes("Late one"));
+  await database.query("UPDATE marketing_videos SET stage_since = now() - interval '5 days' WHERE title = 'Late one'");
+  const saveLate = async (status) => {
+    const fields = formOn(await text(await mia.get(`/admin/marketing/${lateOne.id}`)), "Planned month");
+    if (status) fields.set("status", status);
+    await mia.post(`/admin/marketing/${lateOne.id}`, fields);
+    return text(await mia.get(`/admin/marketing/${lateOne.id}`));
+  };
+  check("saving without changing the stage keeps its time in the stage", (await saveLate()).includes("5 days in this stage"));
+  check("changing the stage starts the count again", (await saveLate("filming")).includes("In this stage since today"));
+  await database.query("DELETE FROM marketing_videos WHERE title IN ('Late one', 'On time')");
+
   const edit = `/admin/marketing/${posted.id}`;
   const form = formOn(await text(await mia.get(edit)), "Date posted");
   form.set("status", "editing");
@@ -73,7 +94,7 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
   };
   const first = await bring(csv);
   const quick = await video("Quick, stitch");
-  check("the planner comes in under its months, and a video already here stays as it is", first.includes("3 added, 1 already here") && quick?.month === "2098-12" && quick.status === "scheduled" && quick.platforms.join() === "Instagram,TikTok" && (await video("Old hat")).month === null && (await video("Puff test")).status === "editing", JSON.stringify(quick));
+  check("the planner comes in under its months, and a video already here stays as it is", first.includes("3 added, 1 already here") && quick?.month === "2098-12" && quick.status === "scheduled" && quick.stage_exact === false && quick.platforms.join() === "Instagram,TikTok" && (await video("Old hat")).month === null && (await video("Puff test")).status === "editing", JSON.stringify(quick));
   check("importing the same tab again adds nothing", (await bring(csv)).includes("0 added") && (await one("SELECT count(*)::int AS n FROM marketing_videos")).n === 4);
   check("a file that isn't the planner is refused", (await bring("Date,Occasion\n1,2")).includes("have the planner"));
 

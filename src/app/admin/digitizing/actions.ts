@@ -49,6 +49,15 @@ export async function createOrderAction(formData: FormData): Promise<void> {
   redirect(id === null ? "/admin/digitizing/new?error=owner" : `/admin/digitizing/${id}`);
 }
 
+/** A sample: an order with no customer or quote, named by staff. */
+export async function createSampleOrderAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const title = line(formData, "title");
+  if (title === null) redirect("/admin/digitizing/new?error=title");
+  const id = await createOrder({ sampleTitle: title });
+  redirect(id === null ? "/admin/digitizing/new?error=owner" : `/admin/digitizing/${id}`);
+}
+
 /** Saves the order's details. The Send button also sends it to the digitizer. */
 export async function saveOrderAction(formData: FormData): Promise<void> {
   await requireAdmin();

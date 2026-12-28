@@ -4,10 +4,10 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
-import { monthOf } from "@/domain/marketing";
+import { monthOf, timeInStage } from "@/domain/marketing";
 import { businessToday } from "@/domain/pricing";
 import { requireMarketing } from "@/server/auth";
-import { getVideo } from "@/server/marketing-db";
+import { assignableNames, getVideo } from "@/server/marketing-db";
 
 import { AdminShell } from "../../admin-shell";
 import { timestamp } from "../../format";
@@ -32,9 +32,9 @@ export default async function VideoPage({ params, searchParams }: { params: Prom
         </Link>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight break-words md:text-3xl">{video.title}</h1>
         <p className="mt-2 text-sm text-slate">
-          Last changed by {video.updatedBy}, {timestamp(video.updatedAt)}
+          {[timeInStage(video), `Last changed by ${video.updatedBy}, ${timestamp(video.updatedAt)}`].filter(Boolean).join(" · ")}
         </p>
-        <VideoForm key={video.updatedAt} id={video.id} video={video} today={businessToday()} />
+        <VideoForm key={video.updatedAt} id={video.id} video={video} today={businessToday()} names={await assignableNames()} />
         <form action={deleteVideoAction} className="mt-10 flex flex-wrap items-center gap-4 border-t border-line pt-6">
           <input type="hidden" name="id" value={video.id} />
           <label className="flex min-h-10 items-center gap-2 text-sm">

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
-import { VIDEO_LABELS, VIDEO_STATUSES, byMonth, countByStatus, isMonth, monthLabel, monthOf, nextStatus } from "@/domain/marketing";
+import { VIDEO_LABELS, VIDEO_STATUSES, byDue, byMonth, countByStatus, isLate, isMonth, monthLabel, monthOf, nextStatus, timeInStage, type VideoStatus } from "@/domain/marketing";
 import { businessToday } from "@/domain/pricing";
 import { requireMarketing } from "@/server/auth";
 import { listVideos, type Video } from "@/server/marketing-db";
@@ -18,22 +18,36 @@ export const dynamic = "force-dynamic";
 const NOTICES: Record<string, string> = { saved: "Saved.", deleted: "Video deleted." };
 const selectClass = "h-11 rounded-lg border border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 
+/** In the address, for videos assigned to nobody. A name is never only dashes (sameName). */
+const NOBODY = "-";
+
+/** The next to go out first. Posted ones have nothing left to be on time for, so they stay as they came. */
+function columnOrder(videos: Video[], status: VideoStatus): Video[] {
+  const inColumn = videos.filter((video) => video.status === status);
+  return status === "posted" ? inColumn : byDue(inColumn);
+}
+
 /** Every video by stage, for one month at a time. The office and marketing see the same board. */
-export default async function MarketingPage({ searchParams }: { searchParams: Promise<{ month?: string; person?: string; notice?: string }> }) {
+export default async function MarketingPage({ searchParams }: { searchParams: Promise<{ month?: string; person?: string; assigned?: string; notice?: string }> }) {
   await requireMarketing();
   const params = await searchParams;
   const all = await listVideos();
-  const thisMonth = businessToday().slice(0, 7);
-  const month = params.month === "all" || params.month === "older" || (params.month !== undefined && isMonth(params.month)) ? params.month : thisMonth;
+  const today = businessToday();
+  const thisMonth = today.slice(0, 7);
+  const month = params.month === "all" || params.month === "older" || params.month === "late" || (params.month !== undefined && isMonth(params.month)) ? params.month : thisMonth;
   const people = [...new Set(all.flatMap((video) => video.people))].sort((a, b) => a.localeCompare(b));
   const person = params.person !== undefined && people.includes(params.person) ? params.person : "";
 
-  const forPerson = person === "" ? all : all.filter((video) => video.people.includes(person));
-  const months = byMonth(forPerson, [...new Set([thisMonth, ...(isMonth(month) ? [month] : [])])]);
-  const shown = month === "all" ? forPerson : forPerson.filter((video) => (monthOf(video) ?? "older") === month);
+  const assignees = [...new Set(all.flatMap((video) => video.assignedTo ?? []))].sort((a, b) => a.localeCompare(b));
+  const assigned = params.assigned !== undefined && (params.assigned === NOBODY || assignees.includes(params.assigned)) ? params.assigned : "";
+
+  const matching = all.filter((video) => (person === "" || video.people.includes(person)) && (assigned === "" || (video.assignedTo ?? NOBODY) === assigned));
+  const months = byMonth(matching, [...new Set([thisMonth, ...(isMonth(month) ? [month] : [])])]);
+  const late = matching.filter((video) => isLate(video, today));
+  const shown = month === "all" ? matching : month === "late" ? late : matching.filter((video) => (monthOf(video) ?? "older") === month);
   const counts = countByStatus(shown);
-  const label = month === "all" ? "All months" : monthLabel(month === "older" ? null : month);
-  const monthHref = (value: string) => `/admin/marketing?${new URLSearchParams({ month: value, ...(person ? { person } : {}) })}`;
+  const label = month === "all" ? "All months" : month === "late" ? "Late" : monthLabel(month === "older" ? null : month);
+  const monthHref = (value: string) => `/admin/marketing?${new URLSearchParams({ month: value, ...(person ? { person } : {}), ...(assigned ? { assigned } : {}) })}`;
 
   return (
     <AdminShell active="marketing">
@@ -42,7 +56,15 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
           <div>
             <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Marketing</h1>
             <p className="mt-1 text-sm text-slate">
-              {label}: {counts.posted} of {shown.length} {shown.length === 1 ? "video" : "videos"} posted
+              {month === "late" ? `Late: ${shown.length} ${shown.length === 1 ? "video" : "videos"} past the due date` : `${label}: ${counts.posted} of ${shown.length} ${shown.length === 1 ? "video" : "videos"} posted`}
+              {late.length > 0 && month !== "late" ? (
+                <>
+                  {" · "}
+                  <Link href={monthHref("late")} className="font-semibold text-danger hover:underline">
+                    {late.length} late
+                  </Link>
+                </>
+              ) : null}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -65,9 +87,22 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
             Month
             <select key={month} name="month" defaultValue={month} className={selectClass}>
               <option value="all">All months</option>
+              <option value="late">Late, any month</option>
               {months.map((row) => (
                 <option key={row.month ?? "older"} value={row.month ?? "older"}>
                   {monthLabel(row.month)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm text-slate">
+            Assigned to
+            <select key={assigned} name="assigned" defaultValue={assigned} className={selectClass}>
+              <option value="">Anyone</option>
+              <option value={NOBODY}>Nobody yet</option>
+              {assignees.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </select>
@@ -106,7 +141,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
               {counts[status] === 0 ? (
                 <p className="rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-slate">Nothing here.</p>
               ) : (
-                shown.filter((video) => video.status === status).map((video) => <VideoCard key={video.id} video={video} showMonth={month === "all"} />)
+                columnOrder(shown, status).map((video) => <VideoCard key={video.id} video={video} showMonth={month === "all" || month === "late"} today={today} />)
               )}
             </section>
           ))}
@@ -114,7 +149,8 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
 
         <section aria-labelledby="by-month" className="mt-4">
           <h2 id="by-month" className="font-semibold">
-            By month{person ? ` · ${person}` : ""}
+            By month{person ? ` · with ${person}` : ""}
+            {assigned ? ` · assigned to ${assigned === NOBODY ? "nobody" : assigned}` : ""}
           </h2>
           <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-charcoal">
             <table className="w-full min-w-[40rem] text-sm">
@@ -158,7 +194,9 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   );
 }
 
-function VideoCard({ video, showMonth }: { video: Video; showMonth: boolean }) {
+function VideoCard({ video, showMonth, today }: { video: Video; showMonth: boolean; today: string }) {
+  const late = isLate(video, today);
+  const inStage = timeInStage(video);
   const next = nextStatus(video.status);
   return (
     <article className="flex flex-col gap-2 rounded-xl border border-line bg-charcoal p-4">
@@ -167,6 +205,12 @@ function VideoCard({ video, showMonth }: { video: Video; showMonth: boolean }) {
           {video.title}
         </Link>
       </h3>
+      {video.status !== "posted" && (video.due || video.assignedTo) ? (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          {video.assignedTo ? <span className="font-medium">{video.assignedTo}</span> : null}
+          {video.due ? <span className={late ? "font-semibold text-danger" : "text-slate"}>{`Due ${shortDay(video.due)}${late ? " · late" : ""}`}</span> : null}
+        </p>
+      ) : null}
       {video.people.length > 0 ? <p className="text-sm text-slate">With {video.people.join(", ")}</p> : null}
       {video.styles.length > 0 ? (
         <p className="flex flex-wrap gap-1.5">
@@ -181,6 +225,7 @@ function VideoCard({ video, showMonth }: { video: Video; showMonth: boolean }) {
       {showMonth || video.status === "posted" ? (
         <p className="text-sm text-slate">{[showMonth ? monthLabel(monthOf(video)) : null, video.status === "posted" ? (video.postedOn ? `Posted ${shortDay(video.postedOn)}` : "No date posted") : null].filter(Boolean).join(" · ")}</p>
       ) : null}
+      {inStage ? <p className="text-sm text-slate">{inStage}</p> : null}
       {video.link || next ? (
         <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
           {next ? (

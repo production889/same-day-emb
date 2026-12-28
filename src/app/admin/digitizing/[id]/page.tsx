@@ -113,6 +113,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                     Open the customer
                   </Link>
                 </>
+              ) : office ? (
+                <> · Sample, no customer</>
               ) : null}
             </p>
           </div>
@@ -126,7 +128,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         ) : null}
         {notice && NOTICES[notice] ? (
           <p role="status" className="mt-5 rounded-lg border border-line-strong bg-raised/40 px-4 py-3 text-sm">
-            {NOTICES[notice]}
+            {notice === "approved" && office && !office.quoteId && !office.customerId ? "Approved. This is a sample, so the files stay on this order." : NOTICES[notice]}
             {email === "failed" ? <span className="font-semibold text-notice"> The email about it didn&apos;t go out, so let them know yourself.</span> : null}
           </p>
         ) : null}

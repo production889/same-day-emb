@@ -221,7 +221,7 @@ function BlankPicker({ onAdd }: { onAdd: (line: { description: string; style: st
           <div className="mt-3 flex flex-wrap gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {(picked?.image ?? detail.style.image) ? <img src={picked?.image ?? detail.style.image ?? ""} alt={`${color ?? ""} ${detail.style.brandName} ${detail.style.styleName}`} className="size-40 rounded-lg bg-white object-contain" /> : null}
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_12rem]">
               <p className="text-lg font-semibold">
                 {detail.style.brandName} {detail.style.styleName}
               </p>
