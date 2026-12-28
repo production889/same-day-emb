@@ -47,7 +47,10 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     const fields = formOn(await page(path), marker);
     if (fields === null) return { location: null, missing: true };
     // A null value unticks a box the page has ticked, the way a person would.
-    for (const [name, value] of Object.entries(extra)) value === null ? fields.delete(name) : fields.set(name, value);
+    for (const [name, value] of Object.entries(extra)) {
+      if (value === null) fields.delete(name);
+      else fields.set(name, value);
+    }
     const response = await post(path, fields);
     return { location: response.headers.get("location"), fields, response };
   };
