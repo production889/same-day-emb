@@ -58,7 +58,7 @@ decoration; notes; paid or not. No prices. The site header and footer are left o
   list) also asks Stripe. An email that says "I paid" is attached to the invoice and changes nothing.
 - When an invoice made from a quote is paid, the quote is marked paid too, so the quote's own payment
   link stops working.
-- Duplicates are stopped by the database: one draft per New invoice click (the page supplies the id),
+- Duplicates are stopped by the database: one draft per Create invoice click (the page supplies the id),
   one invoice per quote, one draft per email thread, each email handled once, each Stripe event handled
   once. Finalizing takes a two-minute claim on the invoice, and every Stripe write that creates
   something carries an idempotency key.
