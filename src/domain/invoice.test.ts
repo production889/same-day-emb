@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canFinalize, checkReading, mergeEmailItems, parseDollars, problems, stripeLineDescription, totals, type InvoiceDraft, type InvoiceItem } from "./invoice";
+import { canFinalize, checkReading, mergeEmailItems, parseDollars, problems, salesTaxCents, stripeLineDescription, totals, type InvoiceDraft, type InvoiceItem } from "./invoice";
 
 const item = (over: Partial<InvoiceItem> = {}): InvoiceItem => ({
   kind: "item",
@@ -168,5 +168,33 @@ describe("the line text sent to Stripe", () => {
 
   it("is just the name for a fee", () => {
     expect(stripeLineDescription(item({ kind: "setup", description: "Setup fee", style: null, quantity: 1 }))).toBe("Setup fee");
+  });
+
+  it("adds the size, thread color and a customer-supplied mark", () => {
+    expect(stripeLineDescription(item({ style: null, size: "L", threadColor: "Red", customerSupplied: true }))).toBe(
+      "80 × black hats (size L, Red thread, customer supplied) at $14.25 each",
+    );
+  });
+});
+
+describe("sales tax on a draft", () => {
+  it("taxes the items and setup fee less the discount, not shipping, rounding a half cent up", () => {
+    const items = [
+      item({ quantity: 10, unitCents: 1000 }),
+      item({ kind: "setup", description: "Setup fee", quantity: 1, unitCents: 5000 }),
+      item({ kind: "shipping", description: "Shipping", quantity: 1, unitCents: 2000 }),
+      item({ kind: "discount", description: "Discount", quantity: 1, unitCents: 2000 }),
+    ];
+    // (10000 + 5000 - 2000) x 8.75% = 1137.5, charged as 1138.
+    expect(salesTaxCents(items, 0.0875)).toBe(1138);
+  });
+
+  it("is unknown while a price is missing, and never below zero", () => {
+    expect(salesTaxCents([item({ unitCents: null })], 0.0875)).toBeNull();
+    expect(salesTaxCents([item({ quantity: 1, unitCents: 100 }), item({ kind: "discount", quantity: 1, unitCents: 500 })], 0.0875)).toBe(0);
+  });
+
+  it("asks for paid in full or deposit when it was never chosen", () => {
+    expect(problems(ready({ paymentTerms: null })).some((problem) => problem.blocking && problem.text.includes("deposit"))).toBe(true);
   });
 });

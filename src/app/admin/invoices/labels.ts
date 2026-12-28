@@ -15,7 +15,7 @@ export const INVOICE_BADGE_CLASSES: Record<InvoiceStatus, string> = {
 };
 
 export const SOURCE_LABELS: Record<InvoiceSource, string> = {
-  manual: "Made in the back office",
+  manual: "Made in person",
   quote: "From an approved quote",
   email: "From an email",
   text: "From a text conversation",

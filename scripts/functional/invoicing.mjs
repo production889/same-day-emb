@@ -91,35 +91,34 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     fulfillment: "shipping",
     deadline: "June 12",
     decoration: "left chest embroidery",
-    taxTreatment: "added",
-    taxAmount: "12.34",
+    chargeTax: "yes",
     notes: "Thank you for your order.",
   };
-  // First without a due date: the draft saves, and finalizing is blocked with the reason shown.
+  // First without paid in full or deposit: the draft saves, and finalizing is blocked with the reason shown.
   const firstSave = await submit(manualPath, "Save draft", draftFields);
   check("a draft saves", firstSave.location?.includes("notice=saved"), String(firstSave.location));
   let manualPage = await page(manualPath);
   check(
-    "the preview shows subtotal, discount, tax and total",
-    manualPage.includes("$489.00") && manualPage.includes("$20.00") && manualPage.includes("$12.34") && manualPage.includes("$481.34"),
+    "the preview shows subtotal, discount, tax worked out at 8.75% (items and setup, less discount) and total",
+    manualPage.includes("$489.00") && manualPage.includes("$20.00") && manualPage.includes("$39.73") && manualPage.includes("$508.73"),
   );
-  check("a draft with a missing detail says what to confirm", manualPage.includes("Choose when payment is due."));
+  check("a draft with a missing detail says what to confirm", manualPage.includes("Choose paid in full or deposit."));
   const blocked = await submit(manualPath, "Finalize and get payment link");
   check("finalizing is blocked while a detail is missing", blocked.location?.includes("error=not-ready") && standIns.invoices.size === 0, String(blocked.location));
 
-  await submit(manualPath, "Save draft", { ...draftFields, dueDays: "7" });
+  await submit(manualPath, "Save draft", { ...draftFields, paymentTerms: "full" });
   check("saving a draft sends nothing to Stripe", standIns.invoices.size === 0 && standIns.customers.size === 0);
   const finalizeForm = formOn(await page(manualPath), "Finalize and get payment link");
   const finalized = await post(manualPath, finalizeForm);
   const manualRow = await one("SELECT status, stripe_invoice_id, stripe_url, total_cents, sent_at FROM invoices WHERE id = $1", [manualId]);
   const stripeManual = standIns.invoices.get(manualRow.stripe_invoice_id);
   check("finalizing is its own step and makes the Stripe invoice", finalized.headers.get("location")?.includes("notice=finalized") && manualRow.status === "open", JSON.stringify(manualRow));
-  check("Stripe's total equals the previewed total", manualRow.total_cents === 48134 && stripeManual?.lines.reduce((sum, line) => sum + line.amount, 0) === 48134);
+  check("Stripe's total equals the previewed total", manualRow.total_cents === 50873 && stripeManual?.lines.reduce((sum, line) => sum + line.amount, 0) === 50873);
   check(
     "the Stripe invoice has the lines, a negative discount and the tax line",
     stripeManual?.lines.some((line) => line.amount === 44400 && line.description.includes("24 × navy polos (Port Authority K500)")) &&
       stripeManual?.lines.some((line) => line.amount === -2000) &&
-      stripeManual?.lines.some((line) => line.amount === 1234 && line.description === "Sales tax"),
+      stripeManual?.lines.some((line) => line.amount === 3973 && line.description === "Sales tax"),
     JSON.stringify(stripeManual?.lines),
   );
   check("Stripe is told not to finalize or email on its own", stripeManual?.params.get("auto_advance") === "false" && stripeManual?.params.get("collection_method") === "send_invoice");
@@ -157,7 +156,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const walkIn = await submit("/admin/invoices", "New invoice");
   const walkInId = invoiceIdFrom(walkIn.location);
   const walkInPath = `/admin/invoices/${walkInId}`;
-  await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", taxTreatment: "none", dueDays: "1" });
+  await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", paymentTerms: "full" });
   check("Stripe drafts are made to hold only our lines: no pending items, no customer coupon, no Stripe tax", (() => {
     const created = [...standIns.invoices.values()].at(-1)?.params;
     return !created || (created.get("pending_invoice_items_behavior") === "exclude" && created.get("automatic_tax[enabled]") === "false" && created.get("discounts") === "");
@@ -279,7 +278,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     fromQuote.status === "draft" && fromQuote.quote_id === quoteId && quoteCents === 65250 && fromQuote.items[0].unitCents === 1234 && fromQuote.items[0].quantity === 50 && fromQuote.items.every((item) => item.priceSource === "quote"),
     JSON.stringify(fromQuote.items),
   );
-  await submit(quoteInvoicePath, "Save draft", { fulfillment: "pickup", dueDays: "7", desc_0: "hoodies", qty_0: "50", price_0: "1.00", discount: "500", taxTreatment: "none" });
+  await submit(quoteInvoicePath, "Save draft", { fulfillment: "pickup", paymentTerms: "full", desc_0: "hoodies", qty_0: "50", price_0: "1.00", discount: "500" });
   const afterTamper = await one("SELECT items, tax_treatment, fulfillment FROM invoices WHERE id = $1", [quoteInvoiceId]);
   check(
     "an invoice made from a quote keeps the quote's prices even if other prices are posted",
@@ -361,7 +360,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("the email draft can't be finalized before staff confirm style and price", hatFinalizeBlocked.location?.includes("error=not-ready") && standIns.invoices.size === stripeInvoicesBefore);
 
   // Staff verify the style and the price, choose tax and terms, and mark it reviewed.
-  await submit(hatsPath, "Save draft", { desc_0: "black hats", style_0: "Richardson 112", qty_0: "100", price_0: "14.25", from_0: "email", fulfillment: "pickup", taxTreatment: "none", dueDays: "7" });
+  await submit(hatsPath, "Save draft", { desc_0: "black hats", style_0: "Richardson 112", qty_0: "100", price_0: "14.25", from_0: "email", fulfillment: "pickup", paymentTerms: "full" });
   const unreviewed = await submit(hatsPath, "Finalize and get payment link");
   check("it still can't be finalized until someone marks it reviewed", unreviewed.location?.includes("error=not-ready"));
   check("marking reviewed needs the box ticked", (await submit(hatsPath, "Mark reviewed")).location?.includes("error=review-confirm"));
@@ -407,7 +406,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("the deadline is kept in the customer's own words", quoteDraft?.deadline === "by next Friday", String(quoteDraft?.deadline));
   const quoteDraftPath = `/admin/invoices/${quoteDraft.id}`;
-  await submit(quoteDraftPath, "Save draft", { desc_0: "navy polos", style_0: "K500", qty_0: "30", price_0: "19", from_0: "email", fulfillment: "pickup", taxTreatment: "none", dueDays: "7" });
+  await submit(quoteDraftPath, "Save draft", { desc_0: "navy polos", style_0: "K500", qty_0: "30", price_0: "19", from_0: "email", fulfillment: "pickup", paymentTerms: "full" });
   const quoteBlocked = await submit(quoteDraftPath, "Finalize and get payment link");
   check(
     "a quote request with every field filled in still can't be finalized until staff confirm the order",
