@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
+import { BadgeDollarSign, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
-import { ROLE_LABELS, landingFor } from "@/domain/staff";
+import { ROLE_LABELS, isLeadershipRole, landingFor } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
 import { countDigitizing } from "@/server/digitizing-db";
 import { countQuotesByStatus } from "@/server/db";
@@ -14,7 +14,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
+export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review" | "eos";
 
 interface NavItem {
   section: AdminSection;
@@ -43,6 +43,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
   }
   const [counts, unanswered, digitizing] = await Promise.all([countQuotesByStatus(), countUnansweredTexts(), countDigitizing(user)]);
   const items: NavItem[] = [
+    ...(isLeadershipRole(user.role) ? [{ section: "eos", href: "/admin/eos", label: "EOS", icon: Compass, count: null } satisfies NavItem] : []),
     { section: "today", href: "/admin/today", label: "Today", icon: LayoutDashboard, count: null },
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
