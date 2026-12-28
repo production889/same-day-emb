@@ -1,28 +1,34 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CirclePlus, Plus, Trash2 } from "lucide-react";
+import { CirclePlus, Plus, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { blankLine } from "@/domain/blanks";
-import { TAX_LABELS, formatCents, parseDollars } from "@/domain/invoice";
+import { formatCents, parseDollars, salesTaxCents, type InvoiceItem } from "@/domain/invoice";
 
 import { flyButtonClass, flyCardClass } from "./fly";
 
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
 const MAX_ROWS = 40;
+const SIZE_SUGGESTIONS = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL", "Youth", "OSFA"];
 
 export interface LineRow {
   key: number;
   description: string;
   style: string;
+  size: string;
+  threadColor: string;
   quantity: string;
   price: string;
   fromEmail: boolean;
+  customerSupplied: boolean;
   /** A photo of the blank, when the line came from S&S. Shown here only. */
   image: string | null;
 }
+
+type TextField = "description" | "style" | "size" | "threadColor" | "quantity" | "price";
 
 interface Style {
   styleID: number;
@@ -65,36 +71,58 @@ interface Extras {
   setupFee: string;
   shipping: string;
   discount: string;
-  taxTreatment: "" | "none" | "added";
-  taxAmount: string;
+  chargeTax: boolean;
 }
+
+const blankRow = (key: number): LineRow => ({ key, description: "", style: "", size: "", threadColor: "", quantity: "1", price: "", fromEmail: false, customerSupplied: false, image: null });
 
 /**
  * The editable Items card and the Discount / Tax / Total card of a draft invoice, plus a picker that adds a
  * blank from S&S. A picked blank fills the description, style and quantity; the price is always left for
- * staff to type. The totals here only add up what staff typed, so they can see it before saving.
+ * staff to type. Sales tax is worked out at the shop's rate on the items and setup fee, less any discount;
+ * the server works it out again when the draft is saved.
  */
-export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "key" | "image">[]; extras: Extras; ssOn: boolean }) {
+export function LineItems({
+  initial,
+  extras,
+  ssOn,
+  taxRate,
+}: {
+  initial: Omit<LineRow, "key" | "image">[];
+  extras: Extras;
+  ssOn: boolean;
+  taxRate: number;
+}) {
   const nextKey = useRef(initial.length);
   const [rows, setRows] = useState<LineRow[]>(() => initial.map((row, index) => ({ ...row, key: index, image: null })));
   const [amounts, setAmounts] = useState<Extras>(extras);
   const [picking, setPicking] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [adding, setAdding] = useState<LineRow>(() => blankRow(-1));
 
-  const update = (key: number, field: "description" | "style" | "quantity" | "price", value: string) =>
-    setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
+  const update = (key: number, field: TextField, value: string) => setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
+  const toggleSupplied = (key: number) => setRows((current) => current.map((row) => (row.key === key ? { ...row, customerSupplied: !row.customerSupplied } : row)));
   const remove = (key: number) => setRows((current) => current.filter((row) => row.key !== key));
 
-  const addRow = () => setRows((current) => (current.length >= MAX_ROWS ? current : [...current, { key: nextKey.current++, description: "", style: "", quantity: "1", price: "", fromEmail: false, image: null }]));
+  const openAdd = () => {
+    setAdding(blankRow(-1));
+    dialog.current?.showModal();
+  };
+  const confirmAdd = () => {
+    if (adding.description.trim() === "") return;
+    setRows((current) => (current.length >= MAX_ROWS ? current : [...current, { ...adding, key: nextKey.current++ }]));
+    dialog.current?.close();
+  };
 
   const addBlank = (line: { description: string; style: string; quantity: number }, image: string | null) =>
     setRows((current) => {
-      const filled = { description: line.description, style: line.style, quantity: String(line.quantity), price: "", fromEmail: false, image };
+      const filled = { description: line.description, style: line.style, quantity: String(line.quantity), price: "", fromEmail: false, customerSupplied: false, image };
       const empty = current.findIndex(isEmpty);
       if (empty >= 0) return current.map((row, index) => (index === empty ? { ...row, ...filled } : row));
-      return current.length >= MAX_ROWS ? current : [...current, { key: nextKey.current++, ...filled }];
+      return current.length >= MAX_ROWS ? current : [...current, { ...blankRow(nextKey.current++), ...filled }];
     });
 
-  const set = (field: keyof Extras, value: string) => setAmounts((current) => ({ ...current, [field]: value }));
+  const set = (field: "setupFee" | "shipping" | "discount", value: string) => setAmounts((current) => ({ ...current, [field]: value }));
 
   const used = rows.filter((row) => !isEmpty(row));
   const lines = used.map(rowCents);
@@ -102,9 +130,18 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
   const setup = amountCents(amounts.setupFee);
   const shipping = amountCents(amounts.shipping);
   const discount = amountCents(amounts.discount);
-  const tax = amounts.taxTreatment === "added" ? amountCents(amounts.taxAmount) : 0;
+  const taxItems: InvoiceItem[] | null =
+    subtotal === null || setup === null || discount === null
+      ? null
+      : [
+          { kind: "item", description: "", style: null, quantity: 1, unitCents: subtotal, priceSource: null, fromEmail: false },
+          { kind: "setup", description: "", style: null, quantity: 1, unitCents: setup, priceSource: null, fromEmail: false },
+          { kind: "discount", description: "", style: null, quantity: 1, unitCents: discount, priceSource: null, fromEmail: false },
+        ];
+  const tax = !amounts.chargeTax ? 0 : taxItems === null ? null : salesTaxCents(taxItems, taxRate);
   const parts = [subtotal, setup, shipping, discount, tax];
   const total = parts.some((part) => part === null) ? null : (subtotal ?? 0) + (setup ?? 0) + (shipping ?? 0) - (discount ?? 0) + (tax ?? 0);
+  const ratePercent = Number((taxRate * 100).toFixed(3));
 
   return (
     <>
@@ -118,9 +155,10 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
             return (
               <li key={row.key} className="@container border-b border-line py-3">
                 <input type="hidden" name={`from_${index}`} value={row.fromEmail ? "email" : "staff"} />
-                <div className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 @xl:grid-cols-[2.75rem_1.6fr_1.1fr_4.5rem_6.5rem_6rem_2.25rem] @xl:items-center">
+                <input type="hidden" name={`csi_${index}`} value={row.customerSupplied ? "yes" : "no"} />
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 @4xl:grid-cols-[2.75rem_1.6fr_1fr_6rem_8rem_4.5rem_6.5rem_6rem_2.25rem] @4xl:items-center">
                   {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
-                  {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain @max-xl:hidden" /> : <span className="@max-xl:hidden" />}
+                  {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain @max-4xl:hidden" /> : <span className="@max-4xl:hidden" />}
                   <Input
                     name={`desc_${index}`}
                     aria-label={`Item ${index + 1} description`}
@@ -129,7 +167,7 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
                     value={row.description}
                     onChange={(event) => update(row.key, "description", event.target.value)}
                     autoComplete="off"
-                    className={`${fieldClass} @max-xl:col-span-2`}
+                    className={`${fieldClass} col-span-2 @4xl:col-span-1`}
                   />
                   <Input
                     name={`style_${index}`}
@@ -139,10 +177,31 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
                     onChange={(event) => update(row.key, "style", event.target.value)}
                     placeholder={row.fromEmail && !row.style ? "Style not confirmed" : "Style"}
                     autoComplete="off"
-                    className={`${fieldClass} @max-xl:col-span-2`}
+                    className={`${fieldClass} col-span-2 @4xl:col-span-1`}
                   />
-                  <div className="flex gap-2 @max-xl:col-span-2 @xl:contents">
-                    <Input name={`qty_${index}`} aria-label={`Item ${index + 1} quantity`} placeholder="Qty" inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} w-20 @xl:w-full`} />
+                  <Input
+                    name={`size_${index}`}
+                    aria-label={`Item ${index + 1} size`}
+                    list="invoice-sizes"
+                    maxLength={60}
+                    value={row.size}
+                    onChange={(event) => update(row.key, "size", event.target.value)}
+                    placeholder="Size"
+                    autoComplete="off"
+                    className={fieldClass}
+                  />
+                  <Input
+                    name={`thread_${index}`}
+                    aria-label={`Item ${index + 1} thread color`}
+                    maxLength={60}
+                    value={row.threadColor}
+                    onChange={(event) => update(row.key, "threadColor", event.target.value)}
+                    placeholder="Thread color"
+                    autoComplete="off"
+                    className={fieldClass}
+                  />
+                  <div className="col-span-2 flex gap-2 @4xl:col-span-1 @4xl:contents">
+                    <Input name={`qty_${index}`} aria-label={`Item ${index + 1} quantity`} placeholder="Qty" inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} w-20 @4xl:w-full`} />
                     <Input
                       name={`price_${index}`}
                       aria-label={`Item ${index + 1} price each`}
@@ -154,22 +213,35 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
                       autoComplete="off"
                       className={`${fieldClass} min-w-0 flex-1`}
                     />
-                    <span className="flex flex-1 items-center justify-end font-semibold tabular-nums @xl:flex-none">{line === null ? <span className="text-sm font-normal text-slate">—</span> : formatCents(line)}</span>
+                    <span className="flex flex-1 items-center justify-end font-semibold tabular-nums @4xl:flex-none">{line === null ? <span className="text-sm font-normal text-slate">—</span> : formatCents(line)}</span>
                     <button type="button" onClick={() => remove(row.key)} aria-label={`Remove item ${index + 1}`} className="flex size-9 shrink-0 items-center justify-center self-center rounded-full text-slate hover:bg-raised hover:text-danger">
                       <Trash2 className="size-4" aria-hidden />
                     </button>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => toggleSupplied(row.key)}
+                  aria-pressed={row.customerSupplied}
+                  className={`mt-2 inline-flex h-8 items-center rounded-full border px-3 text-sm font-semibold ${row.customerSupplied ? "border-lime bg-lime/15 text-lime" : "border-line-strong text-slate hover:text-foreground"}`}
+                >
+                  {row.customerSupplied ? "✓ Customer supplied item" : "Customer supplied item"}
+                </button>
               </li>
             );
           })}
         </ul>
+        <datalist id="invoice-sizes">
+          {SIZE_SUGGESTIONS.map((size) => (
+            <option key={size} value={size} />
+          ))}
+        </datalist>
         <div className="flex items-center justify-between py-3">
           <span className="font-medium">Subtotal</span>
           <span className="font-semibold tabular-nums">{subtotal === null ? <span className="text-sm text-notice">A price is missing</span> : formatCents(subtotal)}</span>
         </div>
         {rows.length < MAX_ROWS ? (
-          <button type="button" onClick={addRow} className={flyButtonClass}>
+          <button type="button" onClick={openAdd} className={flyButtonClass}>
             <CirclePlus className="size-5" aria-hidden />
             Add item
           </button>
@@ -187,6 +259,45 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
           </div>
         ) : null}
         <p className="mt-3 text-sm text-slate">Leave a price blank if it isn&apos;t confirmed yet. A price is never filled in for you.</p>
+
+        <dialog
+          ref={dialog}
+          aria-labelledby="add-item-heading"
+          className="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-2xl bg-charcoal p-0 text-foreground shadow-xl backdrop:bg-black/40"
+        >
+          <div className="flex flex-col gap-4 p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 id="add-item-heading" className="text-lg font-semibold">
+                Add item
+              </h3>
+              <button type="button" onClick={() => dialog.current?.close()} aria-label="Close" className="flex size-9 items-center justify-center rounded-full text-slate hover:bg-raised">
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAdding((current) => ({ ...current, customerSupplied: !current.customerSupplied }))}
+              aria-pressed={adding.customerSupplied}
+              className={`flex h-12 items-center justify-center rounded-xl border-2 px-4 font-semibold ${adding.customerSupplied ? "border-lime bg-lime/15 text-lime" : "border-line-strong text-foreground hover:border-lime"}`}
+            >
+              {adding.customerSupplied ? "✓ Customer supplied item" : "Customer supplied item"}
+            </button>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <DialogField label="Description" value={adding.description} onChange={(value) => setAdding((current) => ({ ...current, description: value }))} maxLength={120} wide />
+              <DialogField label="Style" value={adding.style} onChange={(value) => setAdding((current) => ({ ...current, style: value }))} maxLength={80} />
+              <DialogField label="Size" value={adding.size} onChange={(value) => setAdding((current) => ({ ...current, size: value }))} maxLength={60} list="invoice-sizes" />
+              <DialogField label="Thread color" value={adding.threadColor} onChange={(value) => setAdding((current) => ({ ...current, threadColor: value }))} maxLength={60} />
+              <DialogField label="Quantity" value={adding.quantity} onChange={(value) => setAdding((current) => ({ ...current, quantity: value }))} maxLength={6} inputMode="numeric" />
+              <DialogField label="Price each" value={adding.price} onChange={(value) => setAdding((current) => ({ ...current, price: value }))} maxLength={12} inputMode="decimal" />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" size="md" onClick={confirmAdd} disabled={adding.description.trim() === ""}>
+                Add to invoice
+              </Button>
+              <p className="text-sm text-slate">Nothing is saved until you save the draft.</p>
+            </div>
+          </div>
+        </dialog>
       </section>
 
       <section aria-label="Discount, tax and total" className={flyCardClass}>
@@ -195,30 +306,43 @@ export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "k
         <AmountRow label="Discount" name="discount" value={amounts.discount} onChange={(value) => set("discount", value)} cents={discount} minus />
         <div className="flex flex-wrap items-center justify-between gap-3 py-2">
           <label className="flex items-center gap-2 font-medium text-lime">
-            <span>Sales tax</span>
-            <select
-              name="taxTreatment"
-              value={amounts.taxTreatment}
-              onChange={(event) => set("taxTreatment", event.target.value)}
-              className="h-9 rounded-full border border-line-strong bg-raised px-3 text-sm font-normal text-foreground"
-            >
-              <option value="">Choose</option>
-              <option value="none">{TAX_LABELS.none}</option>
-              <option value="added">{TAX_LABELS.added}</option>
-            </select>
+            <input type="checkbox" name="chargeTax" value="yes" checked={amounts.chargeTax} onChange={(event) => setAmounts((current) => ({ ...current, chargeTax: event.target.checked }))} className="size-5" />
+            <span>Sales tax ({ratePercent}%)</span>
           </label>
-          {amounts.taxTreatment === "added" ? (
-            <Input name="taxAmount" aria-label="Sales tax amount" placeholder="Tax amount" inputMode="decimal" maxLength={12} value={amounts.taxAmount} onChange={(event) => set("taxAmount", event.target.value)} autoComplete="off" className={`${fieldClass} w-32 text-right`} />
-          ) : (
-            <span className="text-slate tabular-nums">{formatCents(0)}</span>
-          )}
+          <span className="text-slate tabular-nums">{tax === null ? "—" : formatCents(tax)}</span>
         </div>
-        <div className="mt-1 flex items-center justify-between border-t border-line pt-3">
+        <p className="text-sm text-slate">On the items and setup fee, less any discount. Shipping is not taxed. Untick for a tax-exempt customer.</p>
+        <div className="mt-2 flex items-center justify-between border-t border-line pt-3">
           <span className="font-medium">Total</span>
           <span className="text-lg font-semibold tabular-nums">{total === null ? <span className="text-sm text-notice">Not known yet</span> : formatCents(total)}</span>
         </div>
       </section>
     </>
+  );
+}
+
+function DialogField({
+  label,
+  value,
+  onChange,
+  maxLength,
+  inputMode,
+  list,
+  wide = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  maxLength: number;
+  inputMode?: "numeric" | "decimal";
+  list?: string;
+  wide?: boolean;
+}) {
+  return (
+    <label className={`flex flex-col gap-1.5 text-sm text-slate ${wide ? "sm:col-span-2" : ""}`}>
+      {label}
+      <Input value={value} onChange={(event) => onChange(event.target.value)} maxLength={maxLength} inputMode={inputMode} list={list} autoComplete="off" className={fieldClass} />
+    </label>
   );
 }
 

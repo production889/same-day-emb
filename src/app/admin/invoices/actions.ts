@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { hasAddress, readAddress } from "@/domain/address";
-import { DUE_DAY_OPTIONS, parseDollars, type InvoiceItem, type ItemKind } from "@/domain/invoice";
+import { SALES_TAX_RATE } from "@/config/pricing";
+import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
 import { getQuote } from "@/server/db";
@@ -87,6 +88,9 @@ function readItems(formData: FormData): InvoiceItem[] | "bad-item" {
       unitCents,
       priceSource: unitCents === null ? null : "staff",
       fromEmail: formData.get(`from_${index}`) === "email",
+      size: orNull(text(formData, `size_${index}`, 60).replace(/\s+/g, " ")),
+      threadColor: orNull(text(formData, `thread_${index}`, 60).replace(/\s+/g, " ")),
+      customerSupplied: formData.get(`csi_${index}`) === "yes",
     });
   }
   const extras: Array<[string, ItemKind, string]> = [
@@ -143,13 +147,11 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
   const items = fromQuote ? invoice.items : readItems(formData);
   if (items === "bad-item") redirect(`${back}?error=item`);
 
-  const tax = formData.get("taxTreatment");
-  const taxTreatment = fromQuote ? invoice.tax_treatment : tax === "none" || tax === "added" ? tax : null;
-  const taxText = text(formData, "taxAmount", 14);
-  const taxCents = fromQuote ? invoice.tax_cents : taxTreatment === "added" && taxText !== "" ? parseDollars(taxText) : null;
-  if (!fromQuote && taxTreatment === "added" && taxText !== "" && taxCents === null) redirect(`${back}?error=item`);
+  // Sales tax is worked out at the owner's rate unless staff untick it. It is never typed.
+  const taxTreatment = fromQuote ? invoice.tax_treatment : formData.get("chargeTax") === "yes" ? "added" : "none";
+  const taxCents = fromQuote ? invoice.tax_cents : taxTreatment === "added" ? salesTaxCents(items, SALES_TAX_RATE) : null;
   const fulfillment = formData.get("fulfillment");
-  const dueDays = Number(formData.get("dueDays"));
+  const terms = PAYMENT_TERMS.find((option) => option === formData.get("paymentTerms")) ?? null;
 
   const saved = await saveDraft(invoice.id, {
     customerId,
@@ -160,7 +162,9 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
     notes: orNull(text(formData, "notes", 500)),
     taxTreatment,
     taxCents,
-    dueDays: DUE_DAY_OPTIONS.some((option) => option === dueDays) ? dueDays : null,
+    // Staff no longer pick a due date; Stripe still needs one.
+    dueDays: invoice.due_days ?? DEFAULT_DUE_DAYS,
+    paymentTerms: terms,
   });
   redirect(`${back}?${saved ? "notice=saved" : "error=not-draft"}`);
 }

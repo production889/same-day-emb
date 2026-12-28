@@ -241,7 +241,7 @@ export async function voidInvoice(id: string): Promise<"ok" | "not-open" | "stri
   return (await getInvoice(id))?.status === "void" ? "ok" : "stripe-failed";
 }
 
-export const PAID_OUTSIDE_METHODS = ["Cash", "Card in the shop", "Zelle", "Check", "Other"] as const;
+export const PAID_OUTSIDE_METHODS = ["Clover", "Cash", "Zelle", "Check"] as const;
 
 /**
  * Records a payment the customer made outside Stripe, such as cash at the counter. Stripe is told the

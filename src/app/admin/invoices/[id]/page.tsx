@@ -7,8 +7,10 @@ import { z } from "zod";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  DUE_DAY_OPTIONS,
+  DECORATION_TYPES,
   EMAIL_KIND_LABELS,
+  PAYMENT_TERMS,
+  PAYMENT_TERMS_LABELS,
   TAX_LABELS,
   canFinalize,
   formatCents,
@@ -17,6 +19,7 @@ import {
   totals,
   type InvoiceItem,
 } from "@/domain/invoice";
+import { SALES_TAX_RATE } from "@/config/pricing";
 import { requireAdmin } from "@/server/auth";
 import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
@@ -42,6 +45,7 @@ import {
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
 import { ClientPicker } from "./client-picker";
 import { DeadlineField } from "./deadline-field";
+import { DeleteDraftButton } from "./delete-draft-button";
 import { flyButtonClass, flyCardClass, flyPillClass } from "./fly";
 import { LineItems } from "./line-items";
 import { AdminShell } from "../../admin-shell";
@@ -96,6 +100,7 @@ const TEXT_NOTICES: Record<string, string> = {
 const cardClass = flyCardClass;
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
 const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised px-3 text-base text-foreground";
+const smallSelectClass = "h-10 w-full rounded-lg border border-line-strong bg-raised px-3 text-sm text-foreground";
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
 
 const invoiceAddress = (invoice: InvoiceRow) => ({
@@ -141,13 +146,12 @@ export default async function InvoicePage({
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
 
-  const dueLabel = invoice.due_days === null ? "Due date not chosen" : invoice.due_days === 1 ? "Due the day after finalizing" : `Due ${invoice.due_days} days after finalizing`;
   const pillClass = `${flyPillClass} text-lime hover:bg-raised`;
 
   return (
     <AdminShell active="invoices">
       <div className="invoice-fly min-h-dvh">
-        <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 py-6 md:px-8">
+        <div className="flex w-full flex-col gap-4 px-4 py-6 md:px-8">
           <div className="flex items-center justify-between gap-3">
             <Link href="/admin/invoices" aria-label="All invoices" className="flex size-12 items-center justify-center rounded-full bg-charcoal shadow-sm hover:bg-raised">
               <ChevronLeft className="size-6" aria-hidden />
@@ -161,6 +165,7 @@ export default async function InvoicePage({
                   <button type="submit" form="invoice-form" className={pillClass}>
                     Save
                   </button>
+                  <DeleteDraftButton id={invoice.id} action={deleteInvoiceAction} className={`${flyPillClass} text-danger hover:bg-danger/10`} />
                 </>
               ) : invoice.status !== "void" ? (
                 <>
@@ -200,6 +205,25 @@ export default async function InvoicePage({
           <form id="invoice-form" action={saveInvoiceAction} className="contents">
             <input type="hidden" name="id" value={invoice.id} />
 
+            {isDraft ? (
+              <section aria-labelledby="client-heading" className={flyCardClass}>
+                <h2 id="client-heading" className="mb-3 text-slate">
+                  Client
+                </h2>
+                <ClientPicker
+                  customers={customers.map((customer) => ({ id: customer.id, name: customer.name, company: customer.company, email: customer.email, phone: customer.phone }))}
+                  savedId={invoice.customer_id}
+                  typed={{
+                    name: invoice.customer_name,
+                    company: invoice.customer_company,
+                    email: invoice.customer_email,
+                    phone: invoice.customer_phone,
+                    address: invoiceAddress(invoice),
+                  }}
+                />
+              </section>
+            ) : null}
+
             <section aria-labelledby="invoice-heading" className={flyCardClass}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -213,19 +237,19 @@ export default async function InvoicePage({
                     <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
                   ) : null}
                 </div>
-                <span className="rounded-md bg-lime/10 px-3 py-1 text-sm text-lime">{dueLabel}</span>
+                {invoice.payment_terms ? <span className="rounded-md bg-lime/10 px-3 py-1 text-sm text-lime">{PAYMENT_TERMS_LABELS[invoice.payment_terms]}</span> : null}
               </div>
               {isDraft ? (
-                <details className="group mt-3" open={invoice.fulfillment === null || invoice.due_days === null}>
+                <details className="group mt-3" open={invoice.fulfillment === null || invoice.payment_terms === null}>
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
-                    <span className="text-lg text-lime">Details</span>
-                    <span className="text-slate">{createdDay(invoice.created_at)}</span>
+                    <span className="text-base text-lime">Details</span>
+                    <span className="text-sm text-slate">{createdDay(invoice.created_at)}</span>
                   </summary>
-                  <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4">
-                    <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <label className={labelClass}>
                         Pickup or shipping
-                        <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
+                        <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={smallSelectClass}>
                           <option value="">Choose</option>
                           <option value="pickup">Pickup</option>
                           <option value="shipping">Shipping</option>
@@ -233,19 +257,29 @@ export default async function InvoicePage({
                       </label>
                       <DeadlineField saved={invoice.deadline} />
                       <label className={labelClass}>
-                        Payment due
-                        <select name="dueDays" defaultValue={invoice.due_days === null ? "" : String(invoice.due_days)} className={selectClass}>
+                        Paid in full or deposit
+                        <select name="paymentTerms" defaultValue={invoice.payment_terms ?? ""} className={smallSelectClass}>
                           <option value="">Choose</option>
-                          {DUE_DAY_OPTIONS.map((days) => (
-                            <option key={days} value={days}>
-                              {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
+                          {PAYMENT_TERMS.map((terms) => (
+                            <option key={terms} value={terms}>
+                              {PAYMENT_TERMS_LABELS[terms]}
                             </option>
                           ))}
                         </select>
                       </label>
                       <label className={labelClass}>
-                        Decoration details
-                        <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
+                        Decoration type
+                        <select name="decoration" defaultValue={invoice.decoration ?? ""} className={smallSelectClass}>
+                          <option value="">Choose</option>
+                          {DECORATION_TYPES.map((type) => (
+                            <option key={type} value={type}>
+                              {type === "Embroidery" ? "Embroidery (EMB)" : type}
+                            </option>
+                          ))}
+                          {invoice.decoration && !DECORATION_TYPES.some((type) => type === invoice.decoration) ? (
+                            <option value={invoice.decoration}>{invoice.decoration}</option>
+                          ) : null}
+                        </select>
                       </label>
                     </div>
                     <SourceLine invoice={invoice} />
@@ -261,23 +295,6 @@ export default async function InvoicePage({
 
             {isDraft ? (
               <>
-                <section aria-labelledby="client-heading" className={flyCardClass}>
-                  <h2 id="client-heading" className="mb-3 text-slate">
-                    Client
-                  </h2>
-                  <ClientPicker
-                    customers={customers.map((customer) => ({ id: customer.id, name: customer.name, company: customer.company, email: customer.email, phone: customer.phone }))}
-                    savedId={invoice.customer_id}
-                    typed={{
-                      name: invoice.customer_name,
-                      company: invoice.customer_company,
-                      email: invoice.customer_email,
-                      phone: invoice.customer_phone,
-                      address: invoiceAddress(invoice),
-                    }}
-                  />
-                </section>
-
                 {fromQuote ? (
                   <>
                     <section aria-labelledby="items-heading" className={flyCardClass}>
@@ -301,19 +318,22 @@ export default async function InvoicePage({
                 ) : (
                   <LineItems
                     ssOn={isSsConfigured()}
+                    taxRate={SALES_TAX_RATE}
                     initial={goods.map((item) => ({
                       description: item.description,
                       style: item.style ?? "",
+                      size: item.size ?? "",
+                      threadColor: item.threadColor ?? "",
                       quantity: String(item.quantity),
                       price: dollars(item.unitCents),
                       fromEmail: item.fromEmail,
+                      customerSupplied: item.customerSupplied === true,
                     }))}
                     extras={{
                       setupFee: dollars(extra(invoice.items, "setup")),
                       shipping: dollars(extra(invoice.items, "shipping")),
                       discount: dollars(extra(invoice.items, "discount")),
-                      taxTreatment: invoice.tax_treatment === "none" || invoice.tax_treatment === "added" ? invoice.tax_treatment : "",
-                      taxAmount: dollars(invoice.tax_cents),
+                      chargeTax: invoice.tax_treatment !== "none",
                     }}
                   />
                 )}
@@ -374,6 +394,7 @@ export default async function InvoicePage({
                   {invoice.fulfillment === "pickup" ? "Pickup" : "Shipping"}
                   {invoice.deadline ? ` · needed by: ${/^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline) ? calendarDay(invoice.deadline) : invoice.deadline}` : ""}
                   {invoice.decoration ? ` · ${invoice.decoration}` : ""}
+                  {invoice.payment_terms ? ` · ${PAYMENT_TERMS_LABELS[invoice.payment_terms]}` : ""}
                 </p>
                 {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}
               </div>
@@ -610,7 +631,7 @@ export default async function InvoicePage({
                     <input type="hidden" name="id" value={invoice.id} />
                     <p className="text-sm font-semibold">Paid in person?</p>
                     <p className="mt-1 text-sm text-slate">
-                      For cash, a check, Zelle, or a card run on another machine. Stripe marks it paid outside Stripe and charges nothing.
+                      For Clover, cash, Zelle or a check. Stripe marks it paid outside Stripe and charges nothing.
                     </p>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <label className={labelClass}>
@@ -650,23 +671,7 @@ export default async function InvoicePage({
                 </>
               ) : null}
             </section>
-          ) : (
-            <section aria-labelledby="delete-heading" className={cardClass}>
-              <h2 id="delete-heading" className="text-lg font-semibold">
-                Delete draft
-              </h2>
-              <form action={deleteInvoiceAction} className="mt-3">
-                <input type="hidden" name="id" value={invoice.id} />
-                <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" name="confirm" value="yes" className="mt-1" />
-                  <span>Delete this unsent draft for good.</span>
-                </label>
-                <Button type="submit" size="md" variant="destructive" className="mt-3">
-                  Delete draft
-                </Button>
-              </form>
-            </section>
-          )}
+          ) : null}
 
           <FilesSection
             ownerType="invoice"
@@ -721,6 +726,9 @@ function ItemTable({ items }: { items: InvoiceItem[] }) {
               {item.kind === "item" ? `${item.quantity} × ` : ""}
               {item.description}
               {item.style ? ` (${item.style})` : ""}
+              {item.size ? <span className="text-slate"> · size {item.size}</span> : null}
+              {item.threadColor ? <span className="text-slate"> · {item.threadColor} thread</span> : null}
+              {item.customerSupplied ? <span className="text-slate"> · customer supplied</span> : null}
               {item.kind === "item" && item.unitCents !== null ? <span className="text-slate"> at {formatCents(item.unitCents)} each</span> : null}
             </span>
             <span className="font-semibold">{line === null ? "Not set" : `${item.kind === "discount" ? "−" : ""}${formatCents(line)}`}</span>
