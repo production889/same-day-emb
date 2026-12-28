@@ -151,7 +151,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   standIns.payInvoice(manualRow.stripe_invoice_id);
   const paid = await webhook(standIns.signedEvent(paidEvent));
   const paidRow = await one("SELECT status, amount_paid_cents, paid_at FROM invoices WHERE id = $1", [manualId]);
-  check("a verified Stripe event marks the invoice paid", paid.status === 200 && paidRow.status === "paid" && paidRow.amount_paid_cents === 48134);
+  check("a verified Stripe event marks the invoice paid", paid.status === 200 && paidRow.status === "paid" && paidRow.amount_paid_cents === 50873);
   const replay = await (await webhook(standIns.signedEvent(paidEvent))).json();
   const afterReplay = await one("SELECT paid_at FROM invoices WHERE id = $1", [manualId]);
   check("a replayed Stripe event does nothing", replay.duplicate === true && String(afterReplay.paid_at) === String(paidRow.paid_at));
