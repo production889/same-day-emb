@@ -66,15 +66,16 @@ const LESSONS: Lesson[] = [
     id: "todos",
     href: "/admin/eos/todos",
     name: "To-dos",
-    what: "Small action items, each with one owner, due within seven days.",
-    why: "Decisions only matter if someone does something about them. To-dos turn every solved issue into action, and the weekly check keeps everyone accountable.",
+    what: "A to-do is one small job. Each one has one person in charge of it and a day it's due, usually a week away.",
+    why: "It's easy to forget what you said you'd do. This list remembers for you, so nothing gets missed.",
     how: [
-      "Add a to-do with its owner. It's due in seven days unless you change the date.",
-      "Tick the box when it's done. Late ones show in red.",
-      "If it takes longer than a couple of weeks, it's probably a Rock or an issue, not a to-do.",
-      "The page shows how many due in the last seven days were done on time. The goal is 90%.",
+      "To add one: type the job, pick who will do it, pick the day it's due, and press Add.",
+      "When a job is done, click the box next to it. A check mark shows up.",
+      "If a job is late, it turns red. Get it done, or tell the owner why it's stuck.",
+      "If a job will take more than a week or two, it's too big for this list. Talk to the owner about it.",
+      "At the top, the page shows how many jobs got done on time last week. Try to get 9 out of 10 done on time.",
     ],
-    when: "Made in the meeting; finished during the week.",
+    when: "Look at it every day. New ones are added at the weekly meeting, or any time.",
   },
   {
     id: "l10",
@@ -130,13 +131,33 @@ export default async function GuidePage() {
     <EosFrame
       tab="guide"
       title="Start here"
-      intro={`Welcome${user.role === "integrator" ? `, ${user.name}` : ""}. This page explains each EOS tool in the order you'll use them. EOS (the Entrepreneurial Operating System, from the book Traction) is how the leadership team runs the shop: the Visionary sets where the shop is going, and the Integrator runs the business day to day to get it there.`}
+      intro={`Welcome${user.role === "integrator" ? `, ${user.name}` : ""}. This page shows what your job is, and how to use each tool you have here. Read it from top to bottom.`}
     >
       <section className={`${cardClass} p-5`}>
-        <h2 className="font-semibold">How a week runs</h2>
+        <h2 className="text-lg font-semibold">{user.role === "integrator" ? "Your job" : "The Integrator's job (what Taylor reads)"}</h2>
+        <div className="mt-3 flex max-w-3xl flex-col gap-3 text-sm">
+          <p>
+            Your title is <strong>Integrator</strong>. It&apos;s a big word for a simple job: you keep the shop running every day.
+          </p>
+          <p>
+            The owner is the <strong>Visionary</strong>. The owner decides where the shop is going. Your job is to help get it there, one day at a time.
+          </p>
+          <p className="font-semibold">What you do:</p>
+          <ul className="flex list-disc flex-col gap-1.5 pl-5">
+            <li>Keep the work moving, every day.</li>
+            <li>Make sure every job has one person in charge of it.</li>
+            <li>Check that people do what they said they would do.</li>
+            <li>When something goes wrong, help fix it so it doesn&apos;t happen again.</li>
+            <li>Tell the owner what&apos;s going on, the good news and the bad news.</li>
+          </ul>
+          <p>You don&apos;t have to know everything on day one. Start with the tools below. The owner will give you more as you go.</p>
+        </div>
+      </section>
+      <section className={`${cardClass} p-5`}>
+        <h2 className="font-semibold">Your week</h2>
         <ol className="mt-3 flex list-decimal flex-col gap-2 pl-5 text-sm">
           {tools.includes("scorecard") ? <li>Before the meeting, each owner enters last week&apos;s numbers on the Scorecard.</li> : null}
-          {tools.includes("todos") ? <li>Through the week, work through your to-dos and tick each one off when it&apos;s done. Each is due within 7 days.</li> : null}
+          {tools.includes("todos") ? <li>Every day, open your To-dos. Do the jobs, and check each one off when it&apos;s done.</li> : null}
           {tools.includes("issues") ? <li>Anyone adds problems or ideas to the Issues list as they come up.</li> : null}
           {meets ? (
             <li>
