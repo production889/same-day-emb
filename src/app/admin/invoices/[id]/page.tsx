@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
@@ -26,7 +27,6 @@ import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
 import { calendarDay, money, timestamp } from "../../format";
-import { AddressFields } from "../../address-fields";
 import { FilesSection } from "../../attachments/files-section";
 import { addressLines } from "@/domain/address";
 import {
@@ -40,7 +40,9 @@ import {
   voidInvoiceAction,
 } from "../actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
+import { ClientPicker } from "./client-picker";
 import { DeadlineField } from "./deadline-field";
+import { flyButtonClass, flyCardClass, flyPillClass } from "./fly";
 import { LineItems } from "./line-items";
 import { AdminShell } from "../../admin-shell";
 
@@ -91,12 +93,10 @@ const TEXT_NOTICES: Record<string, string> = {
   failed: "The text didn't go through. Try again in a minute.",
 };
 
-const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
-const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
-const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground";
-const areaClass = "min-h-20 w-full rounded-lg border border-line-strong bg-raised/60 px-3.5 py-2.5 text-base text-foreground";
+const cardClass = flyCardClass;
+const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
+const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised px-3 text-base text-foreground";
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
-const BLANK_ROWS = 3;
 
 const invoiceAddress = (invoice: InvoiceRow) => ({
   line1: invoice.customer_address_line1,
@@ -140,69 +140,247 @@ export default async function InvoicePage({
     invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
-  const rows: Array<InvoiceItem | null> = isDraft && !fromQuote ? [...goods, ...Array.from({ length: BLANK_ROWS }, () => null)] : goods;
+
+  const dueLabel = invoice.due_days === null ? "Due date not chosen" : invoice.due_days === 1 ? "Due the day after finalizing" : `Due ${invoice.due_days} days after finalizing`;
+  const pillClass = `${flyPillClass} text-lime hover:bg-raised`;
 
   return (
     <AdminShell active="invoices">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
-        ← All invoices
-      </Link>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <h1 className="display-type text-title">Invoice {invoice.number}</h1>
-        <span className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
-          {INVOICE_STATUS_LABELS[invoice.status]}
-        </span>
-        {isDraft && invoice.needs_review ? (
-          <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
-        ) : null}
-      </div>
-      {invoice.status !== "void" ? (
-        <div className="mt-4 flex flex-wrap gap-3">
-          <Link href={`/admin/invoices/${invoice.id}/slip`} className={buttonVariants({ size: "md", variant: "outline" })}>
-            Order slip
-          </Link>
-          <Link href={`/admin/invoices/${invoice.id}/production`} className={buttonVariants({ size: "md", variant: "outline" })}>
-            Production slip
-          </Link>
-        </div>
-      ) : null}
-      <p className="mt-2 text-slate">
-        {SOURCE_LABELS[invoice.source]}
-        {invoice.email_kind ? ` · read as: ${EMAIL_KIND_LABELS[invoice.email_kind]}` : ""}
-        {invoice.quote_id ? (
-          <>
-            {" · "}
-            <Link href={`/admin/quotes/${invoice.quote_id}`} className="font-semibold text-lime hover:underline">
-              Open the quote
+      <div className="invoice-fly min-h-dvh">
+        <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 py-6 md:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <Link href="/admin/invoices" aria-label="All invoices" className="flex size-12 items-center justify-center rounded-full bg-charcoal shadow-sm hover:bg-raised">
+              <ChevronLeft className="size-6" aria-hidden />
             </Link>
-          </>
-        ) : null}
-      </p>
-      {error && ERRORS[error] ? (
-        <p role="alert" className="mt-4 font-semibold text-danger">
-          {ERRORS[error]}
-        </p>
-      ) : null}
-      {notice && NOTICES[notice] ? (
-        <p role="status" className="mt-4 font-semibold text-lime">
-          {NOTICES[notice]}
-        </p>
-      ) : null}
-      {text && TEXT_NOTICES[text] ? (
-        <p role="status" className={`mt-4 font-semibold ${text === "sent" ? "text-lime" : "text-notice"}`}>
-          {TEXT_NOTICES[text]}
-        </p>
-      ) : null}
-      {invoice.email_after_finalize_at ? (
-        <p role="status" className="mt-4 font-semibold text-notice">
-          The customer wrote again on {timestamp(invoice.email_after_finalize_at)}, after this invoice was finalized. Read their email below. The
-          invoice was not changed.
-        </p>
-      ) : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              {isDraft ? (
+                <>
+                  <a href="#preview" className={pillClass}>
+                    Preview
+                  </a>
+                  <button type="submit" form="invoice-form" className={pillClass}>
+                    Save
+                  </button>
+                </>
+              ) : invoice.status !== "void" ? (
+                <>
+                  <Link href={`/admin/invoices/${invoice.id}/slip`} className={pillClass}>
+                    Order slip
+                  </Link>
+                  <Link href={`/admin/invoices/${invoice.id}/production`} className={pillClass}>
+                    Production slip
+                  </Link>
+                </>
+              ) : null}
+            </div>
+          </div>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-        <div className="flex min-w-0 flex-col gap-6">
+          {error && ERRORS[error] ? (
+            <p role="alert" className="rounded-xl bg-danger/10 px-4 py-3 font-semibold text-danger">
+              {ERRORS[error]}
+            </p>
+          ) : null}
+          {notice && NOTICES[notice] ? (
+            <p role="status" className="rounded-xl bg-lime/10 px-4 py-3 font-semibold text-lime">
+              {NOTICES[notice]}
+            </p>
+          ) : null}
+          {text && TEXT_NOTICES[text] ? (
+            <p role="status" className={`rounded-xl px-4 py-3 font-semibold ${text === "sent" ? "bg-lime/10 text-lime" : "bg-notice/10 text-notice"}`}>
+              {TEXT_NOTICES[text]}
+            </p>
+          ) : null}
+          {invoice.email_after_finalize_at ? (
+            <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">
+              The customer wrote again on {timestamp(invoice.email_after_finalize_at)}, after this invoice was finalized. Read their email below. The
+              invoice was not changed.
+            </p>
+          ) : null}
+
+          <form id="invoice-form" action={saveInvoiceAction} className="contents">
+            <input type="hidden" name="id" value={invoice.id} />
+
+            <section aria-labelledby="invoice-heading" className={flyCardClass}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 id="invoice-heading" className="text-2xl font-medium">
+                    {invoice.number}
+                  </h1>
+                  <span className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
+                    {INVOICE_STATUS_LABELS[invoice.status]}
+                  </span>
+                  {isDraft && invoice.needs_review ? (
+                    <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
+                  ) : null}
+                </div>
+                <span className="rounded-md bg-lime/10 px-3 py-1 text-sm text-lime">{dueLabel}</span>
+              </div>
+              {isDraft ? (
+                <details className="group mt-3" open={invoice.fulfillment === null || invoice.due_days === null}>
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+                    <span className="text-lg text-lime">Details</span>
+                    <span className="text-slate">{createdDay(invoice.created_at)}</span>
+                  </summary>
+                  <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className={labelClass}>
+                        Pickup or shipping
+                        <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
+                          <option value="">Choose</option>
+                          <option value="pickup">Pickup</option>
+                          <option value="shipping">Shipping</option>
+                        </select>
+                      </label>
+                      <DeadlineField saved={invoice.deadline} />
+                      <label className={labelClass}>
+                        Payment due
+                        <select name="dueDays" defaultValue={invoice.due_days === null ? "" : String(invoice.due_days)} className={selectClass}>
+                          <option value="">Choose</option>
+                          {DUE_DAY_OPTIONS.map((days) => (
+                            <option key={days} value={days}>
+                              {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className={labelClass}>
+                        Decoration details
+                        <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
+                      </label>
+                    </div>
+                    <SourceLine invoice={invoice} />
+                  </div>
+                </details>
+              ) : (
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <SourceLine invoice={invoice} />
+                  <span className="text-slate">{createdDay(invoice.created_at)}</span>
+                </div>
+              )}
+            </section>
+
+            {isDraft ? (
+              <>
+                <section aria-labelledby="client-heading" className={flyCardClass}>
+                  <h2 id="client-heading" className="mb-3 text-slate">
+                    Client
+                  </h2>
+                  <ClientPicker
+                    customers={customers.map((customer) => ({ id: customer.id, name: customer.name, company: customer.company, email: customer.email, phone: customer.phone }))}
+                    savedId={invoice.customer_id}
+                    typed={{
+                      name: invoice.customer_name,
+                      company: invoice.customer_company,
+                      email: invoice.customer_email,
+                      phone: invoice.customer_phone,
+                      address: invoiceAddress(invoice),
+                    }}
+                  />
+                </section>
+
+                {fromQuote ? (
+                  <>
+                    <section aria-labelledby="items-heading" className={flyCardClass}>
+                      <h2 id="items-heading" className="mb-3 text-slate">
+                        Items
+                      </h2>
+                      <ItemTable items={invoice.items} />
+                      <p className="mt-3 text-sm text-slate">Copied from the approved quote. To change the pricing, change it on the quote, not here.</p>
+                    </section>
+                    <section aria-label="Tax and total" className={flyCardClass}>
+                      <div className="flex justify-between gap-4 py-2">
+                        <span>Sales tax</span>
+                        <span className="text-slate">{TAX_LABELS["in-quote"]}</span>
+                      </div>
+                      <div className="flex justify-between gap-4 border-t border-line pt-3">
+                        <span className="font-medium">Total</span>
+                        <span className="text-lg font-semibold">{sum.totalCents === null ? "Not known yet" : formatCents(sum.totalCents)}</span>
+                      </div>
+                    </section>
+                  </>
+                ) : (
+                  <LineItems
+                    ssOn={isSsConfigured()}
+                    initial={goods.map((item) => ({
+                      description: item.description,
+                      style: item.style ?? "",
+                      quantity: String(item.quantity),
+                      price: dollars(item.unitCents),
+                      fromEmail: item.fromEmail,
+                    }))}
+                    extras={{
+                      setupFee: dollars(extra(invoice.items, "setup")),
+                      shipping: dollars(extra(invoice.items, "shipping")),
+                      discount: dollars(extra(invoice.items, "discount")),
+                      taxTreatment: invoice.tax_treatment === "none" || invoice.tax_treatment === "added" ? invoice.tax_treatment : "",
+                      taxAmount: dollars(invoice.tax_cents),
+                    }}
+                  />
+                )}
+
+                <section className={flyCardClass}>
+                  <label className="flex flex-col gap-2">
+                    <span className="font-medium">Notes</span>
+                    <textarea
+                      name="notes"
+                      maxLength={500}
+                      defaultValue={invoice.notes ?? ""}
+                      placeholder="Comments will appear at the bottom of your invoice"
+                      className="min-h-36 w-full resize-y bg-transparent text-base outline-none placeholder:text-slate"
+                    />
+                  </label>
+                </section>
+
+                <div className="flex flex-col items-center gap-2">
+                  <button type="submit" className={`${flyButtonClass} h-12 max-w-sm`}>
+                    Save draft
+                  </button>
+                  <p className="text-sm text-slate">Saving sends nothing to the customer.</p>
+                </div>
+              </>
+            ) : (
+              <section aria-labelledby="details-heading" className={flyCardClass}>
+                <h2 id="details-heading" className="text-slate">
+                  What was invoiced
+                </h2>
+              <div className="mt-4 flex flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="text-sm">
+                    <p>
+                      <span className="text-slate">Customer: </span>
+                      {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ") || "No details"}
+                    </p>
+                    <div className="mt-3 rounded-xl border border-line px-4 py-3">
+                      <p className="text-xs font-semibold tracking-wider text-slate uppercase">Billing address</p>
+                      {addressLines(invoiceAddress(invoice)).length ? (
+                        addressLines(invoiceAddress(invoice)).map((line) => (
+                          <p key={line} className="mt-1">
+                            {line}
+                          </p>
+                        ))
+                      ) : (
+                        <p className="mt-1 text-slate">Not on file yet</p>
+                      )}
+                    </div>
+                  </div>
+                  {invoice.customer_id ? (
+                    <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={buttonVariants({ size: "md", variant: "outline" })}>
+                      Edit customer
+                    </Link>
+                  ) : null}
+                </div>
+                <ItemTable items={invoice.items} />
+                <p className="text-sm text-slate">
+                  {invoice.fulfillment === "pickup" ? "Pickup" : "Shipping"}
+                  {invoice.deadline ? ` · needed by: ${/^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline) ? calendarDay(invoice.deadline) : invoice.deadline}` : ""}
+                  {invoice.decoration ? ` · ${invoice.decoration}` : ""}
+                </p>
+                {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}
+              </div>
+              </section>
+            )}
+          </form>
+
           {emails.length > 0 ? (
             <section aria-labelledby="source-heading" className={cardClass}>
               <h2 id="source-heading" className="text-lg font-semibold">
@@ -247,202 +425,7 @@ export default async function InvoicePage({
             </section>
           ) : null}
 
-          <section aria-labelledby="details-heading" className={cardClass}>
-            <h2 id="details-heading" className="text-lg font-semibold">
-              {isDraft ? "Invoice details" : "What was invoiced"}
-            </h2>
-            {isDraft ? (
-              <form action={saveInvoiceAction} className="mt-4 flex flex-col gap-6">
-                <input type="hidden" name="id" value={invoice.id} />
-
-                <fieldset className="flex min-w-0 flex-col gap-3">
-                  <legend className="font-semibold">Order details</legend>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className={labelClass}>
-                      Pickup or shipping
-                      <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
-                        <option value="">Choose</option>
-                        <option value="pickup">Pickup</option>
-                        <option value="shipping">Shipping</option>
-                      </select>
-                    </label>
-                    <DeadlineField saved={invoice.deadline} />
-                    <label className={`${labelClass} sm:col-span-2`}>
-                      Decoration details
-                      <Input name="decoration" maxLength={200} defaultValue={invoice.decoration ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                  </div>
-                </fieldset>
-
-                <fieldset className="flex min-w-0 flex-col gap-3">
-                  <legend className="font-semibold">Customer</legend>
-                  <label className={labelClass}>
-                    Choose a customer
-                    <select name="customerId" defaultValue={invoice.customer_id ?? ""} className={selectClass}>
-                      <option value={invoice.customer_id ?? ""}>{invoice.customer_id ? "Keep the customer below" : "Type a new customer below"}</option>
-                      {invoice.customer_id ? <option value="new">Add a new customer from the details below</option> : null}
-                      {customers
-                        .filter((customer) => customer.id !== invoice.customer_id)
-                        .map((customer) => (
-                          <option key={customer.id} value={customer.id}>
-                            {[customer.name, customer.company, customer.email].filter(Boolean).join(" · ") || "Unnamed customer"}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className={labelClass}>
-                      Name
-                      <Input name="customerName" maxLength={80} defaultValue={invoice.customer_name ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                    <label className={labelClass}>
-                      Company (optional)
-                      <Input name="customerCompany" maxLength={80} defaultValue={invoice.customer_company ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                    <label className={labelClass}>
-                      Email
-                      <Input name="customerEmail" type="email" maxLength={120} defaultValue={invoice.customer_email ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                    <label className={labelClass}>
-                      Phone (optional)
-                      <Input name="customerPhone" maxLength={30} defaultValue={invoice.customer_phone ?? ""} autoComplete="off" className={fieldClass} />
-                    </label>
-                  </div>
-                  <AddressFields address={invoiceAddress(invoice)} />
-                </fieldset>
-
-                <fieldset className="flex min-w-0 flex-col gap-3">
-                  <legend className="font-semibold">Line items</legend>
-                  {fromQuote ? (
-                    <>
-                      <p className="text-sm text-slate">Copied from the approved quote. To change the pricing, change it on the quote, not here.</p>
-                      <ItemTable items={invoice.items} />
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-sm text-slate">Leave a price blank if it isn&apos;t confirmed yet. To remove a line, clear its description, quantity and price.</p>
-                      <LineItems
-                        ssOn={isSsConfigured()}
-                        initial={rows.map((item) => ({
-                          description: item?.description ?? "",
-                          style: item?.style ?? "",
-                          quantity: item ? String(item.quantity) : "",
-                          price: dollars(item?.unitCents),
-                          fromEmail: item?.fromEmail ?? false,
-                        }))}
-                      />
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <label className={labelClass}>
-                          Setup fee
-                          <Input name="setupFee" inputMode="decimal" maxLength={12} defaultValue={dollars(extra(invoice.items, "setup"))} autoComplete="off" className={fieldClass} />
-                        </label>
-                        <label className={labelClass}>
-                          Shipping charge
-                          <Input name="shipping" inputMode="decimal" maxLength={12} defaultValue={dollars(extra(invoice.items, "shipping"))} autoComplete="off" className={fieldClass} />
-                        </label>
-                        <label className={labelClass}>
-                          Discount (amount off)
-                          <Input name="discount" inputMode="decimal" maxLength={12} defaultValue={dollars(extra(invoice.items, "discount"))} autoComplete="off" className={fieldClass} />
-                        </label>
-                      </div>
-                    </>
-                  )}
-                </fieldset>
-
-                <fieldset className="flex min-w-0 flex-col gap-3">
-                  <legend className="font-semibold">Tax and payment terms</legend>
-                  {fromQuote ? (
-                    <p className="text-sm text-slate">Sales tax: {TAX_LABELS["in-quote"]}.</p>
-                  ) : (
-                    <div className="flex flex-col gap-2 text-sm">
-                      <label className="flex items-center gap-2">
-                        <input type="radio" name="taxTreatment" value="none" defaultChecked={invoice.tax_treatment === "none"} /> {TAX_LABELS.none}
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input type="radio" name="taxTreatment" value="added" defaultChecked={invoice.tax_treatment === "added"} /> {TAX_LABELS.added}
-                      </label>
-                      <label className={`${labelClass} max-w-xs`}>
-                        Sales tax amount (only if added)
-                        <Input name="taxAmount" inputMode="decimal" maxLength={12} defaultValue={dollars(invoice.tax_cents)} autoComplete="off" className={fieldClass} />
-                      </label>
-                    </div>
-                  )}
-                  <label className={`${labelClass} max-w-xs`}>
-                    Payment due
-                    <select name="dueDays" defaultValue={invoice.due_days === null ? "" : String(invoice.due_days)} className={selectClass}>
-                      <option value="">Choose</option>
-                      {DUE_DAY_OPTIONS.map((days) => (
-                        <option key={days} value={days}>
-                          {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className={labelClass}>
-                    Notes (the customer sees these on the invoice)
-                    <textarea name="notes" maxLength={500} defaultValue={invoice.notes ?? ""} className={areaClass} />
-                  </label>
-                </fieldset>
-
-                <div>
-                  <Button type="submit" size="md">
-                    Save draft
-                  </Button>
-                  <p className="mt-2 text-sm text-slate">Saving sends nothing. The preview updates when you save.</p>
-                </div>
-              </form>
-            ) : (
-              <div className="mt-4 flex flex-col gap-4">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="text-sm">
-                    <p>
-                      <span className="text-slate">Customer: </span>
-                      {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ") || "No details"}
-                    </p>
-                    <div className="mt-3 rounded-xl border border-line px-4 py-3">
-                      <p className="text-xs font-semibold tracking-wider text-slate uppercase">Billing address</p>
-                      {addressLines(invoiceAddress(invoice)).length ? (
-                        addressLines(invoiceAddress(invoice)).map((line) => (
-                          <p key={line} className="mt-1">
-                            {line}
-                          </p>
-                        ))
-                      ) : (
-                        <p className="mt-1 text-slate">Not on file yet</p>
-                      )}
-                    </div>
-                  </div>
-                  {invoice.customer_id ? (
-                    <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={buttonVariants({ size: "md", variant: "outline" })}>
-                      Edit customer
-                    </Link>
-                  ) : null}
-                </div>
-                <ItemTable items={invoice.items} />
-                <p className="text-sm text-slate">
-                  {invoice.fulfillment === "pickup" ? "Pickup" : "Shipping"}
-                  {invoice.deadline ? ` · needed by: ${/^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline) ? calendarDay(invoice.deadline) : invoice.deadline}` : ""}
-                  {invoice.decoration ? ` · ${invoice.decoration}` : ""}
-                </p>
-                {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}
-              </div>
-            )}
-          </section>
-
-          <FilesSection
-            ownerType="invoice"
-            ownerId={invoice.id}
-            files={invoiceFiles}
-            result={filesResult}
-            inherited={[
-              ...(invoice.quote_id ? [{ label: "quote", href: `/admin/quotes/${invoice.quote_id}#files`, files: quoteFiles }] : []),
-              ...(invoice.customer_id ? [{ label: "customer", href: `/admin/customers/${invoice.customer_id}#files`, files: customerFiles }] : []),
-            ]}
-          />
-        </div>
-
-        <div className="flex flex-col gap-6">
-          <section aria-labelledby="preview-heading" className={`${cardClass} border-lime`}>
+          <section aria-labelledby="preview-heading" className={`${cardClass} scroll-mt-6`} id="preview">
             <h2 id="preview-heading" className="text-lg font-semibold">
               Preview
             </h2>
@@ -684,12 +667,48 @@ export default async function InvoicePage({
               </form>
             </section>
           )}
+
+          <FilesSection
+            ownerType="invoice"
+            ownerId={invoice.id}
+            files={invoiceFiles}
+            result={filesResult}
+            inherited={[
+              ...(invoice.quote_id ? [{ label: "quote", href: `/admin/quotes/${invoice.quote_id}#files`, files: quoteFiles }] : []),
+              ...(invoice.customer_id ? [{ label: "customer", href: `/admin/customers/${invoice.customer_id}#files`, files: customerFiles }] : []),
+            ]}
+          />
         </div>
       </div>
-    </div>
     </AdminShell>
   );
 }
+
+/** Where the invoice came from, with a link to its quote. */
+function SourceLine({ invoice }: { invoice: InvoiceRow }) {
+  return (
+    <p className="text-sm text-slate">
+      {SOURCE_LABELS[invoice.source]}
+      {invoice.email_kind ? ` · read as: ${EMAIL_KIND_LABELS[invoice.email_kind]}` : ""}
+      {invoice.quote_id ? (
+        <>
+          {" · "}
+          <Link href={`/admin/quotes/${invoice.quote_id}`} className="font-semibold text-lime hover:underline">
+            Open the quote
+          </Link>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+/** The day the invoice was started, as "12/28/2026", in the shop's time zone. */
+function createdDay(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", { month: "2-digit", day: "2-digit", year: "numeric", timeZone: "America/Los_Angeles" }).format(date);
+}
+
 
 function ItemTable({ items }: { items: InvoiceItem[] }) {
   return (
