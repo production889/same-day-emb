@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CirclePlus, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { blankLine } from "@/domain/blanks";
+import { TAX_LABELS, formatCents, parseDollars } from "@/domain/invoice";
 
-const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
+import { flyButtonClass, flyCardClass } from "./fly";
+
+const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
 const MAX_ROWS = 40;
-/** Where the form is narrow (a phone, say) each line is a box with its fields stacked; with room, it is a row of the table. */
-const columnsClass = "@lg:grid-cols-[2.75rem_1.7fr_1.3fr_4.5rem_6rem]";
-const rowClass = `mt-2 grid grid-cols-2 gap-2 rounded-xl border border-line p-3 @lg:items-center @lg:rounded-none @lg:border-0 @lg:p-0 ${columnsClass}`;
-const cellClass = "flex min-w-0 flex-col gap-1.5 text-sm text-slate";
 
 export interface LineRow {
   key: number;
@@ -51,18 +51,40 @@ const ERRORS: Record<string, string> = {
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const isEmpty = (row: LineRow) => row.description.trim() === "" && row.quantity.trim() === "" && row.price.trim() === "";
 
+/** What a line comes to, from what staff typed. Null when the price is blank or not a plain amount. */
+function rowCents(row: LineRow): number | null {
+  const unit = row.price.trim() === "" ? null : parseDollars(row.price);
+  const quantity = /^\d{1,6}$/.test(row.quantity.trim()) ? Number(row.quantity.trim()) : 0;
+  return unit === null ? null : unit * quantity;
+}
+
+/** A typed amount in cents: zero when blank, null when it isn't a plain amount. */
+const amountCents = (text: string): number | null => (text.trim() === "" ? 0 : parseDollars(text));
+
+interface Extras {
+  setupFee: string;
+  shipping: string;
+  discount: string;
+  taxTreatment: "" | "none" | "added";
+  taxAmount: string;
+}
+
 /**
- * The editable line items of a draft invoice, plus a picker that adds a blank from S&S. A picked blank
- * fills the description, style and quantity. The price is always left for staff to type.
+ * The editable Items card and the Discount / Tax / Total card of a draft invoice, plus a picker that adds a
+ * blank from S&S. A picked blank fills the description, style and quantity; the price is always left for
+ * staff to type. The totals here only add up what staff typed, so they can see it before saving.
  */
-export function LineItems({ initial, ssOn }: { initial: Omit<LineRow, "key" | "image">[]; ssOn: boolean }) {
+export function LineItems({ initial, extras, ssOn }: { initial: Omit<LineRow, "key" | "image">[]; extras: Extras; ssOn: boolean }) {
   const nextKey = useRef(initial.length);
   const [rows, setRows] = useState<LineRow[]>(() => initial.map((row, index) => ({ ...row, key: index, image: null })));
+  const [amounts, setAmounts] = useState<Extras>(extras);
+  const [picking, setPicking] = useState(false);
 
   const update = (key: number, field: "description" | "style" | "quantity" | "price", value: string) =>
     setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
+  const remove = (key: number) => setRows((current) => current.filter((row) => row.key !== key));
 
-  const addRow = () => setRows((current) => (current.length >= MAX_ROWS ? current : [...current, { key: nextKey.current++, description: "", style: "", quantity: "", price: "", fromEmail: false, image: null }]));
+  const addRow = () => setRows((current) => (current.length >= MAX_ROWS ? current : [...current, { key: nextKey.current++, description: "", style: "", quantity: "1", price: "", fromEmail: false, image: null }]));
 
   const addBlank = (line: { description: string; style: string; quantity: number }, image: string | null) =>
     setRows((current) => {
@@ -72,66 +94,154 @@ export function LineItems({ initial, ssOn }: { initial: Omit<LineRow, "key" | "i
       return current.length >= MAX_ROWS ? current : [...current, { key: nextKey.current++, ...filled }];
     });
 
+  const set = (field: keyof Extras, value: string) => setAmounts((current) => ({ ...current, [field]: value }));
+
+  const used = rows.filter((row) => !isEmpty(row));
+  const lines = used.map(rowCents);
+  const subtotal = lines.some((line) => line === null) ? null : lines.reduce<number>((sum, line) => sum + (line ?? 0), 0);
+  const setup = amountCents(amounts.setupFee);
+  const shipping = amountCents(amounts.shipping);
+  const discount = amountCents(amounts.discount);
+  const tax = amounts.taxTreatment === "added" ? amountCents(amounts.taxAmount) : 0;
+  const parts = [subtotal, setup, shipping, discount, tax];
+  const total = parts.some((part) => part === null) ? null : (subtotal ?? 0) + (setup ?? 0) + (shipping ?? 0) - (discount ?? 0) + (tax ?? 0);
+
   return (
     <>
-      {ssOn ? <BlankPicker onAdd={addBlank} /> : null}
-      <div className="@container">
-        <div className={`hidden gap-2 text-xs font-semibold tracking-wider text-slate uppercase @lg:grid ${columnsClass}`}>
-          <span />
-          <span>Description</span>
-          <span>Style</span>
-          <span>Qty</span>
-          <span>Price each</span>
+      <section aria-labelledby="items-heading" className={flyCardClass}>
+        <h2 id="items-heading" className="text-slate">
+          Items
+        </h2>
+        <ul className="mt-2 flex flex-col">
+          {rows.map((row, index) => {
+            const line = rowCents(row);
+            return (
+              <li key={row.key} className="@container border-b border-line py-3">
+                <input type="hidden" name={`from_${index}`} value={row.fromEmail ? "email" : "staff"} />
+                <div className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 @xl:grid-cols-[2.75rem_1.6fr_1.1fr_4.5rem_6.5rem_6rem_2.25rem] @xl:items-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
+                  {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain @max-xl:hidden" /> : <span className="@max-xl:hidden" />}
+                  <Input
+                    name={`desc_${index}`}
+                    aria-label={`Item ${index + 1} description`}
+                    placeholder="Description"
+                    maxLength={120}
+                    value={row.description}
+                    onChange={(event) => update(row.key, "description", event.target.value)}
+                    autoComplete="off"
+                    className={`${fieldClass} @max-xl:col-span-2`}
+                  />
+                  <Input
+                    name={`style_${index}`}
+                    aria-label={`Item ${index + 1} style`}
+                    maxLength={80}
+                    value={row.style}
+                    onChange={(event) => update(row.key, "style", event.target.value)}
+                    placeholder={row.fromEmail && !row.style ? "Style not confirmed" : "Style"}
+                    autoComplete="off"
+                    className={`${fieldClass} @max-xl:col-span-2`}
+                  />
+                  <div className="flex gap-2 @max-xl:col-span-2 @xl:contents">
+                    <Input name={`qty_${index}`} aria-label={`Item ${index + 1} quantity`} placeholder="Qty" inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} w-20 @xl:w-full`} />
+                    <Input
+                      name={`price_${index}`}
+                      aria-label={`Item ${index + 1} price each`}
+                      inputMode="decimal"
+                      maxLength={12}
+                      value={row.price}
+                      onChange={(event) => update(row.key, "price", event.target.value)}
+                      placeholder={row.description && row.price === "" ? "Price not set" : "Price each"}
+                      autoComplete="off"
+                      className={`${fieldClass} min-w-0 flex-1`}
+                    />
+                    <span className="flex flex-1 items-center justify-end font-semibold tabular-nums @xl:flex-none">{line === null ? <span className="text-sm font-normal text-slate">—</span> : formatCents(line)}</span>
+                    <button type="button" onClick={() => remove(row.key)} aria-label={`Remove item ${index + 1}`} className="flex size-9 shrink-0 items-center justify-center self-center rounded-full text-slate hover:bg-raised hover:text-danger">
+                      <Trash2 className="size-4" aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="flex items-center justify-between py-3">
+          <span className="font-medium">Subtotal</span>
+          <span className="font-semibold tabular-nums">{subtotal === null ? <span className="text-sm text-notice">A price is missing</span> : formatCents(subtotal)}</span>
         </div>
-        {rows.map((row, index) => (
-          <div key={row.key} className={rowClass}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- served by this site; next/image sets an inline style the CSP blocks */}
-            {row.image ? <img src={row.image} alt="" className="size-11 rounded-md bg-white object-contain @max-lg:col-span-2" /> : <span className="@max-lg:hidden" />}
-            <input type="hidden" name={`from_${index}`} value={row.fromEmail ? "email" : "staff"} />
-            <label className={`${cellClass} @max-lg:col-span-2`}>
-              <span className="@lg:hidden">Description</span>
-              <Input name={`desc_${index}`} aria-label={`Line ${index + 1} description`} maxLength={120} value={row.description} onChange={(event) => update(row.key, "description", event.target.value)} autoComplete="off" className={`${fieldClass} @lg:px-2.5`} />
-            </label>
-            <label className={`${cellClass} @max-lg:col-span-2`}>
-              <span className="@lg:hidden">Style</span>
-              <Input
-                name={`style_${index}`}
-                aria-label={`Line ${index + 1} style`}
-                maxLength={80}
-                value={row.style}
-                onChange={(event) => update(row.key, "style", event.target.value)}
-                placeholder={row.fromEmail && !row.style ? "Not confirmed" : ""}
-                autoComplete="off"
-                className={`${fieldClass} @lg:px-2.5`}
-              />
-            </label>
-            <label className={cellClass}>
-              <span className="@lg:hidden">Qty</span>
-              <Input name={`qty_${index}`} aria-label={`Line ${index + 1} quantity`} inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} @lg:px-2.5`} />
-            </label>
-            <label className={cellClass}>
-              <span className="@lg:hidden">Price each</span>
-              <Input
-                name={`price_${index}`}
-                aria-label={`Line ${index + 1} price each`}
-                inputMode="decimal"
-                maxLength={12}
-                value={row.price}
-                onChange={(event) => update(row.key, "price", event.target.value)}
-                placeholder={row.image ? "Type price" : row.description && row.price === "" ? "Not set" : ""}
-                autoComplete="off"
-                className={`${fieldClass} @lg:px-2.5`}
-              />
-            </label>
+        {rows.length < MAX_ROWS ? (
+          <button type="button" onClick={addRow} className={flyButtonClass}>
+            <CirclePlus className="size-5" aria-hidden />
+            Add item
+          </button>
+        ) : null}
+        {ssOn ? (
+          <div className="mt-3">
+            <button type="button" onClick={() => setPicking((open) => !open)} aria-expanded={picking} className="text-sm font-semibold text-lime hover:underline">
+              {picking ? "Hide the S&S lookup" : "Add a blank from S&S"}
+            </button>
+            {picking ? (
+              <div className="mt-3">
+                <BlankPicker onAdd={addBlank} />
+              </div>
+            ) : null}
           </div>
-        ))}
-      </div>
-      {rows.length < MAX_ROWS ? (
-        <Button type="button" size="md" variant="outline" className="self-start" onClick={addRow}>
-          Add a line
-        </Button>
-      ) : null}
+        ) : null}
+        <p className="mt-3 text-sm text-slate">Leave a price blank if it isn&apos;t confirmed yet. A price is never filled in for you.</p>
+      </section>
+
+      <section aria-label="Discount, tax and total" className={flyCardClass}>
+        <AmountRow label="Setup fee" name="setupFee" value={amounts.setupFee} onChange={(value) => set("setupFee", value)} cents={setup} />
+        <AmountRow label="Shipping" name="shipping" value={amounts.shipping} onChange={(value) => set("shipping", value)} cents={shipping} />
+        <AmountRow label="Discount" name="discount" value={amounts.discount} onChange={(value) => set("discount", value)} cents={discount} minus />
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+          <label className="flex items-center gap-2 font-medium text-lime">
+            <span>Sales tax</span>
+            <select
+              name="taxTreatment"
+              value={amounts.taxTreatment}
+              onChange={(event) => set("taxTreatment", event.target.value)}
+              className="h-9 rounded-full border border-line-strong bg-raised px-3 text-sm font-normal text-foreground"
+            >
+              <option value="">Choose</option>
+              <option value="none">{TAX_LABELS.none}</option>
+              <option value="added">{TAX_LABELS.added}</option>
+            </select>
+          </label>
+          {amounts.taxTreatment === "added" ? (
+            <Input name="taxAmount" aria-label="Sales tax amount" placeholder="Tax amount" inputMode="decimal" maxLength={12} value={amounts.taxAmount} onChange={(event) => set("taxAmount", event.target.value)} autoComplete="off" className={`${fieldClass} w-32 text-right`} />
+          ) : (
+            <span className="text-slate tabular-nums">{formatCents(0)}</span>
+          )}
+        </div>
+        <div className="mt-1 flex items-center justify-between border-t border-line pt-3">
+          <span className="font-medium">Total</span>
+          <span className="text-lg font-semibold tabular-nums">{total === null ? <span className="text-sm text-notice">Not known yet</span> : formatCents(total)}</span>
+        </div>
+      </section>
     </>
+  );
+}
+
+/** A "+ Discount" style row: shows the amount, and an input once opened or when an amount is saved. */
+function AmountRow({ label, name, value, onChange, cents, minus = false }: { label: string; name: string; value: string; onChange: (value: string) => void; cents: number | null; minus?: boolean }) {
+  const [open, setOpen] = useState(value.trim() !== "");
+  return (
+    <div className="flex items-center justify-between gap-3 py-2">
+      <button type="button" onClick={() => setOpen(true)} disabled={open} className="flex items-center gap-2 font-medium text-lime disabled:cursor-default">
+        <span className="flex size-6 items-center justify-center rounded-full bg-lime text-white" aria-hidden>
+          <Plus className="size-4" strokeWidth={3} />
+        </span>
+        {label}
+      </button>
+      {open ? (
+        <Input name={name} aria-label={`${label} amount`} placeholder="0.00" inputMode="decimal" maxLength={12} value={value} onChange={(event) => onChange(event.target.value)} autoComplete="off" autoFocus={value === ""} className={`${fieldClass} w-32 text-right`} />
+      ) : (
+        <>
+          <input type="hidden" name={name} value="" />
+          <span className="text-slate tabular-nums">{cents === null ? "—" : `${minus && cents > 0 ? "−" : ""}${formatCents(cents)}`}</span>
+        </>
+      )}
+    </div>
   );
 }
 
