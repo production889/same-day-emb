@@ -340,11 +340,11 @@ CREATE TABLE IF NOT EXISTS staff (
 );
 -- Where a digitizer is told about new work.
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS email TEXT;
--- The digitizer and marketing roles came later, so databases made before them need their role check widened, once.
+-- The digitizer, marketing and integrator roles came later, so databases made before them need their role check widened, once.
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%marketing%') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%integrator%') THEN
     ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
-    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('front-office', 'production', 'digitizer', 'marketing'));
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('integrator', 'front-office', 'production', 'digitizer', 'marketing'));
   END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (

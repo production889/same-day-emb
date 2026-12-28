@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
-import { homeFor, isOfficeRole, isShopRole, type Role, type StaffRole } from "@/domain/staff";
+import { homeFor, isLeadershipRole, isOfficeRole, isShopRole, type Role, type StaffRole } from "@/domain/staff";
 
 import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession } from "./staff-db";
 
@@ -20,7 +20,8 @@ import { STAFF_SESSION_DAYS, endStaffSession, staffForSession, startStaffSession
  * authorization layer. `requireAdmin` and `isAdmin` mean the owner or the front office: production staff
  * are kept out of everything unless a page asks for `requireStaff`. Digitizers work outside the shop and are
  * kept out of everything except the digitizing pages, which ask for `requireDigitizing`. Marketing opens only
- * the marketing pages, which ask for `requireMarketing`.
+ * the marketing pages, which ask for `requireMarketing`. The EOS pages ask for `requireLeadership`: the owner and
+ * the Integrator.
  */
 
 export interface CurrentUser {
@@ -149,6 +150,13 @@ export async function requireDigitizing(): Promise<CurrentUser> {
 export async function requireAdmin(): Promise<CurrentUser> {
   const user = await requireStaff();
   if (!isOfficeRole(user.role)) redirect(homeFor(user.role));
+  return user;
+}
+
+/** The owner or the Integrator: the leadership team that runs EOS. */
+export async function requireLeadership(): Promise<CurrentUser> {
+  const user = await requireStaff();
+  if (!isLeadershipRole(user.role)) redirect(homeFor(user.role));
   return user;
 }
 
