@@ -15,11 +15,11 @@ export const LIST_STATUS_LABELS: Record<ListStatus, string> = {
 };
 
 export const LIST_STATUS_CLASSES: Record<ListStatus, string> = {
-  draft: "bg-raised text-slate",
-  unpaid: "bg-notice/15 text-notice",
-  overdue: "bg-danger/10 text-danger",
-  paid: "bg-emerald-50 text-emerald-700",
-  void: "bg-raised text-slate line-through",
+  draft: "text-slate",
+  unpaid: "text-notice",
+  overdue: "text-danger",
+  paid: "text-emerald-700",
+  void: "text-slate line-through",
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
