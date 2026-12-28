@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { ISSUE_LISTS, ISSUE_LIST_LABELS, shortDate, type IssueList } from "@/domain/eos";
 import { eosToolsFor, requireEosTool } from "@/server/auth";
-import { leadershipPeople, listOpenIssues, listSolvedIssues, type Issue, type Person } from "@/server/eos-db";
+import { leadershipPeople, listOpenIssues, listSolvedIssues, todoPeople, type Issue, type Person } from "@/server/eos-db";
 
 import { addIssueAction, deleteIssueAction, reopenIssueAction, saveIssueAction, solveIssueAction, topRankAction } from "../actions";
 import { EosFrame, Empty, PersonSelect, areaClass, cardClass, fieldClass, labelClass, nameOf, primaryButton, smallButton } from "../eos-ui";
@@ -11,7 +11,7 @@ import { EosFrame, Empty, PersonSelect, areaClass, cardClass, fieldClass, labelC
 export const metadata: Metadata = { title: "Issues" };
 export const dynamic = "force-dynamic";
 
-function IssueCard({ issue, people, todos }: { issue: Issue; people: Person[]; todos: boolean }) {
+function IssueCard({ issue, people, todoOwners, todos }: { issue: Issue; people: Person[]; todoOwners: Person[]; todos: boolean }) {
   return (
     <li className={`${cardClass} flex flex-col gap-3 p-4 ${issue.topRank !== null ? "border-lime/60" : ""}`}>
       <div className="flex items-start gap-3">
@@ -52,7 +52,7 @@ function IssueCard({ issue, people, todos }: { issue: Issue; people: Person[]; t
                 To-do that comes out of it (optional)
                 <input name="todo" maxLength={200} className={fieldClass} />
               </label>
-              <PersonSelect people={people} label="To-do for" />
+              <PersonSelect people={todoOwners} label="To-do for" />
             </div>
           ) : null}
           <div>
@@ -113,7 +113,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
   const todos = (await eosToolsFor(user)).includes("todos");
   const typed = (await searchParams).list;
   const list: IssueList | "solved" = typed === "long-term" || typed === "solved" ? typed : "short-term";
-  const [people, open, solved] = await Promise.all([leadershipPeople(), listOpenIssues(), list === "solved" ? listSolvedIssues(50) : Promise.resolve([])]);
+  const [people, todoOwners, open, solved] = await Promise.all([leadershipPeople(), todos ? todoPeople() : Promise.resolve([]), listOpenIssues(), list === "solved" ? listSolvedIssues(50) : Promise.resolve([])]);
   const shown = open.filter((issue) => issue.list === list);
   const tabs = [...ISSUE_LISTS.map((key) => ({ key, label: `${ISSUE_LIST_LABELS[key]} (${open.filter((issue) => issue.list === key).length})` })), { key: "solved", label: "Solved" }];
 
@@ -150,7 +150,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
         <ul className="grid gap-3 lg:grid-cols-2">
           {shown.length === 0 ? <Empty>No open issues on this list.</Empty> : null}
           {shown.map((issue) => (
-            <IssueCard key={issue.id} issue={issue} people={people} todos={todos} />
+            <IssueCard key={issue.id} issue={issue} people={people} todoOwners={todoOwners} todos={todos} />
           ))}
         </ul>
       )}

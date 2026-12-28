@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { TODO_DAYS, addDays, todoCompletion } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
 import { requireEosTool } from "@/server/auth";
-import { leadershipPeople, listTodos, listTodosDue } from "@/server/eos-db";
+import { listTodos, listTodosDue, todoPeople } from "@/server/eos-db";
 
 import { EosFrame, Empty, cardClass } from "../eos-ui";
 import { AddTodoForm, TodoRow } from "../todo-ui";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function TodosPage() {
   await requireEosTool("todos");
   const today = businessToday();
-  const [people, todos, dueLastWeek] = await Promise.all([leadershipPeople(), listTodos(addDays(today, -TODO_DAYS)), listTodosDue(addDays(today, -TODO_DAYS), today)]);
+  const [people, todos, dueLastWeek] = await Promise.all([todoPeople(), listTodos(addDays(today, -TODO_DAYS)), listTodosDue(addDays(today, -TODO_DAYS), today)]);
   const open = todos.filter((todo) => todo.doneOn === null);
   const finished = todos.filter((todo) => todo.doneOn !== null);
   const rate = todoCompletion(dueLastWeek, today);
