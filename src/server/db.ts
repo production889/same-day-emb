@@ -340,11 +340,11 @@ CREATE TABLE IF NOT EXISTS staff (
 );
 -- Where a digitizer is told about new work.
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS email TEXT;
--- The digitizer and marketing roles came later, so databases made before them need their role check widened, once.
+-- The digitizer, marketing and integrator roles came later, so databases made before them need their role check widened, once.
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%marketing%') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%integrator%') THEN
     ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
-    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('front-office', 'production', 'digitizer', 'marketing'));
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('integrator', 'front-office', 'production', 'digitizer', 'marketing'));
   END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (
@@ -527,6 +527,89 @@ ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_since TIMESTAMPTZ;
 UPDATE marketing_videos SET stage_since = updated_at WHERE stage_since IS NULL;
 ALTER TABLE marketing_videos ALTER COLUMN stage_since SET DEFAULT now();
 ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_exact BOOLEAN NOT NULL DEFAULT false;
+-- EOS tools for the owner and the Integrator (eos-db.ts). who, raised_by and updated_by are a staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS eos_measurables (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  title TEXT NOT NULL,
+  who TEXT NOT NULL,
+  goal NUMERIC NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('at-least', 'at-most')),
+  unit TEXT NOT NULL CHECK (unit IN ('number', 'dollars', 'percent')),
+  position INTEGER NOT NULL DEFAULT 0,
+  archived BOOLEAN NOT NULL DEFAULT false
+);
+-- One number per measurable per week. week is the Monday.
+CREATE TABLE IF NOT EXISTS eos_scores (
+  measurable_id UUID NOT NULL REFERENCES eos_measurables (id) ON DELETE CASCADE,
+  week DATE NOT NULL CHECK (extract(isodow FROM week) = 1),
+  value NUMERIC NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by TEXT NOT NULL,
+  PRIMARY KEY (measurable_id, week)
+);
+CREATE TABLE IF NOT EXISTS eos_rocks (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  title TEXT NOT NULL,
+  details TEXT,
+  who TEXT NOT NULL,
+  quarter TEXT NOT NULL CHECK (quarter ~ '^[0-9]{4}-Q[1-4]$'),
+  company BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'on-track' CHECK (status IN ('on-track', 'off-track', 'done', 'not-done'))
+);
+CREATE INDEX IF NOT EXISTS eos_rocks_quarter ON eos_rocks (quarter);
+CREATE TABLE IF NOT EXISTS eos_issues (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  raised_by TEXT NOT NULL,
+  title TEXT NOT NULL,
+  details TEXT,
+  list TEXT NOT NULL DEFAULT 'short-term' CHECK (list IN ('short-term', 'long-term')),
+  top_rank SMALLINT CHECK (top_rank BETWEEN 1 AND 3),
+  solved_on DATE,
+  solution TEXT
+);
+CREATE TABLE IF NOT EXISTS eos_todos (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  title TEXT NOT NULL,
+  who TEXT NOT NULL,
+  due DATE NOT NULL,
+  done_on DATE,
+  issue_id UUID REFERENCES eos_issues (id) ON DELETE SET NULL
+);
+-- A finished Level 10 meeting. ratings maps a person (staff id or 'owner') to their 1-10 rating.
+CREATE TABLE IF NOT EXISTS eos_meetings (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by TEXT NOT NULL,
+  held_on DATE NOT NULL,
+  headlines TEXT,
+  ratings JSONB NOT NULL DEFAULT '{}'
+);
+-- Which EOS tools each Integrator may open, chosen by the owner. No row means DEFAULT_INTEGRATOR_TOOLS (src/domain/eos.ts).
+CREATE TABLE IF NOT EXISTS eos_access (
+  staff_id UUID PRIMARY KEY REFERENCES staff (id) ON DELETE CASCADE,
+  tools TEXT[] NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The V/TO, one row per section.
+CREATE TABLE IF NOT EXISTS eos_vto (
+  key TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by TEXT NOT NULL
+);
+-- The Accountability Chart. person is a name as typed, so seats can name anyone, with or without a login.
+CREATE TABLE IF NOT EXISTS eos_seats (
+  id UUID PRIMARY KEY,
+  title TEXT NOT NULL,
+  person TEXT NOT NULL DEFAULT '',
+  duties TEXT NOT NULL DEFAULT '',
+  parent_id UUID REFERENCES eos_seats (id) ON DELETE SET NULL,
+  position INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
