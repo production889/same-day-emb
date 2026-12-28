@@ -57,7 +57,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   return (
     <AdminShell active="today">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-5 py-8 md:px-8 lg:py-10">
+      <div className="flex w-full flex-col gap-6 px-5 py-8 md:px-8 lg:py-10 xl:px-10">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-slate">{longToday()}</p>
@@ -87,7 +87,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <Count label="Waiting" value={counts.waiting} note="On payment, garments, logo or proof" />
         </section>
 
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_24rem] 2xl:grid-cols-[minmax(0,1fr)_28rem]">
           <section aria-labelledby="due-heading" className={`${cardClass} min-w-0 overflow-hidden`}>
             <div className="flex flex-wrap items-center gap-3 px-5 py-4">
               <h2 id="due-heading" className="flex-1 text-lg font-semibold">

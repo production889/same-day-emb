@@ -144,7 +144,7 @@ export default async function InvoicePage({
 
   return (
     <AdminShell active="invoices">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
+    <div className="w-full px-5 py-12 md:px-8 xl:px-10">
       <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
         ← All invoices
       </Link>
@@ -201,7 +201,7 @@ export default async function InvoicePage({
         </p>
       ) : null}
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+      <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem] 2xl:grid-cols-[minmax(0,1fr)_30rem]">
         <div className="flex min-w-0 flex-col gap-6">
           {emails.length > 0 ? (
             <section aria-labelledby="source-heading" className={cardClass}>
@@ -257,7 +257,7 @@ export default async function InvoicePage({
 
                 <fieldset className="flex min-w-0 flex-col gap-3">
                   <legend className="font-semibold">Order details</legend>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
                     <label className={labelClass}>
                       Pickup or shipping
                       <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
@@ -290,7 +290,7 @@ export default async function InvoicePage({
                         ))}
                     </select>
                   </label>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
                     <label className={labelClass}>
                       Name
                       <Input name="customerName" maxLength={80} defaultValue={invoice.customer_name ?? ""} autoComplete="off" className={fieldClass} />
