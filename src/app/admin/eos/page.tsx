@@ -8,7 +8,7 @@ import { listMeasurables, listMeetings, listOpenIssues, listRocks, listScores, l
 
 import { EosFrame, cardClass } from "./eos-ui";
 
-export const metadata: Metadata = { title: "EOS" };
+export const metadata: Metadata = { title: "The Big Picture" };
 export const dynamic = "force-dynamic";
 
 function Tile({ href, label, value, detail }: { href: string; label: string; value: string; detail: string }) {
@@ -64,10 +64,10 @@ export default async function EosPage() {
   const rating = meeting ? averageRating(Object.values(meeting.ratings)) : null;
 
   return (
-    <EosFrame tab="home" title="EOS" intro={`Hi ${user.name}. Your EOS tools for running the shop.`}>
+    <EosFrame tab="home" title="The Big Picture" intro={`Hi ${user.name}. Your tools for running the shop.`}>
       <Link href="/admin/eos/guide" className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-lime/60 p-5 hover:border-lime`}>
         <span>
-          <span className="block font-semibold">New to EOS? Start here.</span>
+          <span className="block font-semibold">New here? Start here.</span>
           <span className="block text-sm text-slate">What each tool is, why it matters, how to use it, and how a week runs.</span>
         </span>
         <span className="text-sm font-semibold text-lime">Open the guide →</span>

@@ -8,7 +8,7 @@ import { listIntegratorAccess } from "@/server/eos-db";
 import { setEosAccessAction } from "../actions";
 import { EosFrame, cardClass, primaryButton } from "../eos-ui";
 
-export const metadata: Metadata = { title: "EOS access" };
+export const metadata: Metadata = { title: "The Big Picture: who sees what" };
 export const dynamic = "force-dynamic";
 
 /** The owner chooses which EOS tools each Integrator can open. */
@@ -20,7 +20,7 @@ export default async function EosAccessPage() {
     <EosFrame
       tab="access"
       title="Who sees what"
-      intro="Choose which EOS tools each Integrator can open. You always see everything. Anything not ticked is hidden from them and can't be opened, even with a link. A new Integrator starts with To-dos only."
+      intro="Choose which Big Picture tools each Integrator can open. You always see everything. Anything not ticked is hidden from them and can't be opened, even with a link. A new Integrator starts with To-dos only."
     >
       {integrators.length === 0 ? (
         <p className={`${cardClass} px-5 py-8 text-center text-sm text-slate`}>

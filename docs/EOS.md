@@ -1,4 +1,6 @@
-# EOS tools (Traction)
+# The Big Picture (EOS tools from Traction)
+
+Shown in the back office as **The Big Picture**; the code and the address keep the name `eos`.
 
 `/admin/eos` in the back office, for the leadership team: the owner (Visionary) and anyone with the **Integrator**
 role. Nobody else can open them or reach the data.

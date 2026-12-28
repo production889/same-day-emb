@@ -44,7 +44,7 @@ export async function EosFrame({ tab, title, intro, actions, children }: { tab: 
   return (
     <AdminShell active="eos">
       <div className="mx-auto flex max-w-[80rem] flex-col gap-6 px-5 py-8 md:px-8 lg:py-10">
-        <nav aria-label="EOS tools" className="-mx-1 flex gap-1 overflow-x-auto pb-1">
+        <nav aria-label="The Big Picture tools" className="-mx-1 flex gap-1 overflow-x-auto pb-1">
           {tabs.map((item) => (
             <Link
               key={item.key}

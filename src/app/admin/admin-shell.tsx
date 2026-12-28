@@ -43,7 +43,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
   }
   const [counts, unanswered, digitizing] = await Promise.all([countQuotesByStatus(), countUnansweredTexts(), countDigitizing(user)]);
   const items: NavItem[] = [
-    ...(isLeadershipRole(user.role) ? [{ section: "eos", href: "/admin/eos", label: "EOS", icon: Compass, count: null } satisfies NavItem] : []),
+    ...(isLeadershipRole(user.role) ? [{ section: "eos", href: "/admin/eos", label: "The Big Picture", icon: Compass, count: null } satisfies NavItem] : []),
     { section: "today", href: "/admin/today", label: "Today", icon: LayoutDashboard, count: null },
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },

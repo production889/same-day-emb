@@ -24,7 +24,7 @@ export default async function TodosPage() {
     <EosFrame
       tab="todos"
       title="To-dos"
-      intro={`Things to get done in the next 7 days, each with one owner. ${rate.percent === null ? "" : `${rate.done} of ${rate.total} due in the last 7 days were done on time (${rate.percent}%). EOS aims for 90%.`}`}
+      intro={`Things to get done in the next 7 days, each with one owner. ${rate.percent === null ? "" : `${rate.done} of ${rate.total} due in the last 7 days were done on time (${rate.percent}%). The goal is 90%.`}`}
     >
       <section className={`${cardClass} p-5`}>
         <AddTodoForm people={people} today={today} />

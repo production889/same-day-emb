@@ -6,7 +6,7 @@ import { eosToolsFor, requireLeadership } from "@/server/auth";
 
 import { EosFrame, cardClass } from "../eos-ui";
 
-export const metadata: Metadata = { title: "EOS: start here" };
+export const metadata: Metadata = { title: "The Big Picture: start here" };
 export const dynamic = "force-dynamic";
 
 interface Lesson {
@@ -131,7 +131,7 @@ export default async function GuidePage() {
     <EosFrame
       tab="guide"
       title="Start here"
-      intro={`Welcome${user.role === "integrator" ? `, ${user.name}` : ""}. This page shows what your job is, and how to use each tool you have here. Read it from top to bottom.`}
+      intro={`Welcome${user.role === "integrator" ? `, ${user.name}` : ""}. This part of the back office is called The Big Picture. It's where you and the owner keep track of the plan for the shop. This page shows what your job is, and how to use each tool you have here. Read it from top to bottom.`}
     >
       <section className={`${cardClass} p-5`}>
         <h2 className="text-lg font-semibold">{user.role === "integrator" ? "Your job" : "The Integrator's job (what Taylor reads)"}</h2>

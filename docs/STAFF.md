@@ -14,7 +14,7 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
 | Production floor: Start and Done | Yes | Yes | Yes | Yes, their own or unassigned jobs, without prices | No | No |
 | Digitizing orders | Yes | Yes | Yes | No | Only orders sent to them, without customer, quote or price | No |
 | Design library | Yes | Yes | Yes | No | No | No |
-| EOS tools (Scorecard, Rocks, Issues, To-dos, Level 10, V/TO, Accountability Chart) | Yes | Yes | No | No | No | No |
+| The Big Picture, EOS tools (Scorecard, Rocks, Issues, To-dos, Level 10, V/TO, Accountability Chart) | Yes | Yes | No | No | No | No |
 | Marketing videos | Yes | Yes | Yes | No | No | Yes |
 
 - The owner adds people on the **Staff** tab. That gives a private link, shown once, that works once and

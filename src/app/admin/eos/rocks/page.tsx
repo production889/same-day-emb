@@ -87,7 +87,7 @@ export default async function RocksPage({ searchParams }: { searchParams: Promis
     <EosFrame
       tab="rocks"
       title={`Rocks, ${quarterLabel(quarter)}`}
-      intro={`Due ${shortDate(quarterEnd(quarter))}. ${rate.total === 0 ? "None set yet." : `${rate.done} of ${rate.total} done${rate.percent === null ? "" : ` (${rate.percent}%)`}. EOS aims for 80% or more.`}`}
+      intro={`Due ${shortDate(quarterEnd(quarter))}. ${rate.total === 0 ? "None set yet." : `${rate.done} of ${rate.total} done${rate.percent === null ? "" : ` (${rate.percent}%)`}. The goal is 80% or more.`}`}
       actions={
         <nav aria-label="Quarters" className="flex gap-2">
           <Link href={`/admin/eos/rocks?quarter=${previousQuarter(quarter)}`} className={smallButton}>

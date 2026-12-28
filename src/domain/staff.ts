@@ -7,7 +7,7 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", integrator: "Integrator", "front-office": "Front office", production: "Production", digitizer: "Digitizer", marketing: "Marketing" };
 export const ROLE_HELP: Record<StaffRole, string> = {
-  integrator: "Runs the business day to day (EOS). Everything the front office has, plus the EOS tools the owner chooses for them (To-dos only to start). Not API spend, conversation review or staff.",
+  integrator: "Runs the business day to day. Everything the front office has, plus the Big Picture tools the owner chooses for them (To-dos only to start). Not API spend, conversation review or staff.",
   "front-office": "Quotes, invoices, customers, texts and blanks. Not API spend, conversation review or staff.",
   production: "Only the conversations they are tagged in, without prices. They can reply to the customer. No quotes, invoices or customer list.",
   digitizer: "For outside digitizers. Only the digitizing orders sent to them: artwork, size, notes and their own files. Nothing else.",
