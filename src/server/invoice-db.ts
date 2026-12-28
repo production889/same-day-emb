@@ -322,6 +322,16 @@ export interface DraftFields {
   dueDays: number | null;
 }
 
+/** Sets the payment term chosen on the Finalize form. Only on a draft that is not being finalized right now. */
+export async function setDueDays(id: string, dueDays: number): Promise<boolean> {
+  const result = await (await pool()).query(
+    `UPDATE invoices SET due_days = $2, updated_at = now()
+      WHERE id = $1 AND status = 'draft' AND (finalizing_at IS NULL OR finalizing_at < now() - interval '2 minutes')`,
+    [id, dueDays],
+  );
+  return result.rowCount === 1;
+}
+
 /** Saves a draft. Returns false when the invoice is no longer a draft, or is being finalized right now. */
 export async function saveDraft(id: string, fields: DraftFields): Promise<boolean> {
   const result = await (await pool()).query(

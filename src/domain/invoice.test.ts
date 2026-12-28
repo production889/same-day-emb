@@ -74,6 +74,13 @@ describe("what blocks finalizing", () => {
     expect(blockers(ready({ taxTreatment: null, fulfillment: null, dueDays: null }))).toHaveLength(3);
   });
 
+  it("leaves the payment term to the Finalize form but still requires it to finalize", () => {
+    const noTerm = ready({ dueDays: null });
+    expect(problems(noTerm, { dueDaysAtFinalize: true }).filter((problem) => problem.blocking)).toEqual([]);
+    expect(blockers(noTerm)).toEqual(["Choose when payment is due."]);
+    expect(canFinalize(noTerm)).toBe(false);
+  });
+
   it("blocks tax marked as added with no amount", () => {
     expect(blockers(ready({ taxTreatment: "added", taxCents: null }))).toHaveLength(1);
   });
