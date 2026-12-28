@@ -39,6 +39,19 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
   (`src/domain/production-view.ts`). A price written without a dollar sign or the word dollars still shows, and
   so does one inside a picture.
 
+## Team messages
+
+- The **Messages** tab is for talking with the team. Customers never see it, and the AI never reads it.
+- The owner, front office and production can use it. Digitizers and marketing can't.
+- **Whole shop** is one conversation everyone in the shop is in. **New message** starts a one-on-one (one person
+  picked, reused if the two already have one) or a group (more than one picked, with an optional name). A group
+  is open only to the people in it.
+- A new message from someone else shows a card in the corner of every back office page, adds to the count on the
+  browser tab and the Messages menu item, and plays the same sound as a tag. It counts as read once the
+  conversation is opened. This only works while a back office page is open in the browser.
+- Production staff see dollar amounts hidden in messages, as everywhere else (`src/domain/production-view.ts`).
+- Kept in `team_threads`, `team_members` and `team_messages` (`src/server/team-messages.ts`).
+
 ## Rules for new code
 
 Every page, route and action under `src/app/admin` calls its own check (`src/server/auth.ts`), and

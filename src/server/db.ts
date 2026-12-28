@@ -379,6 +379,37 @@ CREATE TABLE IF NOT EXISTS text_tags (
 -- One open tag per person and conversation. Production staff can open a conversation only while they have one.
 CREATE UNIQUE INDEX IF NOT EXISTS text_tags_open ON text_tags (phone, person) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS text_tags_person ON text_tags (person, done_at);
+-- Messages between people on the team (team-messages.ts). Never sent to customers or shown to the AI.
+-- person, author and created_by are a staff id, or 'owner'. 'shop' is the one conversation everyone in the shop is in.
+CREATE TABLE IF NOT EXISTS team_threads (
+  id BIGSERIAL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('shop', 'direct', 'group')),
+  name TEXT,
+  -- Both people of a one-on-one, in a fixed order, so a pair has only one.
+  direct_key TEXT UNIQUE,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS team_threads_one_shop ON team_threads (kind) WHERE kind = 'shop';
+INSERT INTO team_threads (kind, created_by) VALUES ('shop', 'owner') ON CONFLICT DO NOTHING;
+-- Who is in a one-on-one or group, and when each person last read any conversation, the whole shop's included.
+CREATE TABLE IF NOT EXISTS team_members (
+  thread_id BIGINT NOT NULL REFERENCES team_threads (id) ON DELETE CASCADE,
+  person TEXT NOT NULL,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  read_at TIMESTAMPTZ,
+  PRIMARY KEY (thread_id, person)
+);
+CREATE INDEX IF NOT EXISTS team_members_person ON team_members (person);
+CREATE TABLE IF NOT EXISTS team_messages (
+  id BIGSERIAL PRIMARY KEY,
+  thread_id BIGINT NOT NULL REFERENCES team_threads (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  author TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS team_messages_thread ON team_messages (thread_id, id);
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.
 CREATE TABLE IF NOT EXISTS sms_opt_outs (
   phone TEXT PRIMARY KEY,
