@@ -14,6 +14,7 @@ export const smallButton = "inline-flex h-9 items-center rounded-lg border borde
 export const primaryButton = "inline-flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-lime-deep";
 
 export const EOS_TABS = [
+  { key: "guide", href: "/admin/eos/guide", label: "Start here" },
   { key: "home", href: "/admin/eos", label: "Overview" },
   { key: "scorecard", href: "/admin/eos/scorecard", label: "Scorecard" },
   { key: "rocks", href: "/admin/eos/rocks", label: "Rocks" },

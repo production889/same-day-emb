@@ -49,6 +49,13 @@ export default async function EosPage() {
 
   return (
     <EosFrame tab="home" title="EOS" intro={`Hi ${user.name}. The Scorecard, Rocks, Issues and To-dos for the leadership team, and the weekly Level 10 meeting.`}>
+      <Link href="/admin/eos/guide" className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-lime/60 p-5 hover:border-lime`}>
+        <span>
+          <span className="block font-semibold">New to EOS? Start here.</span>
+          <span className="block text-sm text-slate">What each tool is, why it matters, how to use it, and how a week runs.</span>
+        </span>
+        <span className="text-sm font-semibold text-lime">Open the guide →</span>
+      </Link>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Tile
           href="/admin/eos/scorecard"

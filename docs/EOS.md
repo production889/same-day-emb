@@ -10,6 +10,7 @@ conversation review, staff logins or production settings (see `docs/STAFF.md`). 
 
 | Page | What it does |
 | --- | --- |
+| Start here (`/admin/eos/guide`) | Training for someone new: what each tool is, why it matters, how to use it here, when, and how a week runs. |
 | Overview (`/admin/eos`) | Last week's Scorecard, this quarter's Rocks, open to-dos and issues, and the last meeting's rating. |
 | Scorecard | Weekly numbers, each with one owner, a goal (at least / at most) and a kind (number, dollars, percent). 13 weeks, Monday to Sunday. Green on goal, red off. Taken-off numbers keep their history. |
 | Rocks | 90-day priorities per calendar quarter, company or personal, on track / off track / done / not done, with the done rate. |
