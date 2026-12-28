@@ -102,8 +102,12 @@ function itemName(item: InvoiceItem): string {
   return `${item.quantity} ${item.description}`.trim();
 }
 
-/** Everything staff must confirm before this draft can be finalized, plus notes worth reading. */
-export function problems(draft: InvoiceDraft): Problem[] {
+/**
+ * Everything staff must confirm before this draft can be finalized, plus notes worth reading.
+ * The payment term is chosen on the Finalize form, not the draft form: pass dueDaysAtFinalize to leave it
+ * out of the list shown beside that form. canFinalize always requires it.
+ */
+export function problems(draft: InvoiceDraft, { dueDaysAtFinalize = false }: { dueDaysAtFinalize?: boolean } = {}): Problem[] {
   const list: Problem[] = [];
   const block = (text: string) => list.push({ blocking: true, text });
   const note = (text: string) => list.push({ blocking: false, text });
@@ -120,7 +124,7 @@ export function problems(draft: InvoiceDraft): Problem[] {
   if (draft.fulfillment === null) block("Choose pickup or shipping.");
   if (draft.taxTreatment === null) block("Choose how sales tax is handled on this invoice.");
   if (draft.taxTreatment === "added" && (draft.taxCents === null || draft.taxCents <= 0)) block("Enter the sales tax amount, or choose no sales tax.");
-  if (draft.dueDays === null) block("Choose when payment is due.");
+  if (draft.dueDays === null && !dueDaysAtFinalize) block("Choose when payment is due.");
   if (draft.needsReview) {
     block(
       draft.source === "text"

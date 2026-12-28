@@ -17,6 +17,7 @@ import {
   getInvoice,
   markReviewed,
   saveDraft,
+  setDueDays,
   updateCustomer,
   updateCustomerAddress,
 } from "@/server/invoice-db";
@@ -149,7 +150,6 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
   const taxCents = fromQuote ? invoice.tax_cents : taxTreatment === "added" && taxText !== "" ? parseDollars(taxText) : null;
   if (!fromQuote && taxTreatment === "added" && taxText !== "" && taxCents === null) redirect(`${back}?error=item`);
   const fulfillment = formData.get("fulfillment");
-  const dueDays = Number(formData.get("dueDays"));
 
   const saved = await saveDraft(invoice.id, {
     customerId,
@@ -160,7 +160,8 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
     notes: orNull(text(formData, "notes", 500)),
     taxTreatment,
     taxCents,
-    dueDays: DUE_DAY_OPTIONS.some((option) => option === dueDays) ? dueDays : null,
+    // The payment term is chosen on the Finalize form. Saving the draft keeps whatever was chosen before.
+    dueDays: invoice.due_days,
   });
   redirect(`${back}?${saved ? "notice=saved" : "error=not-draft"}`);
 }
@@ -180,6 +181,10 @@ export async function finalizeInvoiceAction(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = uuid.safeParse(formData.get("id"));
   if (!id.success) redirect("/admin/invoices");
+  // Staff choose when payment is due here, at the moment of finalizing. It is never filled in for them.
+  const dueDays = Number(formData.get("dueDays"));
+  if (!DUE_DAY_OPTIONS.some((option) => option === dueDays)) redirect(`/admin/invoices/${id.data}?error=due-days`);
+  await setDueDays(id.data, dueDays);
   const result = await finalizeInvoice(id.data);
   redirect(`/admin/invoices/${id.data}?${result === "ok" ? "notice=finalized" : `error=${result}`}`);
 }

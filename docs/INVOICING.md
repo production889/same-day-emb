@@ -38,7 +38,9 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
 
 Finalizing is blocked, with the reason shown, until: there is a customer name; every line has a price;
 every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and
-payment due date are chosen; and an email draft has been marked reviewed.
+payment due date are chosen; and an email draft has been marked reviewed. The payment due date is
+asked on the Finalize form itself, next to the button, and is never filled in for staff; finalizing
+without one is refused and sends nothing to Stripe.
 
 **Order slip** (`/admin/invoices/<id>/slip`): a printable slip for the bag. Shop name, text line,
 order number and date; customer; pickup or shipping; needed by; each item with quantity and style;

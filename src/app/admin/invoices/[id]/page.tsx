@@ -9,7 +9,6 @@ import {
   DUE_DAY_OPTIONS,
   EMAIL_KIND_LABELS,
   TAX_LABELS,
-  canFinalize,
   formatCents,
   lineCents,
   problems,
@@ -56,6 +55,7 @@ const ERRORS: Record<string, string> = {
   item: "One of the amounts or line items isn't right. Each line needs a description, and prices are plain amounts like 12.50.",
   "review-confirm": "Tick the box to confirm you checked this against what the customer wrote.",
   "not-ready": "This draft isn't ready to finalize. See what still needs confirming.",
+  "due-days": "Choose when payment is due, then finalize.",
   busy: "This invoice is already being finalized. Give it a moment, then reload.",
   "stripe-off": "Stripe is not set up on this site, so the invoice can't be finalized.",
   "billing-off": "Billing is switched off on this site, so invoices can be drafted but not finalized. The owner turns it on.",
@@ -126,8 +126,10 @@ export default async function InvoicePage({
 
   const draft = toDraft(invoice);
   const sum = totals(draft);
-  const open = problems(draft);
+  // The payment term is asked on the Finalize form itself, so it is not listed as something to confirm.
+  const open = problems(draft, { dueDaysAtFinalize: true });
   const blocking = open.filter((problem) => problem.blocking);
+  const readyToFinalize = invoice.status === "draft" && blocking.length === 0;
   const isDraft = invoice.status === "draft";
   const fromQuote = invoice.source === "quote";
   const stripeOn = isStripeConfigured() && isBillingOn();
@@ -144,7 +146,7 @@ export default async function InvoicePage({
 
   return (
     <AdminShell active="invoices">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
+    <div className="w-full px-5 py-12 md:px-8 xl:px-10">
       <Link href="/admin/invoices" className="text-sm font-semibold text-slate hover:text-lime">
         ← All invoices
       </Link>
@@ -201,7 +203,7 @@ export default async function InvoicePage({
         </p>
       ) : null}
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+      <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem] 2xl:grid-cols-[minmax(0,1fr)_30rem]">
         <div className="flex min-w-0 flex-col gap-6">
           {emails.length > 0 ? (
             <section aria-labelledby="source-heading" className={cardClass}>
@@ -257,7 +259,7 @@ export default async function InvoicePage({
 
                 <fieldset className="flex min-w-0 flex-col gap-3">
                   <legend className="font-semibold">Order details</legend>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
                     <label className={labelClass}>
                       Pickup or shipping
                       <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={selectClass}>
@@ -290,7 +292,7 @@ export default async function InvoicePage({
                         ))}
                     </select>
                   </label>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
                     <label className={labelClass}>
                       Name
                       <Input name="customerName" maxLength={80} defaultValue={invoice.customer_name ?? ""} autoComplete="off" className={fieldClass} />
@@ -350,7 +352,7 @@ export default async function InvoicePage({
                 </fieldset>
 
                 <fieldset className="flex min-w-0 flex-col gap-3">
-                  <legend className="font-semibold">Tax and payment terms</legend>
+                  <legend className="font-semibold">Tax and notes</legend>
                   {fromQuote ? (
                     <p className="text-sm text-slate">Sales tax: {TAX_LABELS["in-quote"]}.</p>
                   ) : (
@@ -367,17 +369,6 @@ export default async function InvoicePage({
                       </label>
                     </div>
                   )}
-                  <label className={`${labelClass} max-w-xs`}>
-                    Payment due
-                    <select name="dueDays" defaultValue={invoice.due_days === null ? "" : String(invoice.due_days)} className={selectClass}>
-                      <option value="">Choose</option>
-                      {DUE_DAY_OPTIONS.map((days) => (
-                        <option key={days} value={days}>
-                          {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                   <label className={labelClass}>
                     Notes (the customer sees these on the invoice)
                     <textarea name="notes" maxLength={500} defaultValue={invoice.notes ?? ""} className={areaClass} />
@@ -503,12 +494,23 @@ export default async function InvoicePage({
                     </Button>
                   </form>
                 ) : null}
-                <form action={finalizeInvoiceAction} className="mt-5">
+                <form action={finalizeInvoiceAction} className="mt-5 flex flex-col gap-3">
                   <input type="hidden" name="id" value={invoice.id} />
-                  <Button type="submit" size="md" disabled={!canFinalize(draft) || !stripeOn}>
+                  <label className={labelClass}>
+                    Payment due
+                    <select name="dueDays" required defaultValue={invoice.due_days === null ? "" : String(invoice.due_days)} className={selectClass}>
+                      <option value="">Choose</option>
+                      {DUE_DAY_OPTIONS.map((days) => (
+                        <option key={days} value={days}>
+                          {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button type="submit" size="md" className="self-start" disabled={!readyToFinalize || !stripeOn}>
                     Finalize and get payment link
                   </Button>
-                  <p className="mt-2 text-sm text-slate">
+                  <p className="text-sm text-slate">
                     {stripeOn
                       ? "Finalizing makes the invoice in Stripe and gives you its payment link. It can't be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment below."
                       : "Billing is not switched on for this site yet, so invoices can be drafted but not finalized."}
