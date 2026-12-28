@@ -63,14 +63,14 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const signedIn = await post("/admin/sign-in", signIn);
   cookie = (signedIn.headers.getSetCookie?.() ?? []).map((value) => value.split(";")[0]).join("; ");
   const list = await page("/admin/invoices");
-  check("staff can open the Invoices section, with a New invoice button", list.includes("New invoice") && list.includes("Invoices"));
+  check("staff can open the Invoices section, with a Create invoice button", list.includes("Create invoice") && list.includes("Invoices"));
 
   // --- 1. Manual invoice ---------------------------------------------------------------------
-  const created = await submit("/admin/invoices", "New invoice");
+  const created = await submit("/admin/invoices", "Create invoice");
   const manualId = invoiceIdFrom(created.location);
-  check("New invoice opens an empty draft", manualId !== null, String(created.location));
+  check("Create invoice opens an empty draft", manualId !== null, String(created.location));
   await post("/admin/invoices", created.fields);
-  check("clicking New invoice twice makes one draft", (await one("SELECT count(*)::int AS n FROM invoices WHERE source = 'manual'")).n === 1);
+  check("clicking Create invoice twice makes one draft", (await one("SELECT count(*)::int AS n FROM invoices WHERE source = 'manual'")).n === 1);
 
   const manualPath = `/admin/invoices/${manualId}`;
   const draftFields = {
@@ -154,7 +154,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("a replayed Stripe event does nothing", replay.duplicate === true && String(afterReplay.paid_at) === String(paidRow.paid_at));
 
   // --- Payment taken in person (walk-in) ---------------------------------------------------------
-  const walkIn = await submit("/admin/invoices", "New invoice");
+  const walkIn = await submit("/admin/invoices", "Create invoice");
   const walkInId = invoiceIdFrom(walkIn.location);
   const walkInPath = `/admin/invoices/${walkInId}`;
   await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", taxTreatment: "none", dueDays: "1" });
@@ -254,7 +254,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     JSON.stringify(copyEmail ?? null).slice(0, 300),
   );
   check("the typed address is saved to the customer", (await one("SELECT c.email FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).email === "walkin@example.test");
-  const draftPage = await page(`/admin/invoices/${(await submit("/admin/invoices", "New invoice")).location?.split("/").at(-1)}`);
+  const draftPage = await page(`/admin/invoices/${(await submit("/admin/invoices", "Create invoice")).location?.split("/").at(-1)}`);
   check("a draft has no print or email buttons", !draftPage.includes("Print or download PDF") && !draftPage.includes("Email a copy"));
 
   // --- 2. Approved quote to invoice ----------------------------------------------------------
