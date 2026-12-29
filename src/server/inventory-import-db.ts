@@ -191,10 +191,11 @@ export async function saveImport(id: string, seen: { rows: number; pieces: numbe
       await client.query("LOCK TABLE inventory_items IN SHARE ROW EXCLUSIVE MODE");
       const rechecked = checkAgainstShelves(ready, await shelfRows(client));
       if (rechecked.some((row) => !isReady(row))) return "changed";
+      // Every check comes before the first write: a return below this line would commit the rows written so far.
+      const toSave = ready.flatMap((row) => (row.fields === null ? [] : [{ row, fields: row.fields }]));
+      if (toSave.length !== ready.length) return "changed";
       const note = `Imported from ${record.file_name ?? "a CSV file"}`;
-      for (const row of ready) {
-        const fields = row.fields;
-        if (fields === null) return "changed";
+      for (const { row, fields } of toSave) {
         const itemId = randomUUID();
         await client.query(
           `INSERT INTO inventory_items (id, category, style, brand, color, size, qty, condition, location, use_for, notes, flagged, counted_by, import_id, source_ref)
