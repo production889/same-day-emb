@@ -79,7 +79,7 @@ function toItem(row: ItemRow): InventoryItem {
   };
 }
 
-async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await (await pool()).connect();
   try {
     await client.query("BEGIN");
@@ -94,7 +94,7 @@ async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promi
   }
 }
 
-async function logChange(client: PoolClient, itemId: string, kind: ChangeKind, before: number | null, after: number, by: string, note: string | null = null): Promise<void> {
+export async function logChange(client: PoolClient, itemId: string, kind: ChangeKind, before: number | null, after: number, by: string, note: string | null = null): Promise<void> {
   await client.query("INSERT INTO inventory_changes (id, item_id, kind, qty_before, qty_after, note, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7)", [randomUUID(), itemId, kind, before, after, note, by]);
 }
 

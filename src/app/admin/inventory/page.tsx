@@ -175,9 +175,14 @@ export default async function InventoryPage({
           shows what S&amp;S has in its warehouses, and none of it is counted here.
         </p>
 
-        <a href="#add" className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4 md:hidden`}>
-          Add a row
-        </a>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <a href="#add" className={`${buttonVariants({ size: "md", variant: "outline" })} md:hidden`}>
+            Add a row
+          </a>
+          <Link href="/admin/inventory/import" className={buttonVariants({ size: "md", variant: "outline" })}>
+            Import count sheets (CSV)
+          </Link>
+        </div>
 
         {params.notice && params.notice !== "added" && NOTICES[params.notice] ? (
           <p role="status" className="mt-4 font-semibold text-lime">

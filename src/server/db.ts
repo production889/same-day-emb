@@ -725,6 +725,29 @@ CREATE TABLE IF NOT EXISTS inventory_changes (
   changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS inventory_changes_item ON inventory_changes (item_id, changed_at);
+-- CSV imports of count sheets (inventory-import-db.ts). A preview is stored first; only its ready rows are
+-- saved, all in one transaction, and a file can be saved once. Rows keep the import and their source
+-- (photo and row of the sheet), and a source can be on one row only, so no sheet line is entered twice.
+CREATE TABLE IF NOT EXISTS inventory_imports (
+  id UUID PRIMARY KEY,
+  file_name TEXT,
+  file_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'previewed' CHECK (status IN ('previewed', 'saved', 'discarded', 'undone')),
+  rows JSONB NOT NULL,
+  ready_rows INTEGER NOT NULL,
+  ready_pieces INTEGER NOT NULL,
+  held_rows INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  saved_by TEXT,
+  saved_at TIMESTAMPTZ,
+  undone_by TEXT,
+  undone_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_imports_saved_once ON inventory_imports (file_hash) WHERE status = 'saved';
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS import_id UUID REFERENCES inventory_imports (id);
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS source_ref TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_items_source_ref ON inventory_items (lower(source_ref)) WHERE source_ref IS NOT NULL;
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.

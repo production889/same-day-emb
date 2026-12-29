@@ -58,10 +58,39 @@ Every change goes in `inventory_changes`: added, recounted, used, received, deta
 back. Each entry records the count before and after, who made it and when. Rows in `inventory_items` are never
 deleted.
 
+## Importing count sheets (CSV)
+
+`/admin/inventory/import` takes a CSV file (or pasted text) of count-sheet rows. The office only, like the
+rest of Inventory; production staff are sent to the inbox and can't post the forms.
+
+Columns: `source_ref, category, style, brand, color, size, qty, condition, location, use_for, notes, hold`.
+`source_ref`, `category`, `color`, `size`, `qty` and `condition` are required. `source_ref` says where the row
+came from, for example `IMG_0001 row 4`, and is kept on the saved row and in its notes. A size the form
+spells differently (`YOUTH M` becomes `Youth M`) is saved with `size written "YOUTH M"` in the notes.
+
+1. **Preview.** Nothing is saved. The file is read and every row is either ready or held, with its reasons.
+   The page shows the ready rows and pieces, how many are Not recorded or at 0, and the held rows.
+2. **Held, never guessed.** A row is held when the quantity is blank or not a plain number, the condition is
+   blank, unclear or contradicted by the notes (New with "washed", "stained", "damaged" and similar), a value
+   is an arrow, ditto mark, `?` or "same as" pointer, a required field is missing, a value is too long, the
+   `hold` column says so, the source is repeated, the row repeats another row in the file, or it matches a row
+   already in Inventory: on the shelves, removed, or entered before from the same source. A written `0` is
+   ready and saved as 0. Held rows are never saved; fix them in the file and import it again.
+3. **Save.** The person ticks a box confirming the counts they saw. All ready rows are saved in one
+   transaction, or none are: Inventory is locked while they are checked again, and if anything now matches a
+   row on the shelves nothing is saved. Each row's history says "Imported from <file>".
+4. **No replay.** A preview can be saved once, the same file can be saved once, and a source can be on one
+   row only (the database enforces the last two). Importing a saved file again holds every row.
+5. **Undo.** A saved import can be undone, with a confirming tick, while none of its rows has been recounted,
+   used or edited. The rows are removed (kept, with history, and can be put back), not deleted. After that,
+   fix rows one by one.
+
+Previews, with every row and reason, are kept in `inventory_imports`.
+
 ## Not done yet
 
-- Nothing from the paper sheets has been entered. The handwritten counts need someone to read them; see the
-  open questions in the pull request.
+- Nothing from the paper sheets has been entered yet. The transcribed rows are kept outside the repository
+  and go in through the import above once the owner has reviewed them.
 - Counts don't go down by themselves when a job uses garments, and a job's "Garments in" check doesn't read
   inventory. Both are later steps.
 - Thread, backing and other supplies aren't tracked. Only garments and blanks are, like the sheets.
