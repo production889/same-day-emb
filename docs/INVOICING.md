@@ -51,14 +51,17 @@ decoration; notes; paid or not. No prices. The site header and footer are left o
   invoices. There are no owner-approved pricing rules for invoices yet.
 - An invoice made from an approved quote copies the approved lines to the cent and locks them. Its total
   must equal the quote's approved total or no invoice is made. One live invoice per quote.
-- Tax is never worked out. Staff choose "no sales tax" or type the tax amount, which becomes its own
-  line. Stripe Tax is not used.
+- Sales tax on a draft is worked out at the owner's rate (`SALES_TAX_RATE` in `src/config/pricing.ts`)
+  on the items and setup fee, less any discount; shipping is not taxed. Staff untick it for a tax-exempt
+  customer. It becomes its own line. Stripe Tax is not used. (Owner's decision, 2026-12-28.)
+- Staff no longer pick a due date: a draft is due the day after it is finalized. Staff mark it "Paid in
+  full" or "Deposit"; that is a label and does not change the amount charged.
 - Only Stripe marks an invoice paid or void. Recording a cash payment asks Stripe to do it. The webhook checks Stripe's signature, records each event
   id once, and then reads the invoice's state from Stripe itself. Opening an unpaid invoice (or the
   list) also asks Stripe. An email that says "I paid" is attached to the invoice and changes nothing.
 - When an invoice made from a quote is paid, the quote is marked paid too, so the quote's own payment
   link stops working.
-- Duplicates are stopped by the database: one draft per New invoice click (the page supplies the id),
+- Duplicates are stopped by the database: one draft per Create invoice click (the page supplies the id),
   one invoice per quote, one draft per email thread, each email handled once, each Stripe event handled
   once. Finalizing takes a two-minute claim on the invoice, and every Stripe write that creates
   something carries an idempotency key.
