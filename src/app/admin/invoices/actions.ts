@@ -19,6 +19,7 @@ import {
   markReviewed,
   saveDraft,
   saveInvoiceDetails,
+  startRevision,
   updateCustomer,
   updateCustomerAddress,
 } from "@/server/invoice-db";
@@ -188,6 +189,18 @@ export async function saveInvoiceDetailsAction(formData: FormData): Promise<void
   redirect(`/admin/invoices/${id.data}?${saved ? "notice=details-saved" : "error=not-open"}`);
 }
 
+/**
+ * Edit on a finalized, unpaid invoice (after Invoice Fly's Edit): opens a revision in the full editor.
+ * Nothing changes for the customer until the revision is finalized; see finalizeInvoice.
+ */
+export async function reviseInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const draftId = await startRevision(id.data);
+  redirect(draftId ? `/admin/invoices/${draftId}?notice=revising` : `/admin/invoices/${id.data}?error=not-revisable`);
+}
+
 /** Staff confirm they checked an email draft against the email. Required before it can be finalized. */
 export async function markReviewedAction(formData: FormData): Promise<void> {
   await requireAdmin();
@@ -280,6 +293,8 @@ export async function deleteInvoiceAction(formData: FormData): Promise<void> {
     await deleteStripeDraft(invoice.stripe_invoice_id).catch(() => {});
   }
   const deleted = await deleteDraftInvoice(id.data);
+  // Throwing away a revision goes back to the invoice it was revising, which never changed.
+  if (deleted && invoice?.revises_id) redirect(`/admin/invoices/${invoice.revises_id}?notice=revision-discarded`);
   redirect(deleted ? "/admin/invoices?notice=deleted" : `/admin/invoices/${id.data}?error=not-draft`);
 }
 

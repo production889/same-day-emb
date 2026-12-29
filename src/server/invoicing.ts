@@ -13,6 +13,7 @@ import {
   invoiceLinkToken,
   markInvoiceOpen,
   markInvoiceSent,
+  moveCustomerLink,
   saveStripeLinks,
   updateCustomer,
   setPaidNote,
@@ -50,7 +51,17 @@ import {
 
 const logFailure = (what: string, error: unknown) => console.error(`${what}:`, error instanceof Error ? error.message : "unknown error");
 
-export type FinalizeResult = "ok" | "not-ready" | "busy" | "stripe-off" | "billing-off" | "stripe-failed" | "total-mismatch" | "quote-not-approved";
+export type FinalizeResult =
+  | "ok"
+  | "not-ready"
+  | "busy"
+  | "stripe-off"
+  | "billing-off"
+  | "stripe-failed"
+  | "total-mismatch"
+  | "quote-not-approved"
+  | "original-paid"
+  | "original-not-void";
 
 /**
  * The owner's switch for billing. Until INVOICING_ENABLED is "true", staff can draft invoices but
@@ -78,6 +89,17 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
   const expected = totals(toDraft(invoice)).totalCents;
   if (expected === null || invoice.customer_id === null) return "not-ready";
   if (!(await claimFinalize(id))) return "busy";
+
+  if (invoice.revises_id !== null) {
+    // A revision replaces a finalized invoice, whose lines Stripe can't change. The original is voided
+    // first, so the customer can never have two payable invoices for the same order. Stripe refuses to
+    // void a paid invoice, so a customer who paid the original meanwhile stops the revision here.
+    const ready = await voidOriginal(invoice.revises_id);
+    if (ready !== "ok") {
+      await releaseFinalize(id).catch(() => {});
+      return ready;
+    }
+  }
 
   try {
     let stripeCustomerId = invoice.stripe_customer_id;
@@ -155,10 +177,41 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
       status: finalized.status,
       totalCents: finalized.totalCents,
     });
+    // The link the customer already has now opens the revised invoice.
+    if (invoice.revises_id !== null) await moveCustomerLink(invoice.revises_id, id).catch((error) => logFailure("could not move the customer's link", error));
     return "ok";
   } catch (error) {
     logFailure("invoice finalize failed", error);
     await releaseFinalize(id).catch(() => {});
+    return "stripe-failed";
+  }
+}
+
+/**
+ * Makes sure the invoice a revision replaces is void in Stripe, voiding it if it is still open. Safe to
+ * repeat: a retry after a failed finalize finds it already void and carries on.
+ */
+async function voidOriginal(originalId: string): Promise<"ok" | "original-paid" | "original-not-void" | "stripe-failed"> {
+  const found = await getInvoice(originalId);
+  if (found === null || found.stripe_invoice_id === null) return "original-not-void";
+  try {
+    // Ask Stripe first: a payment made a minute ago must stop the revision.
+    await refreshFromStripe(found.stripe_invoice_id);
+    let original = (await getInvoice(originalId)) ?? found;
+    if (original.status === "paid") return "original-paid";
+    if (original.status === "open") {
+      try {
+        await voidStripeInvoice(found.stripe_invoice_id);
+      } catch (error) {
+        logFailure("could not void the invoice being revised", error);
+      }
+      await refreshFromStripe(found.stripe_invoice_id);
+      original = (await getInvoice(originalId)) ?? original;
+    }
+    if (original.status === "paid") return "original-paid";
+    return original.status === "void" ? "ok" : "original-not-void";
+  } catch (error) {
+    logFailure("could not check the invoice being revised", error);
     return "stripe-failed";
   }
 }

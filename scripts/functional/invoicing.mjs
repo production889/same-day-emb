@@ -319,6 +319,100 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     detailed.location?.includes("notice=details-saved") && detailedPage.includes("Spring uniforms") && detailedPage.includes("PO-7781") && (await one("SELECT total_cents FROM invoices WHERE id = $1", [walkInId])).total_cents === walkInTotal,
   );
 
+  // --- Edit a finalized invoice: a revision in the full editor ------------------------------------
+  // Stripe can't change a finalized invoice's lines. Edit opens a draft copy; finalizing it voids the
+  // original in Stripe, makes a new Stripe invoice, and moves the customer's link to it.
+  const toRevise = await submit("/admin/invoices", "Create invoice");
+  const reviseId = invoiceIdFrom(toRevise.location);
+  const revisePath = `/admin/invoices/${reviseId}`;
+  await submit(revisePath, "Save draft", {
+    customerName: "Casey Revise",
+    customerEmail: "casey.revise@example.test",
+    desc_0: "white tees",
+    style_0: "Gildan 5000",
+    qty_0: "20",
+    price_0: "10",
+    fulfillment: "pickup",
+    paymentTerms: "full",
+    chargeTax: null,
+    notes: "Original note",
+  });
+  await submit(revisePath, "Finalize and get payment link");
+  const reviseOriginal = await one("SELECT status, stripe_invoice_id, total_cents FROM invoices WHERE id = $1", [reviseId]);
+  check("an invoice to revise is finalized", reviseOriginal.status === "open" && reviseOriginal.total_cents === 20000, JSON.stringify(reviseOriginal));
+  const reviseToken = (await page(revisePath)).match(/\/i\/([0-9a-f]{64})/)?.[1];
+  const stripeBeforeRevision = standIns.invoices.size;
+  const editClick = await submit(revisePath, "Edit</button>");
+  const revisionId = invoiceIdFrom(editClick.location);
+  const revisionPath = `/admin/invoices/${revisionId}`;
+  check("Edit on a finalized invoice opens a draft in the full editor", revisionId !== null && revisionId !== reviseId && editClick.location?.includes("notice=revising"), String(editClick.location));
+  const editAgain = await post(revisePath, editClick.fields);
+  check("Edit again opens the same revision, not a second one", invoiceIdFrom(editAgain.headers.get("location")) === revisionId && (await one("SELECT count(*)::int AS n FROM invoices WHERE revises_id = $1", [reviseId])).n === 1);
+  const revisionPage = await page(revisionPath);
+  check(
+    "the revision starts as a copy of the invoice: customer, lines and notes",
+    revisionPage.includes("Revising invoice") && revisionPage.includes("Casey Revise") && revisionPage.includes('value="white tees"') && revisionPage.includes('value="10.00"') && revisionPage.includes("Original note"),
+  );
+  check(
+    "opening a revision changes nothing in Stripe or for the customer",
+    standIns.invoices.size === stripeBeforeRevision && standIns.invoices.get(reviseOriginal.stripe_invoice_id)?.status === "open" && (await statusOf(reviseId)) === "open",
+  );
+  check("the original says a revision is being edited", (await page(revisePath)).includes("A revision of this invoice is being edited"));
+  await submit(revisionPath, "Save draft", { qty_0: "25", price_0: "12", notes: "Revised note" });
+  check("the customer still sees the original while the revision is a draft", (await (await fetch(`${origin}/i/${reviseToken}`)).text()).includes("$200.00"));
+  const revisionFinal = await submit(revisionPath, "Finalize revision and void");
+  const revisionRow = await one("SELECT status, total_cents, stripe_invoice_id, public_token, notes FROM invoices WHERE id = $1", [revisionId]);
+  const originalAfter = await one("SELECT status, public_token, total_cents FROM invoices WHERE id = $1", [reviseId]);
+  check(
+    "finalizing the revision voids the original in Stripe and makes a new Stripe invoice for the new total",
+    revisionFinal.location?.includes("notice=finalized") &&
+      revisionRow.status === "open" &&
+      revisionRow.total_cents === 30000 &&
+      originalAfter.status === "void" &&
+      originalAfter.total_cents === 20000 &&
+      standIns.invoices.get(reviseOriginal.stripe_invoice_id)?.status === "void" &&
+      standIns.invoices.size === stripeBeforeRevision + 1 &&
+      standIns.invoices.get(revisionRow.stripe_invoice_id)?.params.get("metadata[sde_revises_invoice_id]") === reviseId,
+    JSON.stringify({ revisionFinal: revisionFinal.location, revisionRow, originalAfter }),
+  );
+  const movedPage = await (await fetch(`${origin}/i/${reviseToken}`)).text();
+  check(
+    "the customer's link keeps working and now opens the revised invoice",
+    revisionRow.public_token === reviseToken && originalAfter.public_token === null && movedPage.includes("$300.00") && movedPage.includes("Revised note"),
+  );
+  check("the original links to the invoice that replaced it", (await page(revisePath)).includes("Replaced by the revised invoice") && (await page(revisePath)).includes(revisionPath));
+  const editVoid = await post(revisePath, editClick.fields);
+  check("a voided invoice can't be revised again", editVoid.headers.get("location")?.includes("error=not-revisable"));
+
+  // The customer pays the original while staff are editing: the revision stops, and nothing is voided.
+  const raced = await submit("/admin/invoices", "Create invoice");
+  const racedId = invoiceIdFrom(raced.location);
+  const racedPath = `/admin/invoices/${racedId}`;
+  await submit(racedPath, "Save draft", { customerName: "Jamie Race", customerEmail: "jamie.race@example.test", desc_0: "caps", qty_0: "12", price_0: "15", fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
+  await submit(racedPath, "Finalize and get payment link");
+  const racedStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [racedId])).stripe_invoice_id;
+  const racedRevisionId = invoiceIdFrom((await submit(racedPath, "Edit</button>")).location);
+  await submit(`/admin/invoices/${racedRevisionId}`, "Save draft", { price_0: "9" });
+  standIns.payInvoice(racedStripe);
+  const stripeBeforeRace = standIns.invoices.size;
+  const racedFinal = await submit(`/admin/invoices/${racedRevisionId}`, "Finalize revision and void");
+  check(
+    "a revision of an invoice the customer already paid is not finalized, and nothing is voided",
+    racedFinal.location?.includes("error=original-paid") &&
+      (await statusOf(racedId)) === "paid" &&
+      (await statusOf(racedRevisionId)) === "draft" &&
+      standIns.invoices.size === stripeBeforeRace &&
+      standIns.invoices.get(racedStripe)?.status === "paid",
+    String(racedFinal.location),
+  );
+  const discarded = await submit(`/admin/invoices/${racedRevisionId}`, "Delete</button>");
+  check(
+    "deleting a revision goes back to the original, unchanged",
+    discarded.location?.includes(`/admin/invoices/${racedId}?notice=revision-discarded`) && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [racedRevisionId])).n === 0,
+    String(discarded.location),
+  );
+  check("a paid invoice's Edit explains that Stripe keeps its amounts", (await page(racedPath)).includes("Stripe keeps its items and amounts"));
+
   // --- 2. Approved quote to invoice ----------------------------------------------------------
   const quoteId = randomUUID();
   await database.query(
@@ -351,6 +445,15 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const quoteInvoice = await one("SELECT status, stripe_invoice_id, total_cents FROM invoices WHERE id = $1", [quoteInvoiceId]);
   check("the quote's invoice finalizes for the approved total", quoteFinal.location?.includes("notice=finalized") && quoteInvoice.total_cents === 65250, JSON.stringify(quoteInvoice));
   check("the quote page links to its invoice", (await page(quotePath)).includes(`/admin/invoices/${quoteInvoiceId}`));
+  const quoteRevision = await submit(quoteInvoicePath, "Edit</button>");
+  const quoteRevisionId = invoiceIdFrom(quoteRevision.location);
+  const quoteRevisionRow = quoteRevisionId ? await one("SELECT status, quote_id, items FROM invoices WHERE id = $1", [quoteRevisionId]) : null;
+  check(
+    "an invoice from a quote can be revised too, keeping the quote's prices",
+    quoteRevisionRow?.status === "draft" && quoteRevisionRow.quote_id === quoteId && JSON.stringify(quoteRevisionRow.items) === JSON.stringify(fromQuote.items),
+    String(quoteRevision.location),
+  );
+  await submit(`/admin/invoices/${quoteRevisionId}`, "Delete</button>");
   standIns.payInvoice(quoteInvoice.stripe_invoice_id);
   await webhook(standIns.signedEvent({ id: "evt_test_paid_2", type: "invoice.paid", data: { object: { id: quoteInvoice.stripe_invoice_id } } }));
   const paidQuote = await one("SELECT status, amount_paid, paid_note FROM quotes WHERE id = $1", [quoteId]);
@@ -501,7 +604,8 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
       injected.decoration === null,
     JSON.stringify(injected),
   );
-  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 4);
+  // Four from the invoices above, and three from the revision checks: two finalized originals and one revision.
+  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 7);
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
