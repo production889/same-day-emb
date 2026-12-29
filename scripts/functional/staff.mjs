@@ -4,10 +4,11 @@ import { runDigitizingChecks } from "./digitizing.mjs";
 import { runMarketingChecks } from "./marketing.mjs";
 import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
+import { runTeamMessageChecks, runTeamMessageRoleChecks } from "./team-messages.mjs";
 import { runTextInvoiceChecks } from "./text-invoice.mjs";
 
 export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
-  await database.query("DELETE FROM staff; DELETE FROM text_notes");
+  await database.query("DELETE FROM staff; DELETE FROM text_notes; DELETE FROM team_messages; DELETE FROM team_members; DELETE FROM team_threads WHERE kind <> 'shop'");
   const as = (cookie) => ({
     get: (path) => fetch(`${origin}${path}`, { headers: { cookie }, redirect: "manual" }),
     post: (path, body) => fetch(`${origin}${path}`, { method: "POST", headers: { cookie, origin }, body, redirect: "manual" }),
@@ -95,10 +96,12 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   check("a text records who wrote it, and only staff see that", mariaSent.headers.get("location")?.includes("text=sent") && signed?.sent_by === "Maria" && standIns.texts.at(-1).body === "Maria here, your hats are ready." && (await page("/admin/texts?phone=%2B16265550155")).replace(/<!-- -->/g, "").includes("New text · Maria"));
 
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
+  await runTeamMessageChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
   await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
   await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
+  await runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {
