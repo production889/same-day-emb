@@ -7,9 +7,13 @@
  * One row is one style, color and size in one place. The same item can be in two boxes as two rows.
  */
 
-export const CONDITIONS = ["new", "washed", "damaged"] as const;
+/**
+ * "unknown" is for a sheet row whose condition was left blank or can't be read. It is never counted as new:
+ * such a row goes to Needs review until someone looks at the garment.
+ */
+export const CONDITIONS = ["new", "washed", "damaged", "unknown"] as const;
 export type Condition = (typeof CONDITIONS)[number];
-export const CONDITION_LABELS: Record<Condition, string> = { new: "New", washed: "Washed", damaged: "Damaged" };
+export const CONDITION_LABELS: Record<Condition, string> = { new: "New", washed: "Washed", damaged: "Damaged", unknown: "Not recorded" };
 
 /** Why a count changed. Shown in an item's history. */
 export const CHANGE_KINDS = ["added", "recounted", "used", "received", "edited", "removed", "restored"] as const;
@@ -133,6 +137,9 @@ export function normalizeColor(typed: string): string {
 const ADULT = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL", "6XL", "7XL"];
 const SIZE_WORDS: Record<string, string> = { "x-small": "XS", small: "S", medium: "M", med: "M", large: "L", "x-large": "XL", xxl: "2XL", xxxl: "3XL", xxxxl: "4XL" };
 export const ONE_SIZE = "One size";
+/** What a sheet writes when a garment has no size. Kept as written: it is not the same as One size. */
+export const NO_SIZE = "No size";
+export const SIZE_NOT_APPLICABLE = "N/A";
 
 function adultSize(typed: string): string | null {
   const word = typed.toLowerCase().replace(/\s+/g, "");
@@ -149,13 +156,16 @@ function adultSize(typed: string): string | null {
 
 /**
  * Sizes written the shop's way: "xxl" → "2XL", "youth s" → "Youth S", "ladies m" → "Women's M",
- * "18m" → "18M", "N/A" or "no size" → "One size". Anything else is kept as typed, in capitals.
+ * "18m" → "18M", "OS" → "One size". "N/A" and "No size" are kept as written, not turned into One size.
+ * Anything else is kept as typed, in capitals.
  */
 export function normalizeSize(typed: string): string {
   const size = squeeze(typed);
   const lower = size.toLowerCase();
   if (lower === "") return "";
-  if (["n/a", "na", "no size", "nosize", "one size", "os", "osfa"].includes(lower)) return ONE_SIZE;
+  if (["one size", "onesize", "os", "osfa"].includes(lower)) return ONE_SIZE;
+  if (["n/a", "na"].includes(lower)) return SIZE_NOT_APPLICABLE;
+  if (["no size", "nosize"].includes(lower)) return NO_SIZE;
   const baby = /^(\d{1,2}(?:\s*[-/]\s*\d{1,2})?)\s*m(?:o|onths?)?$/.exec(lower);
   if (baby?.[1]) return `${baby[1].replace(/\s+/g, "")}M`;
   const group = /^(youth|yth|y|women'?s?|womens|ladies|lady)\s+(.+)$/.exec(lower);
@@ -166,9 +176,11 @@ export function normalizeSize(typed: string): string {
   return (adultSize(size) ?? size.toUpperCase()).slice(0, LIMITS.size);
 }
 
-/** Sort key for sizes: babies, youth, adult, women's, then anything else, each in size order. */
+/** Sort key for sizes: sizeless, babies, youth, adult, women's, then anything else, each in size order. */
 export function sizeRank(size: string): number {
   if (size === ONE_SIZE) return 0;
+  if (size === SIZE_NOT_APPLICABLE) return 1;
+  if (size === NO_SIZE) return 2;
   const baby = /^(\d{1,2})/.exec(size);
   if (baby && size.endsWith("M")) return 100 + Number(baby[1]);
   const [group, rest] = size.startsWith("Youth ") ? [200, size.slice(6)] : size.startsWith("Women's ") ? [400, size.slice(8)] : [300, size];
@@ -270,23 +282,26 @@ export function readInventoryInput(input: InventoryInput): { fields: InventoryFi
   };
 }
 
-export type ReviewReason = "flagged" | "damaged" | "no-style" | "no-brand" | "no-location";
+export type ReviewReason = "flagged" | "damaged" | "no-condition" | "no-style" | "no-brand" | "no-location";
 export const REVIEW_LABELS: Record<ReviewReason, string> = {
   flagged: "Marked for review",
   damaged: "Damaged",
+  "no-condition": "Condition not recorded",
   "no-style": "No style number",
   "no-brand": "No brand / no tag",
   "no-location": "No box",
 };
 
 /**
- * What the sheet would send to Needs Review: marked by hand, damaged, or missing information. A plain
+ * What the sheet would send to Needs Review: marked by hand, damaged, condition not recorded, or missing
+ * information. A plain
  * description ("heavy blend") with no style number counts as missing one, as the sheets note it.
  */
 export function reviewReasons(item: Pick<InventoryFields, "style" | "brand" | "condition" | "location" | "flagged">): ReviewReason[] {
   const reasons: ReviewReason[] = [];
   if (item.flagged) reasons.push("flagged");
   if (item.condition === "damaged") reasons.push("damaged");
+  if (item.condition === "unknown") reasons.push("no-condition");
   if (!hasStyleNumber(item.style)) reasons.push("no-style");
   if (item.brand === null) reasons.push("no-brand");
   if (item.location === null) reasons.push("no-location");

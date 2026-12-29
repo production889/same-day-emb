@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CONDITIONS,
+  CONDITION_LABELS,
+  NO_SIZE,
   ONE_SIZE,
+  SIZE_NOT_APPLICABLE,
   blanksSearchFor,
   compareLocations,
   groupByLocation,
@@ -91,14 +95,30 @@ describe("normalizing what the count sheets say", () => {
     expect(normalizeSize("18m")).toBe("18M");
     expect(normalizeSize("12/18m")).toBe("12/18M");
     expect(normalizeSize("4x-5x")).toBe("4XL-5XL");
-    expect(normalizeSize("N/A")).toBe(ONE_SIZE);
-    expect(normalizeSize("no size")).toBe(ONE_SIZE);
+    expect(normalizeSize("one size")).toBe(ONE_SIZE);
+    expect(normalizeSize("OSFA")).toBe(ONE_SIZE);
     expect(normalizeSize("")).toBe("");
+  });
+
+  it("keeps N/A and No size as the sheet wrote them, never as One size", () => {
+    expect(normalizeSize("N/A")).toBe(SIZE_NOT_APPLICABLE);
+    expect(normalizeSize("n/a")).toBe(SIZE_NOT_APPLICABLE);
+    expect(normalizeSize("NA")).toBe(SIZE_NOT_APPLICABLE);
+    expect(normalizeSize("NO SIZE")).toBe(NO_SIZE);
+    expect(normalizeSize("nosize")).toBe(NO_SIZE);
+    expect(new Set([normalizeSize("N/A"), normalizeSize("no size"), normalizeSize("one size")]).size).toBe(3);
+  });
+
+  it("keeps other sheet sizes it has no rule for, in capitals", () => {
+    expect(normalizeSize("youth")).toBe("YOUTH");
+    expect(normalizeSize("12-18M")).toBe("12-18M");
+    expect(normalizeSize("S WOMEN")).toBe("S WOMEN");
   });
 
   it("orders sizes as they are read", () => {
     const sizes = ["XL", "Youth S", "S", "6M", "2XL", ONE_SIZE, "Women's M", "M"];
     expect([...sizes].sort((a, b) => sizeRank(a) - sizeRank(b))).toEqual([ONE_SIZE, "6M", "Youth S", "S", "M", "XL", "2XL", "Women's M"]);
+    expect([NO_SIZE, "S", SIZE_NOT_APPLICABLE, ONE_SIZE].sort((a, b) => sizeRank(a) - sizeRank(b))).toEqual([ONE_SIZE, SIZE_NOT_APPLICABLE, NO_SIZE, "S"]);
   });
 
   it("spells boxes one way and orders them by number", () => {
@@ -133,6 +153,18 @@ describe("one row from the form", () => {
     expect(readInventoryInput(typed({ size: "" }))).toEqual({ problem: "size" });
     expect(readInventoryInput(typed({ qty: "lots" }))).toEqual({ problem: "qty" });
     expect(readInventoryInput(typed({ condition: "like new" }))).toEqual({ problem: "condition" });
+    expect(readInventoryInput(typed({ condition: "" }))).toEqual({ problem: "condition" });
+  });
+
+  it("records a condition the sheet left blank as Not recorded, not as New", () => {
+    const read = readInventoryInput(typed({ condition: "unknown" }));
+    expect(read).toEqual({ fields: expect.objectContaining({ condition: "unknown" }) });
+    expect(CONDITION_LABELS.unknown).toBe("Not recorded");
+  });
+
+  it("keeps the conditions rows already have", () => {
+    expect(CONDITIONS.slice(0, 3)).toEqual(["new", "washed", "damaged"]);
+    for (const condition of ["new", "washed", "damaged"]) expect(readInventoryInput(typed({ condition }))).toEqual({ fields: expect.objectContaining({ condition }) });
   });
 });
 
@@ -150,6 +182,11 @@ describe("needs review", () => {
   it("lists what the sheet would send to Needs Review", () => {
     expect(reviewReasons(fields({ style: "heavy blend", brand: "no tag", location: "" }))).toEqual(["no-style", "no-brand", "no-location"]);
     expect(reviewReasons(fields({ condition: "damaged", flagged: true }))).toEqual(["flagged", "damaged"]);
+  });
+
+  it("sends a row whose condition was not recorded to Needs Review", () => {
+    expect(reviewReasons(fields({ condition: "unknown" }))).toEqual(["no-condition"]);
+    expect(reviewReasons(fields({ condition: "washed" }))).toEqual([]);
   });
 });
 
