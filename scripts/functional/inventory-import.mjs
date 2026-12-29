@@ -117,6 +117,7 @@ export async function runInventoryImportChecks({ jenny, maria, check, page: rawP
   const again = idFrom((await upload(csv)).headers.get("location"));
   const againPage = await page(`/admin/inventory/import/${again}`);
   check("previewing the same file again holds every row it saved", againPage.includes("0 rows · 0 pieces") && againPage.includes("This source reference is already in Inventory"));
+  check("a preview with nothing ready offers no save", againPage.includes("Nothing in this file is ready to save") && !againPage.includes("I checked the 0 ready rows"));
   let sameFileRefused = false;
   try {
     await database.query("UPDATE inventory_imports SET status = 'saved' WHERE id = $1", [again]);

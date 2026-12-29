@@ -151,18 +151,22 @@ export default async function ImportPreviewPage({ params, searchParams }: { para
 
         {found.status === "previewed" ? (
           <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-line bg-charcoal p-6 sm:flex-row sm:items-end sm:justify-between">
-            <form action={saveImportAction} className="flex flex-col gap-3">
-              <input type="hidden" name="id" value={found.id} />
-              <input type="hidden" name="rows" value={totals.ready} />
-              <input type="hidden" name="pieces" value={totals.readyPieces} />
-              <label className="flex min-h-11 items-center gap-3 text-sm">
-                <input type="checkbox" name="checked" className="size-5 shrink-0 accent-lime" />
-                I checked the {totals.ready} ready rows ({totals.readyPieces} pieces) below. Save them all; the {totals.held} held rows stay out.
-              </label>
-              <Button type="submit" size="md" className="self-start" disabled={totals.ready === 0}>
-                Save {totals.ready} rows
-              </Button>
-            </form>
+            {totals.ready === 0 ? (
+              <p className="text-sm">Nothing in this file is ready to save: all {totals.held} rows are held. Fix them in the file and import it again.</p>
+            ) : (
+              <form action={saveImportAction} className="flex flex-col gap-3">
+                <input type="hidden" name="id" value={found.id} />
+                <input type="hidden" name="rows" value={totals.ready} />
+                <input type="hidden" name="pieces" value={totals.readyPieces} />
+                <label className="flex min-h-11 items-center gap-3 text-sm">
+                  <input type="checkbox" name="checked" className="size-5 shrink-0 accent-lime" />
+                  I checked the {totals.ready} ready rows ({totals.readyPieces} pieces) below. Save them all; the {totals.held} held rows stay out.
+                </label>
+                <Button type="submit" size="md" className="self-start">
+                  Save {totals.ready} rows
+                </Button>
+              </form>
+            )}
             <form action={discardImportAction}>
               <input type="hidden" name="id" value={found.id} />
               <Button type="submit" size="md" variant="outline">
