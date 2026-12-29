@@ -13,6 +13,11 @@ export function customerQuoteUrl(publicToken: string): string {
   return `${siteUrl()}/q/${publicToken}`;
 }
 
+/** The customer's page for a finished invoice, with its PDF and a way to pay. */
+export function customerInvoiceUrl(publicToken: string): string {
+  return `${siteUrl()}/i/${publicToken}`;
+}
+
 /** Opens the site with an unfinished chat restored. Sent to the customer in a follow-up message. */
 export function resumeChatUrl(conversationId: string): string {
   return `${siteUrl()}/?resume=${conversationId}`;
