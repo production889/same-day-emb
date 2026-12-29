@@ -17,13 +17,28 @@ describe("the invoice PDF", () => {
     expect(wrap("one two three four", font, 1, 9)).toEqual(["one two", "three", "four"]);
   });
 
-  it("makes a PDF, over more than one page for a long order", async () => {
+  it("fits an invoice of any length on one A4 page", async () => {
+    const { invoicePdf, fitScale, WIDTH, HEIGHT } = await import("./invoice-pdf");
+    expect(fitScale(HEIGHT / 2)).toBe(1);
+    expect(fitScale(HEIGHT * 2)).toBe(0.5);
+    const { PDFDocument } = await import("pdf-lib");
+    for (const length of [1, 30, 120]) {
+      const items = Array.from({ length }, (_, index) => ({ kind: "item" as const, description: `Hoodie, design ${index + 1}`, style: "Independent SS4500", quantity: 2, unitCents: 3000, priceSource: "staff" as const, fromEmail: false }));
+      const loaded = await PDFDocument.load(await invoicePdf(invoiceDocument(sampleSource({ items })), { payUrl: "https://example.test/i/abc" }));
+      expect(loaded.getPageCount()).toBe(1);
+      const size = loaded.getPage(0).getSize();
+      expect([Math.round(size.width), Math.round(size.height)]).toEqual([Math.round(WIDTH), Math.round(HEIGHT)]);
+      // 595 x 842 points is 210 x 297 mm.
+      expect(Math.round((size.width / 72) * 25.4)).toBe(210);
+      expect(Math.round((size.height / 72) * 25.4)).toBe(297);
+    }
+  });
+
+  it("makes a PDF", async () => {
     const { invoicePdf } = await import("./invoice-pdf");
     const many = Array.from({ length: 30 }, (_, index) => ({ kind: "item" as const, description: `Hoodie, design ${index + 1}`, style: "Independent SS4500", quantity: 2, unitCents: 3000, priceSource: "staff" as const, fromEmail: false }));
     const bytes = await invoicePdf(invoiceDocument(sampleSource({ items: many })), { payUrl: "https://example.test/i/abc" });
     expect(Buffer.from(bytes.slice(0, 5)).toString("latin1")).toBe("%PDF-");
-    const { PDFDocument } = await import("pdf-lib");
-    expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(1);
     if (process.env.SAVE_SAMPLE_PDF) {
       const { writeFile } = await import("node:fs/promises");
       const { defaultLook } = await import("@/domain/invoice-look");

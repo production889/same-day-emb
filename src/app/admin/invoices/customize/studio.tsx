@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Check, FileText, Image as ImageIcon, Palette, Pencil } from "lucide-react";
 
+import { A4Sheet } from "@/components/invoice/a4-sheet";
 import { InvoiceDocumentView, SHEET_SELECTOR, sheetColorVariables } from "@/components/invoice/invoice-document-view";
 import type { InvoiceDocument } from "@/domain/invoice-document";
 import { COLOR_PRESETS, FONT_SIZES, LINE_SPACINGS, LINE_SPACING_LABELS, LOGO_SIZES, LOGO_SIZE_LABELS, type InvoiceLook } from "@/domain/invoice-look";
@@ -51,7 +52,9 @@ export function CustomizeStudio({ document, initial, logoUrl, invoiceId, tab: fi
     <div className="flex min-h-[calc(100dvh-4rem)] flex-col">
       <div ref={preview} className="flex-1 overflow-y-auto bg-[#eef0f4] px-3 py-5 sm:px-6">
         <div className="mx-auto w-full max-w-3xl">
-          <InvoiceDocumentView document={document} payUrl={null} look={look} logoUrl={logoUrl} />
+          <A4Sheet largest={1}>
+            <InvoiceDocumentView document={document} payUrl={null} look={look} logoUrl={logoUrl} />
+          </A4Sheet>
         </div>
       </div>
 
