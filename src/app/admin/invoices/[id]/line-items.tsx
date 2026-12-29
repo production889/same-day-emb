@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { blankLine } from "@/domain/blanks";
 import { formatCents, parseDollars, salesTaxCents, type InvoiceItem } from "@/domain/invoice";
 
+import { ShirtColorPicker } from "./shirt-color-picker";
+
 import { flyButtonClass, flyCardClass } from "./fly";
 
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
@@ -24,6 +26,8 @@ export interface LineRow {
   price: string;
   fromEmail: boolean;
   customerSupplied: boolean;
+  /** One of the basic shirt colors, or "" when none was picked. */
+  shirtColor: string;
   /** A photo of the blank, when the line came from S&S. Shown here only. */
   image: string | null;
 }
@@ -74,7 +78,7 @@ interface Extras {
   chargeTax: boolean;
 }
 
-const blankRow = (key: number): LineRow => ({ key, description: "", style: "", size: "", threadColor: "", quantity: "1", price: "", fromEmail: false, customerSupplied: false, image: null });
+const blankRow = (key: number): LineRow => ({ key, description: "", style: "", size: "", threadColor: "", quantity: "1", price: "", fromEmail: false, customerSupplied: false, shirtColor: "", image: null });
 
 /**
  * The editable Items card and the Discount / Tax / Total card of a draft invoice, plus a picker that adds a
@@ -101,6 +105,7 @@ export function LineItems({
   const [adding, setAdding] = useState<LineRow>(() => blankRow(-1));
 
   const update = (key: number, field: TextField, value: string) => setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
+  const setColor = (key: number, color: string) => setRows((current) => current.map((row) => (row.key === key ? { ...row, shirtColor: color } : row)));
   const toggleSupplied = (key: number) => setRows((current) => current.map((row) => (row.key === key ? { ...row, customerSupplied: !row.customerSupplied } : row)));
   const remove = (key: number) => setRows((current) => current.filter((row) => row.key !== key));
 
@@ -116,7 +121,7 @@ export function LineItems({
 
   const addBlank = (line: { description: string; style: string; quantity: number }, image: string | null) =>
     setRows((current) => {
-      const filled = { description: line.description, style: line.style, quantity: String(line.quantity), price: "", fromEmail: false, customerSupplied: false, image };
+      const filled = { description: line.description, style: line.style, quantity: String(line.quantity), price: "", fromEmail: false, customerSupplied: false, shirtColor: "", image };
       const empty = current.findIndex(isEmpty);
       if (empty >= 0) return current.map((row, index) => (index === empty ? { ...row, ...filled } : row));
       return current.length >= MAX_ROWS ? current : [...current, { ...blankRow(nextKey.current++), ...filled }];
@@ -127,6 +132,8 @@ export function LineItems({
   const used = rows.filter((row) => !isEmpty(row));
   const lines = used.map(rowCents);
   const subtotal = lines.some((line) => line === null) ? null : lines.reduce<number>((sum, line) => sum + (line ?? 0), 0);
+  // The whole order's pieces, as they will print on the invoice.
+  const pieces = used.reduce((sum, row) => sum + (/^\d{1,6}$/.test(row.quantity.trim()) ? Number(row.quantity.trim()) : 0), 0);
   const setup = amountCents(amounts.setupFee);
   const shipping = amountCents(amounts.shipping);
   const discount = amountCents(amounts.discount);
@@ -219,14 +226,17 @@ export function LineItems({
                     </button>
                   </div>
                 </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <ShirtColorPicker id={`shirt-color-${row.key}`} name={`color_${index}`} label={`Item ${index + 1} shirt color`} value={row.shirtColor} onChange={(color) => setColor(row.key, color)} />
                 <button
                   type="button"
                   onClick={() => toggleSupplied(row.key)}
                   aria-pressed={row.customerSupplied}
-                  className={`mt-2 inline-flex h-8 items-center rounded-full border px-3 text-sm font-semibold ${row.customerSupplied ? "border-lime bg-lime/15 text-lime" : "border-line-strong text-slate hover:text-foreground"}`}
+                  className={`inline-flex h-8 items-center rounded-full border px-3 text-sm font-semibold ${row.customerSupplied ? "border-lime bg-lime/15 text-lime" : "border-line-strong text-slate hover:text-foreground"}`}
                 >
                   {row.customerSupplied ? "✓ Customer supplied item" : "Customer supplied item"}
                 </button>
+                </div>
               </li>
             );
           })}
@@ -236,6 +246,10 @@ export function LineItems({
             <option key={size} value={size} />
           ))}
         </datalist>
+        <div className="flex items-center justify-between border-b border-line py-3">
+          <span className="font-medium">Total pieces</span>
+          <span className="font-semibold tabular-nums">{pieces}</span>
+        </div>
         <div className="flex items-center justify-between py-3">
           <span className="font-medium">Subtotal</span>
           <span className="font-semibold tabular-nums">{subtotal === null ? <span className="text-sm text-notice">A price is missing</span> : formatCents(subtotal)}</span>

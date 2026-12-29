@@ -31,6 +31,7 @@ const EXAMPLE: InvoiceDocument = {
   status: "open",
   billTo: { name: "Example customer", lines: [] },
   rows: [{ title: "Example item", details: [], quantity: 1, unitCents: 0, amountCents: 0 }],
+  pieces: 1,
   subtotalCents: 0,
   discountCents: 0,
   taxCents: 0,

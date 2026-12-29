@@ -428,6 +428,7 @@ export default async function InvoicePage({
                       price: dollars(item.unitCents),
                       fromEmail: item.fromEmail,
                       customerSupplied: item.customerSupplied === true,
+                      shirtColor: item.shirtColor ?? "",
                     }))}
                     extras={{
                       setupFee: dollars(extra(invoice.items, "setup")),

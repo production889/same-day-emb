@@ -202,6 +202,14 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
     y -= height;
     rule(y);
   }
+  // The number of pieces in the whole order, under the Quantity column.
+  if (document.pieces > 0) {
+    const at = y - 15 * f * sp;
+    textRight("TOTAL PIECES:", QTY_RIGHT - 40, at, 8.5, bold);
+    textRight(String(document.pieces), QTY_RIGHT, at, 9, bold);
+    y -= 22 * f * sp;
+    rule(y);
+  }
 
   // --- Totals -------------------------------------------------------------------------------------
   const totalsRows: Array<[string, string]> = [
