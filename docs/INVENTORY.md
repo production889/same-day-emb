@@ -24,9 +24,9 @@ two rows (as on the sticky note for boxes 26 and 18).
 | Item / Product | `style` | Style numbers in capitals with the slashed zero read as 0 ("ST35Ø" → "ST350"). Descriptions ("heavy blend", "core cotton") kept as typed. |
 | Brand | `brand` | One spelling per brand ("PORT & CO" → "Port & Company", "SPORTTEK" → "Sport-Tek", "LA APPAREL" → "Los Angeles Apparel"). "No tag" or "None" → no brand. |
 | Color | `color` | "BLK" → "Black", "SPEC RED" → "Speckle red". |
-| Size | `size` | "XXL" → "2XL", "YOUTH S" → "Youth S", "LADIES M" / "WOMEN M" → "Women's M", "18M", "N/A" / "No size" → "One size". |
+| Size | `size` | "XXL" → "2XL", "YOUTH S" → "Youth S", "LADIES M" / "WOMEN M" → "Women's M", "18M", "OS" → "One size". "N/A" and "No size" are kept as written, not turned into One size. A size with no rule ("YOUTH", "12-18M") is kept as typed, in capitals. |
 | Qty | `qty` | A whole number from 0 up. 0 shows as "Ran out". |
-| Condition | `condition` | New, Washed or Damaged. The sheets wrote "Washed" in the notes. Here it's a condition. |
+| Condition | `condition` | New, Washed, Damaged or Not recorded. The sheets wrote "Washed" in the notes. Here it's a condition. Use Not recorded when the sheet's condition is blank or unreadable: the row is never counted as New and shows under Needs review ("Condition not recorded"). The add form still starts on New, so pick Not recorded on purpose. |
 | Location / Shelf | `location` | "box #21", "BOX 21" → "Box 21". Other places ("Display") kept as typed. The page groups rows by box, in number order. |
 | Use For | `use_for` | Free text (blank on every sheet so far). |
 | Notes / Needs Review? | `notes`, `flagged` | Notes as typed. "Needs review" is ticked by hand for damaged, customer-owned or unsure items. |
@@ -47,6 +47,7 @@ A row is listed under **Needs review** when any of these is true:
 
 - It's marked by hand.
 - It's damaged.
+- Its condition is Not recorded.
 - It has no style number, only a description (the sheets' "No product #" / "Can't find #").
 - It has no brand ("No tag").
 - It has no box.

@@ -1,6 +1,8 @@
 // Functional checks for in-house inventory (/admin/inventory). Called by staff.mjs with the owner's helpers,
 // a production login (Jenny) and a front-office login (Maria). Made-up rows only.
 
+import { readFile } from "node:fs/promises";
+
 export async function runInventoryChecks({ jenny, maria, check, page, post, formOn, one, database }) {
   await database.query("DELETE FROM inventory_changes; DELETE FROM inventory_items");
   /** The form on `html` that contains every marker, as a browser would post it. */
@@ -41,6 +43,41 @@ export async function runInventoryChecks({ jenny, maria, check, page, post, form
   const review = await page("/admin/inventory?show=review");
   check("rows missing a style number, brand or box show under Needs review", review.includes("No style number") && review.includes("No brand / no tag") && review.includes("No box yet") && !review.includes("blanks?q=ST350"));
   check("a row counted at 0 shows as ran out", (await page("/admin/inventory?show=out")).includes("Ran out"));
+  // A sheet row whose condition was left blank is entered as Not recorded, never as New, and its size is kept as written.
+  check("the add form still starts on New and offers Not recorded", formOn(empty, "Add row")?.get("condition") === "new" && empty.includes('<option value="unknown">Not recorded</option>'));
+  await post("/admin/inventory", fill(formOn(empty, "Add row"), { category: "tote", style: "", brand: "gildan", color: "pink", size: "N/A", qty: "2", condition: "unknown", location: "box #3" }));
+  await post("/admin/inventory", fill(formOn(empty, "Add row"), { category: "apron", style: "", brand: "gildan", color: "black", size: "NO SIZE", qty: "1", condition: "new", location: "box #3" }));
+  const tote = await one("SELECT condition, size FROM inventory_items WHERE category = 'Tote'");
+  const apron = await one("SELECT condition, size FROM inventory_items WHERE category = 'Apron'");
+  check("a blank condition is saved as not recorded, not as new", tote?.condition === "unknown", JSON.stringify(tote));
+  check("N/A and No size are kept as written, not turned into One size", tote?.size === "N/A" && apron?.size === "No size" && apron.condition === "new", JSON.stringify({ tote, apron }));
+  const unrecorded = await page("/admin/inventory?show=review");
+  check("a row with no recorded condition shows as Not recorded under Needs review", unrecorded.includes("Condition not recorded") && unrecorded.includes(">Not recorded</td>") && unrecorded.includes(">N/A</td>"));
+  const toteId = (await one("SELECT id::text FROM inventory_items WHERE category = 'Tote'")).id;
+  check("the item page keeps Not recorded selected", (await page(`/admin/inventory/${toteId}`)).includes('<option value="unknown" selected="">Not recorded</option>'));
+
+  // A table made before Not recorded existed: its condition check is widened once, and its rows keep their condition.
+  const upgrade = (await readFile(new URL("../../src/server/db.ts", import.meta.url), "utf8")).match(/DO \$\$ BEGIN\n {2}IF NOT EXISTS \(SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory_items'::regclass[\s\S]*?END \$\$;/)?.[0];
+  await database.query("UPDATE inventory_items SET condition = 'new' WHERE category IN ('Tote')");
+  await database.query("ALTER TABLE inventory_items DROP CONSTRAINT inventory_items_condition_check");
+  await database.query("ALTER TABLE inventory_items ADD CONSTRAINT inventory_items_condition_check CHECK (condition IN ('new', 'washed', 'damaged'))");
+  const oldConditions = (await database.query("SELECT id::text, condition FROM inventory_items ORDER BY id")).rows;
+  await database.query(upgrade ?? "SELECT 1");
+  await database.query(upgrade ?? "SELECT 1");
+  const keptConditions = (await database.query("SELECT id::text, condition FROM inventory_items ORDER BY id")).rows;
+  await database.query("UPDATE inventory_items SET condition = 'unknown' WHERE category = 'Tote'");
+  check(
+    "an older inventory table is widened to take Not recorded, keeping every row's condition",
+    upgrade !== undefined && JSON.stringify(oldConditions) === JSON.stringify(keptConditions) && (await one("SELECT condition FROM inventory_items WHERE category = 'Tote'"))?.condition === "unknown",
+  );
+  let stillChecked = false;
+  try {
+    await database.query("UPDATE inventory_items SET condition = 'like new' WHERE category = 'Tote'");
+  } catch {
+    stillChecked = true;
+  }
+  check("the widened check still refuses a condition that isn't one of the four", stillChecked);
+
   const searched = await page("/admin/inventory?q=st350+black");
   check("search finds a row by style and color", searched.includes("blanks?q=ST350") && !searched.includes(">White</td>") && (await page("/admin/inventory")).includes(">White</td>"));
   check("a style number links to the S&S lookup, a description doesn't", (await page("/admin/inventory")).includes('href="/admin/blanks?q=ST350"') && !(await page("/admin/inventory")).includes("blanks?q=heavy"));

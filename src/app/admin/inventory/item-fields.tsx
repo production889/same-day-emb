@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input";
-import { CONDITIONS, CONDITION_LABELS, LIMITS, ONE_SIZE, SUGGESTED_CATEGORIES, type InventoryFields } from "@/domain/inventory";
+import { CONDITIONS, CONDITION_LABELS, LIMITS, NO_SIZE, ONE_SIZE, SIZE_NOT_APPLICABLE, SUGGESTED_CATEGORIES, type InventoryFields } from "@/domain/inventory";
 
 export const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 export const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
@@ -8,7 +8,7 @@ export const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-
 export const PROBLEMS: Record<string, string> = {
   category: "Add a category, like Shirt or Polo.",
   color: "Add the color.",
-  size: "Add the size. Use One size for totes and aprons.",
+  size: "Add the size as written. Use One size for totes and aprons, or N/A or No size if the sheet says so.",
   qty: "The count must be a whole number, 0 or more.",
   condition: "Pick the condition.",
   removed: "That item was removed. Put it back first to change it.",
@@ -37,6 +37,8 @@ const SIZES = [
   "12M",
   "18M",
   ONE_SIZE,
+  SIZE_NOT_APPLICABLE,
+  NO_SIZE,
 ];
 
 /** The count sheet's columns as form fields, shared by the add form and an item's page. */
