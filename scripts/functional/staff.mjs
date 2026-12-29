@@ -1,6 +1,7 @@
 // Functional checks for staff logins: setting a password from the private link, and what each role can
 // reach. Called by invoicing.mjs, signed in as the owner, with that run's customers, quotes and invoices.
 import { runDigitizingChecks } from "./digitizing.mjs";
+import { runInventoryChecks } from "./inventory.mjs";
 import { runMarketingChecks } from "./marketing.mjs";
 import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
@@ -55,7 +56,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const quote = await one("SELECT id FROM quotes ORDER BY created_at LIMIT 1");
   const invoice = await one("SELECT id, customer_id FROM invoices WHERE customer_id IS NOT NULL LIMIT 1");
   const media = await one("SELECT id FROM sms_media LIMIT 1");
-  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/pricing", "/admin/spend", "/admin/review", "/admin/staff"];
+  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/inventory", "/admin/pricing", "/admin/spend", "/admin/review", "/admin/staff"];
   const opened = [];
   for (const path of pages) {
     const response = await jenny.get(path);
@@ -100,6 +101,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
   await runTeamMessageChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
+  await runInventoryChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
   await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
