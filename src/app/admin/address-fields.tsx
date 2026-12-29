@@ -1,6 +1,8 @@
 import { Input } from "@/components/ui/input";
 import { US_STATES, type Address } from "@/domain/address";
 
+import { AddressLineInput } from "./address-line-input";
+
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
 
@@ -10,7 +12,7 @@ export function AddressFields({ address }: { address: Address }) {
     <div className="grid gap-3 sm:grid-cols-6">
       <label className={`${labelClass} sm:col-span-4`}>
         Billing address
-        <Input name="addressLine1" maxLength={120} defaultValue={address.line1 ?? ""} autoComplete="off" placeholder="Street address" className={fieldClass} />
+        <AddressLineInput defaultValue={address.line1 ?? ""} className={fieldClass} />
       </label>
       <label className={`${labelClass} sm:col-span-2`}>
         Suite, unit (optional)
