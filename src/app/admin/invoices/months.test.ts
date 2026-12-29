@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { balanceCents, listStatus, monthKey, monthSummaries, shiftMonth, shortMoney, type ListedInvoice } from "./months";
+import { balanceCents, listStatus, monthKey, monthSummaries, orderDueLabel, orderedLabel, paymentDueLabel, shiftMonth, shortMoney, type ListedInvoice } from "./months";
 
 const invoice = (fields: Partial<ListedInvoice>): ListedInvoice => ({
   status: "open",
@@ -55,5 +55,32 @@ describe("invoice list months", () => {
     expect(shortMoney(1320179)).toBe("$13.2K");
     expect(shortMoney(1100000)).toBe("$11K");
     expect(shortMoney(64800)).toBe("$648");
+  });
+});
+
+describe("invoice list details", () => {
+  // 10 p.m. on Dec 29 in Los Angeles is already Dec 30 in UTC.
+  const now = new Date("2026-12-30T06:00:00Z");
+
+  it("says when an order is due, in the shop's days", () => {
+    expect(orderDueLabel("2026-12-30", now, false)).toEqual({ text: "Due tomorrow, Dec 30", soon: true });
+    expect(orderDueLabel("2026-12-29", now, false)).toEqual({ text: "Due today, Dec 29", soon: true });
+    expect(orderDueLabel("2026-12-28", now, false)).toEqual({ text: "Due yesterday, Dec 28", soon: true });
+    expect(orderDueLabel("2026-12-20", now, false)).toEqual({ text: "Was due Dec 20", soon: true });
+    expect(orderDueLabel("2027-01-08", now, false)).toEqual({ text: "Due Jan 8, 2027", soon: false });
+  });
+
+  it("does not flag a finished order, and shows written deadlines as they are", () => {
+    expect(orderDueLabel("2026-12-30", now, true)?.soon).toBe(false);
+    expect(orderDueLabel("June 12", now, false)).toEqual({ text: "Due June 12", soon: false });
+    expect(orderDueLabel(null, now, false)).toBeNull();
+    expect(orderDueLabel("  ", now, false)).toBeNull();
+  });
+
+  it("gives the order date and the payment due date", () => {
+    expect(orderedLabel("2026-12-28T03:00:00Z", now)).toBe("Ordered Dec 27");
+    expect(paymentDueLabel({ status: "open", finalized_at: "2026-12-28T20:00:00Z", due_days: 7 }, now)).toBe("Payment due Jan 4, 2027");
+    expect(paymentDueLabel({ status: "open", finalized_at: "2026-12-28T20:00:00Z", due_days: null }, now)).toBe("Payment due on receipt");
+    expect(paymentDueLabel({ status: "paid", finalized_at: "2026-12-28T20:00:00Z", due_days: 7 }, now)).toBeNull();
   });
 });

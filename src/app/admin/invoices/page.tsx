@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, FileText, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 
@@ -13,7 +14,8 @@ import { getIntakeState, listDeletedInvoices, listInvoices, toDraft } from "@/se
 import { syncInvoice } from "@/server/invoicing";
 
 import { timestamp } from "../format";
-import { checkEmailAction, createInvoiceAction, removeInvoiceAction, restoreInvoiceAction } from "./actions";
+import { checkEmailAction, createInvoiceAction, removeInvoiceAction, restoreInvoiceAction, setInvoiceListViewAction } from "./actions";
+import { listView } from "./list-view";
 import { TrashButton } from "./trash-button";
 import { flyButtonClass, flyCardClass } from "./[id]/fly";
 import { SOURCE_LABELS } from "./labels";
@@ -27,6 +29,9 @@ import {
   monthKey,
   monthLabel,
   monthSummaries,
+  orderDueLabel,
+  orderedLabel,
+  paymentDueLabel,
   shortMoney,
   type MonthSummary,
 } from "./months";
@@ -65,7 +70,8 @@ export default async function InvoicesPage({
       .slice(0, 8)
       .map((invoice) => syncInvoice(invoice)),
   );
-  const [rows, intakeState] = await Promise.all([listInvoices(), getIntakeState()]);
+  const [rows, intakeState, cookieStore] = await Promise.all([listInvoices(), getIntakeState(), cookies()]);
+  const view = listView((name) => cookieStore.get(name)?.value);
   const intake = intakeReadiness();
 
   const now = new Date();
@@ -174,6 +180,11 @@ export default async function InvoicesPage({
             </>
           )}
 
+          <div className="flex flex-wrap justify-end gap-2" aria-label="List view">
+            <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={query ? "" : selected} q={q ?? ""} />
+            <ViewSwitch setting="details" label="Details" on={view.details} month={query ? "" : selected} q={q ?? ""} />
+          </div>
+
           <ul
             className="flex flex-col rounded-2xl bg-charcoal/80 py-1 shadow-sm"
             aria-label={query ? "Matching invoices" : `Invoices for ${monthLabel(selected, "long")}`}
@@ -184,6 +195,8 @@ export default async function InvoicesPage({
               shown.map((invoice) => {
                 const status = listStatus(invoice, now);
                 const owed = balanceCents(invoice);
+                const due = view.details ? orderDueLabel(invoice.deadline, now, invoice.status === "void") : null;
+                const payBy = view.details ? paymentDueLabel(invoice, now) : null;
                 return (
                   <li key={invoice.id} className="flex items-center gap-3 px-3">
                     <Link href={`/admin/invoices/${invoice.id}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2.5 hover:bg-raised/60">
@@ -196,6 +209,13 @@ export default async function InvoicesPage({
                           INV{invoice.number}
                           {invoice.status === "draft" ? ` · ${SOURCE_LABELS[invoice.source]}` : ""}
                         </span>
+                        {view.details ? (
+                          <span className="mt-0.5 flex flex-wrap gap-x-2 text-[0.6875rem] text-slate">
+                            <span>{orderedLabel(invoice.created_at, now)}</span>
+                            {due ? <span className={due.soon ? "font-semibold text-danger" : "font-medium text-foreground"}>{due.text}</span> : <span>No due date</span>}
+                            {payBy ? <span>{payBy}</span> : null}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="flex shrink-0 flex-col items-end">
                         <span className="text-sm font-medium tabular-nums">
@@ -210,7 +230,7 @@ export default async function InvoicesPage({
                         </span>
                       </span>
                     </Link>
-                    {invoice.status === "open" ? (
+                    {view.reminders && invoice.status === "open" ? (
                       <Link
                         href={`/admin/invoices/${invoice.id}/remind`}
                         className="hidden h-7 shrink-0 items-center rounded-full border border-line-strong px-3 text-xs font-medium hover:border-lime hover:text-lime sm:inline-flex"
@@ -273,6 +293,29 @@ export default async function InvoicesPage({
         </div>
       </div>
     </AdminShell>
+  );
+}
+
+/** An on/off switch above the list. It posts, so it works without JavaScript, and is remembered. */
+function ViewSwitch({ setting, label, on, month, q }: { setting: "reminders" | "details"; label: string; on: boolean; month: string; q: string }) {
+  return (
+    <form action={setInvoiceListViewAction}>
+      <input type="hidden" name="setting" value={setting} />
+      <input type="hidden" name="value" value={on ? "off" : "on"} />
+      <input type="hidden" name="month" value={month} />
+      <input type="hidden" name="q" value={q} />
+      <button
+        type="submit"
+        role="switch"
+        aria-checked={on}
+        className="inline-flex h-9 items-center gap-2 rounded-full bg-charcoal px-3.5 text-sm font-medium shadow-sm hover:bg-raised"
+      >
+        <span className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${on ? "justify-end bg-lime" : "justify-start bg-line-strong"}`} aria-hidden>
+          <span className="size-4 rounded-full bg-white shadow-sm" />
+        </span>
+        {label}
+      </button>
+    </form>
   );
 }
 

@@ -1,5 +1,6 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
@@ -8,6 +9,7 @@ import { SALES_TAX_RATE } from "@/config/pricing";
 import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
+import { LIST_VIEW_COOKIES } from "./list-view";
 import { getQuote } from "@/server/db";
 import { runEmailIntake } from "@/server/email-intake";
 import {
@@ -336,6 +338,22 @@ export async function restoreInvoiceAction(formData: FormData): Promise<void> {
   if (!id.success) redirect("/admin/invoices");
   const restored = await restoreInvoice(id.data);
   redirect(`/admin/invoices/${id.data}?${restored ? "notice=restored" : "error=not-deleted"}`);
+}
+
+/** Turns the Text reminder buttons or the details lines on the Invoices list on or off, for a year in this browser. */
+export async function setInvoiceListViewAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const setting = formData.get("setting");
+  const value = formData.get("value") === "on" ? "on" : "off";
+  if (setting === "reminders" || setting === "details") {
+    (await cookies()).set(LIST_VIEW_COOKIES[setting], value, { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365 });
+  }
+  const back = new URLSearchParams();
+  const month = formData.get("month");
+  const q = formData.get("q");
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
+  if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
+  redirect(`/admin/invoices${back.size ? `?${back}` : ""}`);
 }
 
 /** Checks the mailbox now instead of waiting for the schedule. */
