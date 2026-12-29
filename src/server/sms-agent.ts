@@ -280,6 +280,7 @@ export async function runAgentForPhone(phone: string): Promise<void> {
         ownItemKind: result.ownItemKind,
         designSpot: result.designSpot,
       designKind: result.designKind,
+      stolePlacements: result.ownItemKind === "stole" ? result.stolePlacements : null,
         forCompany: result.forCompany,
         // The rate card is for one style of each kind, so another one they picked is priced by the owner.
         needsPersonPrice: result.needsPersonPrice || picks.some((product) => !isPricedByRateCard(product)),

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
 import { PRODUCTS, PRODUCT_KEYS } from "@/config/products";
 import { readTextUsage } from "@/domain/api-cost";
-import { DESIGN_KINDS, DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignKind, type DesignSpot, type OwnItemKind } from "@/domain/pricing";
+import { DESIGN_KINDS, DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignKind, type DesignSpot, type OwnItemKind, type StolePlacements } from "@/domain/pricing";
 import { MAX_MOCKUP_ITEMS, type MockupItem } from "@/domain/text-mockups";
 import {
   ARTWORK_STATUSES,
@@ -75,6 +75,8 @@ export interface IntakeTurnResult {
   designKind: DesignKind | null;
   forCompany: boolean | null;
   needsPersonPrice: boolean;
+  /** Sashes and stoles only: what goes on each one, for the stole sheet. */
+  stolePlacements: StolePlacements | null;
   /** The items in the order, for product pictures and mockups by text. */
   mockupItems: MockupItem[];
 }
@@ -106,10 +108,11 @@ function smsRules(context: IntakeContext): string[] {
 /** How to fill the fields that choose a price rule. The same for the website and texts. */
 const PRICE_RULE_FIELDS = [
   "Fill these from what the customer said; they are for the shop only, so never mention them.",
-  "ownItemKind, only when the customer brings their own items: sash for a sash or stole; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; jacket for a jacket, coat or vest; other for anything else, including bags, hats, aprons, blankets and jeans.",
+  "ownItemKind, only when the customer brings their own items: stole when they call it a stole (such as a graduation stole); sash when they call it a sash; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; jacket for a jacket, coat or vest; other for anything else, including bags, hats, aprons, blankets and jeans.",
   "designSpot: left-chest for one small logo or name on the chest; large-back for one large design on the back; other-single for one design anywhere else, such as the front of a hat; multiple for more than one spot on the same item. Null until they say where it goes.",
   "designKind: text when the design is only names, words, initials or numbers; logo for a logo, picture, drawing or any other artwork. Null until you know.",
   "forCompany: true when the order is for a business, team or organization, false when it is personal or a gift, null when you can't tell. Do not ask just to fill this in.",
+  "stolePlacements, only when ownItemKind is stole, otherwise null: how many of each go on one stole, counting both sides. text for a single word, name, initials, a year or other short text in one spot (such as Class of 2026); longText for a long phrase or sentence running vertically down the stole (such as First Generation); logo for an embroidered logo, emblem or other artwork. Null until they have said what goes on it, or when you can't tell whether some text is short or a long vertical phrase.",
   "needsPersonPrice: true when the order mixes different kinds of products (such as shirts and hats), mixes their own items with ones we supply, is for crewneck sweatshirts we supply, or uses a famous brand, team or character's artwork. Otherwise false.",
 ].join(" ");
 
@@ -188,6 +191,7 @@ const BRIEF_KEYS = [
   "designKind",
   "forCompany",
   "needsPersonPrice",
+  "stolePlacements",
   "mockups",
 ] as const;
 
@@ -221,6 +225,17 @@ const JSON_SCHEMA = {
         designKind: { anyOf: [{ type: "string", enum: [...DESIGN_KINDS] }, { type: "null" }] },
         forCompany: { anyOf: [{ type: "boolean" }, { type: "null" }] },
         needsPersonPrice: { type: "boolean" },
+        stolePlacements: {
+          anyOf: [
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["text", "longText", "logo"],
+              properties: { text: { type: "integer" }, longText: { type: "integer" }, logo: { type: "integer" } },
+            },
+            { type: "null" },
+          ],
+        },
         mockups: {
           type: "array",
           items: {
@@ -272,6 +287,8 @@ const responseSchema = z.object({
     designKind: z.string().nullish(),
     forCompany: z.boolean().nullable(),
     needsPersonPrice: z.boolean(),
+    // Optional, so a reply without it still works: a stole then gets no automatic price.
+    stolePlacements: z.object({ text: z.number(), longText: z.number(), logo: z.number() }).nullish(),
     mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), product: z.string().nullable(), changed: z.boolean() })),
   }),
   contact: z.object({
@@ -291,6 +308,14 @@ function cleanText(value: string | null, max: number): string | null {
 
 function oneOf<T extends string>(value: string | null, allowed: readonly T[]): T | null {
   return allowed.find((option) => option === value) ?? null;
+}
+
+/** Whole counts from 0 to 10 each, at least one placement; anything else is dropped, so the stole gets no price. */
+export function cleanStolePlacements(value: { text: number; longText: number; logo: number } | null): StolePlacements | null {
+  if (value === null) return null;
+  const counts = [value.text, value.longText, value.logo];
+  if (counts.some((count) => !Number.isInteger(count) || count < 0 || count > 10) || counts.every((count) => count === 0)) return null;
+  return { text: value.text, longText: value.longText, logo: value.logo };
 }
 
 function cleanContact(contact: ModelOutput["contact"]): CustomerContact {
@@ -449,6 +474,7 @@ export async function runIntakeTurn(
     designKind: oneOf(parsed.data.brief.designKind ?? null, DESIGN_KINDS),
     forCompany: parsed.data.brief.forCompany,
     needsPersonPrice: parsed.data.brief.needsPersonPrice,
+    stolePlacements: cleanStolePlacements(parsed.data.brief.stolePlacements ?? null),
     mockupItems: parsed.data.brief.mockups.flatMap((item) => {
       const category = oneOf(item.category, PRODUCT_CATEGORIES);
       return category === null ? [] : [{ category, color: cleanText(item.color, 60), placement: cleanText(item.placement, 80), method: oneOf(item.method, DECORATION_METHODS), product: oneOf(item.product, PRODUCT_KEYS), changed: item.changed }];

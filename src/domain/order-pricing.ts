@@ -140,6 +140,8 @@ function priceLine(item: LineItem, tierQuantity: number, days: number | null): L
     if (kind === "sash") {
       return { price: { itemId: item.id, label: itemName(item), quantity, method: "embroidery", basis: "customer's sash, flat price", perPieceLow: OWN_ITEM_PRICES.sash, rushPercent: 0, rules: ["ownItemPrices"], usesSetup: false }, assumptions: [] };
     }
+    // The stole sheet prices each text, long phrase and logo on a stole; the order record does not say which.
+    if (kind === "stole") return { unpriced: "a stole is priced by what goes on it (text, long phrase or logo), which the order does not record", code: "no-price-rule" };
     if (method !== "embroidery") return { unpriced: "printing on the customer's own items has no price rule", code: "no-price-rule" };
     const base = kind === "shirt" && spot === "left-chest" ? OWN_ITEM_PRICES.shirtLeftChest : (kind === "shirt" || kind === "sweatshirt") && spot === "large-back" ? OWN_ITEM_PRICES.largeBack : null;
     if (base === null) return { unpriced: "no own-item price rule for this item and spot", code: "no-price-rule" };

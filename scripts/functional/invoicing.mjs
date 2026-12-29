@@ -1209,6 +1209,12 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
   await waitFor(() => textsTo(sashLead).length >= 1);
   check("a customer's own sashes get the flat price by text", textsTo(sashLead)[0]?.body.includes("Starting price: $40 each, so $80 for 2, before tax"), textsTo(sashLead)[0]?.body);
+  // A customer's own stole is priced from the stole sheet: one name ($25) and one logo ($45) is $70 a stole.
+  const stoleLead = "+19095550181";
+  standIns.settings.brief = { product: "graduation stole", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "stole", designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 1 } };
+  await incoming({ MessageSid: "SM00000000000000000000000000000288", From: stoleLead, To: "+18005550100", Body: "Quote for a name and our club logo on 2 stoles I have", NumMedia: "0" });
+  await waitFor(() => textsTo(stoleLead).length >= 1);
+  check("a customer's own stoles get the stole sheet price by text", textsTo(stoleLead)[0]?.body.includes("Starting price: $70 each, so $140 for 2, before tax"), textsTo(stoleLead)[0]?.body);
   const mixedLead = "+19095550187";
   standIns.settings.brief = { needsPersonPrice: true };
   await incoming({ MessageSid: "SM00000000000000000000000000000287", From: mixedLead, To: "+18005550100", Body: "How much for 10 shirts and 3 hats? Quote please", NumMedia: "0" });
