@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, FileText, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, ChevronDown, FileText, Plus, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { formatCents, totals } from "@/domain/invoice";
@@ -57,10 +57,10 @@ const NOTICES: Record<string, string> = {
 export default async function InvoicesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string; month?: string; q?: string; deleted?: string }>;
+  searchParams: Promise<{ notice?: string; month?: string; q?: string; deleted?: string; filters?: string }>;
 }) {
   await requireAdmin();
-  const { notice, month, q, deleted } = await searchParams;
+  const { notice, month, q, deleted, filters } = await searchParams;
   if (deleted === "1") return <DeletedInvoices />;
   // Ask Stripe about the most recent unpaid invoices, so Paid shows here without opening each one.
   const before = await listInvoices();
@@ -180,9 +180,19 @@ export default async function InvoicesPage({
             </>
           )}
 
-          <div className="flex flex-wrap justify-end gap-2" aria-label="List view">
-            <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={query ? "" : selected} q={q ?? ""} />
-            <ViewSwitch setting="details" label="Details" on={view.details} month={query ? "" : selected} q={q ?? ""} />
+          <div className="flex justify-end">
+            <details className="group relative" open={filters === "open"}>
+              <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-full bg-charcoal px-4 text-sm font-semibold shadow-sm hover:bg-raised [&::-webkit-details-marker]:hidden">
+                <SlidersHorizontal className="size-4" aria-hidden />
+                Filters
+                {!view.reminders || view.details ? <span className="size-2 rounded-full bg-lime" aria-label="(changed)" /> : null}
+                <ChevronDown className="size-4 text-slate transition-transform group-open:rotate-180" aria-hidden />
+              </summary>
+              <div className="absolute top-11 right-0 z-10 flex w-60 flex-col gap-1 rounded-2xl bg-charcoal p-2 shadow-lg" aria-label="List view">
+                <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={query ? "" : selected} q={q ?? ""} />
+                <ViewSwitch setting="details" label="Details" on={view.details} month={query ? "" : selected} q={q ?? ""} />
+              </div>
+            </details>
           </div>
 
           <ul
@@ -308,7 +318,7 @@ function ViewSwitch({ setting, label, on, month, q }: { setting: "reminders" | "
         type="submit"
         role="switch"
         aria-checked={on}
-        className="inline-flex h-9 items-center gap-2 rounded-full bg-charcoal px-3.5 text-sm font-medium shadow-sm hover:bg-raised"
+        className="flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium hover:bg-raised"
       >
         <span className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${on ? "justify-end bg-lime" : "justify-start bg-line-strong"}`} aria-hidden>
           <span className="size-4 rounded-full bg-white shadow-sm" />
