@@ -6,7 +6,8 @@ import type { PoolClient } from "pg";
 
 import { autoTitle, digitizerCanSee, mayDo, missingToSend, versionedName, type OrderAction, type OrderStatus } from "@/domain/digitizing";
 import { readDst } from "@/domain/dst";
-import type { FileKind } from "@/domain/files";
+import { checkOrderFile, checkOrderFileName, checkUploadTotals, MAX_FILES_PER_UPLOAD, type UploadPurpose } from "@/domain/artwork-files";
+import { partCount, partSize, type FileKind, type FileProblem } from "@/domain/files";
 import { jobRef } from "@/domain/production";
 import { isOfficeRole } from "@/domain/staff";
 
@@ -116,6 +117,7 @@ export interface OrderFile {
   version: number | null;
   file_name: string;
   kind: FileKind;
+  content_type: string;
   size: number;
   created_at: Date;
 }
@@ -148,7 +150,7 @@ export async function getOrder(id: string): Promise<{ order: DigitizerOrder; off
   if (row === null) return null;
   const database = await pool();
   const [files, events] = await Promise.all([
-    database.query<OrderFile>("SELECT id::text, version, file_name, kind, size, created_at FROM digitizing_files WHERE order_id = $1 ORDER BY version NULLS FIRST, created_at, file_name", [id]),
+    database.query<OrderFile>("SELECT id::text, version, file_name, kind, content_type, size, created_at FROM digitizing_files WHERE order_id = $1 ORDER BY version NULLS FIRST, created_at, file_name", [id]),
     database.query<OrderEvent>("SELECT id::text, created_at, kind, version, author_name, body FROM digitizing_events WHERE order_id = $1 ORDER BY id", [id]),
   ]);
   return { order: forDigitizer(row), office: isOfficeRole(user.role) ? forOffice(row) : null, files: files.rows, events: events.rows };
@@ -309,12 +311,17 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise
  * Locks the order, checks the person may do this to it now, then does it. The lock means two people pressing
  * buttons at once are handled one after the other, each against what the order really is by then.
  */
-async function change(user: CurrentUser, id: string, action: OrderAction, work: (client: PoolClient, order: OrderRow) => Promise<OrderResult>): Promise<{ result: OrderResult; order: OrderRow | null }> {
+async function change<R extends string = OrderResult>(
+  user: CurrentUser,
+  id: string,
+  action: OrderAction,
+  work: (client: PoolClient, order: OrderRow) => Promise<R>,
+): Promise<{ result: R | "not-found" | "not-allowed"; order: OrderRow | null }> {
   return transaction(async (client) => {
     await client.query("SELECT 1 FROM digitizing_orders WHERE id = $1 FOR UPDATE", [id]);
     const order = (await client.query<OrderRow>(`${ORDER_SELECT} WHERE d.id = $1`, [id])).rows[0];
-    if (!order || !canSee(user, order)) return { result: "not-found", order: null };
-    if (!mayDo(user.role, action, order.status)) return { result: "not-allowed", order };
+    if (!order || !canSee(user, order)) return { result: "not-found" as const, order: null };
+    if (!mayDo(user.role, action, order.status)) return { result: "not-allowed" as const, order };
     return { result: await work(client, order), order };
   });
 }
@@ -461,6 +468,138 @@ export async function submitVersion(id: string, files: NewFile[], note: string |
   });
   if (result !== "ok" || isOfficeRole(user.role)) return result;
   return emailOffice(id, "submitted", note);
+}
+
+// ---------------------------------------------------------------------------
+// Files sent in parts
+// ---------------------------------------------------------------------------
+
+/*
+ * Vercel refuses a request over about 4.5 MB, so the page sends each file in parts: start it, send its
+ * parts, then finish all the files of one upload together. Finishing is what adds them, all or none, under
+ * the same checks as any change to the order. Each step checks who is asking and that the order is theirs.
+ */
+
+/** Why an upload in parts was refused. FileProblem names the file in `fileName`. */
+export type UploadResult = OrderResult | FileProblem | "gone" | "incomplete" | "none" | "too-many" | "too-big";
+
+const actionFor = (purpose: UploadPurpose): OrderAction => (purpose === "design" ? "submit" : "edit");
+const starter = (user: CurrentUser) => user.staffId ?? "owner";
+
+/** Starts one file of an upload. Its name, size and the order are checked before any of it is sent. */
+export async function startOrderUpload(id: string, purpose: UploadPurpose, name: string, size: number): Promise<{ uploadId: string } | { result: UploadResult }> {
+  const user = await requireDigitizing();
+  const order = await openOrder(user, id);
+  if (order === null) return { result: "not-found" };
+  if (!mayDo(user.role, actionFor(purpose), order.status)) return { result: "not-allowed" };
+  const checked = checkOrderFileName(name, size, purpose);
+  if (typeof checked === "string") return { result: checked };
+  const database = await pool();
+  await database.query("DELETE FROM digitizing_uploads WHERE created_at < now() - interval '1 day'");
+  const uploadId = randomUUID();
+  await database.query("INSERT INTO digitizing_uploads (id, order_id, purpose, started_by, file_name, size) VALUES ($1, $2, $3, $4, $5, $6)", [uploadId, id, purpose, starter(user), checked.fileName, size]);
+  return { uploadId };
+}
+
+/** Keeps one part of a file. Sending the same part again replaces it, so a retry is safe. */
+export async function saveOrderUploadPart(id: string, uploadId: string, part: number, bytes: Uint8Array): Promise<"saved" | "wrong-size" | UploadResult> {
+  const user = await requireDigitizing();
+  if ((await openOrder(user, id)) === null) return "not-found";
+  const database = await pool();
+  const upload = (await database.query<{ size: number }>("SELECT size FROM digitizing_uploads WHERE id = $1 AND order_id = $2 AND started_by = $3", [uploadId, id, starter(user)])).rows[0];
+  if (!upload) return "gone";
+  if (part >= partCount(upload.size) || bytes.byteLength !== partSize(upload.size, part)) return "wrong-size";
+  await database.query("INSERT INTO digitizing_upload_parts (upload_id, part, bytes) VALUES ($1, $2, $3) ON CONFLICT (upload_id, part) DO UPDATE SET bytes = EXCLUDED.bytes", [uploadId, part, Buffer.from(bytes)]);
+  return "saved";
+}
+
+interface UploadRow {
+  id: string;
+  purpose: UploadPurpose;
+  started_by: string;
+  file_name: string;
+  size: number;
+  parts: number;
+  received: number;
+  head: Buffer | null;
+}
+
+/**
+ * Adds every file of one upload: artwork, or one new version of the design. The files take their uploads'
+ * ids, so finishing again after a lost answer adds nothing twice. A refused upload is cleared, so nothing
+ * of it is kept.
+ */
+export async function finishOrderUpload(id: string, purpose: UploadPurpose, uploadIds: string[], note: string | null): Promise<{ result: UploadResult; fileName?: string }> {
+  const user = await requireDigitizing();
+  const ids = [...new Set(uploadIds)];
+  if (ids.length === 0) return { result: "none" };
+  if (ids.length > MAX_FILES_PER_UPLOAD) return { result: "too-many" };
+  let fileName: string | undefined;
+  let added = false;
+  const { result } = await change<UploadResult>(user, id, actionFor(purpose), async (client, order) => {
+    const uploads = (
+      await client.query<UploadRow>(
+        `SELECT u.id::text, u.purpose, u.started_by, u.file_name, u.size, count(p.part)::int AS parts, coalesce(sum(length(p.bytes)), 0)::int AS received,
+           (SELECT substring(bytes FROM 1 FOR 16) FROM digitizing_upload_parts WHERE upload_id = u.id AND part = 0) AS head
+         FROM digitizing_uploads u LEFT JOIN digitizing_upload_parts p ON p.upload_id = u.id
+         WHERE u.id = ANY($1::uuid[]) AND u.order_id = $2 GROUP BY u.id ORDER BY array_position($1::uuid[], u.id)`,
+        [ids, id],
+      )
+    ).rows;
+    if (uploads.length === 0) {
+      const done = await client.query("SELECT 1 FROM digitizing_files WHERE id = ANY($1::uuid[]) AND order_id = $2", [ids, id]);
+      return done.rowCount === ids.length ? "ok" : "gone";
+    }
+    if (uploads.length !== ids.length || uploads.some((upload) => upload.purpose !== purpose || upload.started_by !== starter(user))) return "gone";
+    /** Refuses the whole upload and clears it, so nothing of it is kept. */
+    const refuseAll = async <P extends UploadResult>(problem: P, name?: string): Promise<P> => {
+      fileName = name;
+      await client.query("DELETE FROM digitizing_uploads WHERE id = ANY($1::uuid[])", [ids]);
+      return problem;
+    };
+    const totals = checkUploadTotals(uploads.map((upload) => upload.size));
+    if (totals !== null) return refuseAll(totals);
+    // Kept, so the page could send the missing part again.
+    const missing = uploads.find((upload) => upload.head === null || upload.parts !== partCount(upload.size) || upload.received !== upload.size);
+    if (missing) {
+      fileName = missing.file_name;
+      return "incomplete";
+    }
+    const checked = [];
+    for (const upload of uploads) {
+      const file = checkOrderFile(upload.file_name, new Uint8Array(upload.head ?? []), upload.size, purpose);
+      if (typeof file === "string") return refuseAll(file, upload.file_name);
+      checked.push({ upload, file });
+    }
+    const whole = async (uploadId: string) =>
+      (await client.query<{ bytes: Buffer }>("SELECT string_agg(bytes, ''::bytea ORDER BY part) AS bytes FROM digitizing_upload_parts WHERE upload_id = $1", [uploadId])).rows[0]?.bytes ?? Buffer.alloc(0);
+    let version: number | null = null;
+    if (purpose === "design") {
+      const designs = checked.filter(({ file }) => file.fileName.toLowerCase().endsWith(".dst"));
+      if (designs.length === 0) return refuseAll("no-dst");
+      for (const { upload } of designs) if (readDst(new Uint8Array(await whole(upload.id))) === null) return refuseAll("no-dst", upload.file_name);
+      version = (order.version ?? 0) + 1;
+    }
+    for (const { upload, file } of checked) {
+      await client.query(
+        `INSERT INTO digitizing_files (id, order_id, version, file_name, kind, content_type, size, bytes)
+         SELECT u.id, u.order_id, $2, $3, $4, $5, u.size, (SELECT string_agg(p.bytes, ''::bytea ORDER BY p.part) FROM digitizing_upload_parts p WHERE p.upload_id = u.id)
+         FROM digitizing_uploads u WHERE u.id = $1`,
+        [upload.id, version, file.fileName, file.kind, file.contentType],
+      );
+    }
+    await client.query("DELETE FROM digitizing_uploads WHERE id = ANY($1::uuid[])", [ids]);
+    if (version === null) {
+      await touch(client, id);
+    } else {
+      await setStatus(client, id, "review");
+      await record(client, id, user, "submitted", version, note);
+    }
+    added = true;
+    return "ok";
+  });
+  if (!added || purpose !== "design" || isOfficeRole(user.role)) return { result, fileName };
+  return { result: await emailOffice(id, "submitted", note) };
 }
 
 /** A message on the order. The other side is emailed. */

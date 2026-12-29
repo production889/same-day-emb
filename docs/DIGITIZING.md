@@ -47,7 +47,15 @@ shows DSTs already on file for the same email or company, and one click uses one
 
 ## Limits
 
-- Files are kept in the database. One upload on an order takes up to 4 MB in all. Bigger artwork can be added to
-  the quote or customer and ticked on the order from there. Downloads are streamed, so its size doesn't matter.
+- Files are kept in the database. One upload on an order (artwork, or a version) takes up to 10 files, 25 MB each
+  and 100 MB in all (`src/domain/artwork-files.ts`). Vercel refuses a request over about 4.5 MB, so the page sends
+  each file in 3 MB parts (`[id]/uploads`), and finishing adds all the files or none. Each step checks sign-in, that
+  the request came from this site, and that the order is the person's and allows the upload now. A file is checked
+  by its name and size before it is sent, and by its first bytes once it is in. Parts of an upload never finished
+  are cleared after a day. Without JavaScript the form posts everything at once, so it takes 4 MB in all.
+- Artwork may be an iPhone photo (HEIC/HEIF), kept exactly as taken; the picker names HEIC so the phone doesn't
+  make a JPEG copy. Most browsers can't show HEIC, so it is listed with a Download button instead of a picture.
+  A design version can't hold one, because approving copies the version to the quote.
+- Downloads are streamed, so a file's size doesn't matter.
 - The floor's Open DST button gives the newest DST on the job. A job with two logos has both in the quote's Files.
 - What a digitizer charges is not tracked.

@@ -482,6 +482,25 @@ CREATE TABLE IF NOT EXISTS digitizing_files (
   bytes BYTEA NOT NULL
 );
 CREATE INDEX IF NOT EXISTS digitizing_files_order ON digitizing_files (order_id, version, created_at);
+-- A file for a digitizing order on its way in, sent in parts because the host refuses large requests. Kept
+-- apart from attachment_uploads so neither can be finished as the other. The rows go when the upload is
+-- finished, and the file takes the upload's id; ones never finished are cleared after a day. started_by is
+-- the staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS digitizing_uploads (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  order_id UUID NOT NULL REFERENCES digitizing_orders (id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK (purpose IN ('artwork', 'design')),
+  started_by TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  size INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS digitizing_upload_parts (
+  upload_id UUID NOT NULL REFERENCES digitizing_uploads (id) ON DELETE CASCADE,
+  part INTEGER NOT NULL,
+  bytes BYTEA NOT NULL,
+  PRIMARY KEY (upload_id, part)
+);
 -- What happened on an order, with the notes both sides wrote. The digitizer reads these.
 CREATE TABLE IF NOT EXISTS digitizing_events (
   id BIGSERIAL PRIMARY KEY,
