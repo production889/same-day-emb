@@ -190,7 +190,7 @@ export default async function InvoicesPage({
               </summary>
               <div className="absolute top-11 right-0 z-10 flex w-60 flex-col gap-1 rounded-2xl bg-charcoal p-2 shadow-lg" aria-label="List view">
                 <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={query ? "" : selected} q={q ?? ""} />
-                <ViewSwitch setting="details" label="Details" on={view.details} month={query ? "" : selected} q={q ?? ""} />
+                <ViewSwitch setting="details" label="Order & due dates" on={view.details} month={query ? "" : selected} q={q ?? ""} />
               </div>
             </details>
           </div>
