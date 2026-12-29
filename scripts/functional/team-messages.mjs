@@ -85,3 +85,49 @@ export async function runTeamMessageChecks({ jenny, maria, check, page, post, fo
   const nobody = await start(jenny, ["not-a-person"], "Hello?");
   check("a thread can't be started with nobody real in it", !nobody.location?.includes("thread=") && (await count("SELECT count(*)::int AS n FROM team_threads WHERE kind <> 'shop'")) === 2, String(nobody.location));
 }
+
+/**
+ * Who may use team messages: the owner, an Integrator, the front office and production. A signed-out visitor, a
+ * digitizer and a marketing login are kept out of the page, the alerts and the send action, and can't be picked.
+ * Called by staff.mjs after the other role checks; the logins made here are turned off at the end.
+ */
+export async function runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database }) {
+  const text = (response) => response.text().then((html) => html.replace(/<!-- -->/g, ""));
+  const { id: shop } = await one("SELECT id::text FROM team_threads WHERE kind = 'shop'");
+  const at = `/admin/messages?thread=${shop}`;
+  const login = async (name, username, role, password) => {
+    const made = await submit("/admin/staff", "Add person", { name, username, role, email: `${username}@example.test` });
+    const link = (await made.response.text()).match(/\/admin\/welcome\/([\w-]{20,100})/)?.[0] ?? null;
+    const { id } = await one("SELECT id::text FROM staff WHERE username = $1", [username]);
+    return { person: as((await choose(link, password)).cookie), id };
+  };
+  const ivy = await login("Ivy Integrator", "ivy.integrator", "integrator", "runs the shop daily");
+  const dee = await login("Dee Digitizer", "dee.digitizer", "digitizer", "stitches and pathways");
+  const max = await login("Max Marketing", "max.marketing", "marketing", "posts and reels daily");
+
+  const signedOut = await visitor.get("/admin/messages");
+  check("a signed-out visitor is sent to sign in from Messages", signedOut.headers.get("location") === "/admin/sign-in");
+
+  const ivyPage = await text(await ivy.person.get(at));
+  check("an Integrator sees Messages in the menu and the Whole shop conversation", ivyPage.includes('href="/admin/messages"') && ivyPage.includes("Whole shop") && ivyPage.includes('name="thread"'));
+  const ivyForm = formOn(ivyPage, 'name="thread"');
+  ivyForm?.set("body", "Integrator check-in for the role checks");
+  await ivy.person.post(at, ivyForm);
+  const jennyAlerts = await (await jenny.get("/admin/inbox/alerts")).json();
+  check("an Integrator can write to the whole shop, and production is alerted", (await one("SELECT count(*)::int AS n FROM team_messages WHERE author = $1 AND body = 'Integrator check-in for the role checks'", [ivy.id])).n === 1 && jennyAlerts.messages.newest?.from === "Ivy Integrator");
+  const picks = await page("/admin/messages?new");
+  check("an Integrator can be picked for a message; a digitizer and marketing can't", picks.includes(`value="${ivy.id}"`) && !picks.includes(`value="${dee.id}"`) && !picks.includes(`value="${max.id}"`));
+
+  for (const [label, who] of [["a digitizer", dee], ["a marketing login", max]]) {
+    const pages = await Promise.all([who.person.get("/admin/messages"), who.person.get(at), who.person.get("/admin/messages?new")]);
+    check(`${label} is sent away from Messages`, pages.every((response) => response.status >= 300 && response.status < 400 && !(response.headers.get("location") ?? "").startsWith("/admin/messages")), JSON.stringify(pages.map((response) => [response.status, response.headers.get("location")])));
+    const alerts = await (await who.person.get("/admin/inbox/alerts")).json();
+    check(`${label} gets no message alerts`, alerts.messages.unread === 0 && alerts.messages.newest === null);
+    const ownerForm = formOn(await page(at), 'name="thread"');
+    ownerForm.set("body", `Sneaky note from ${label}`);
+    await who.person.post(at, ownerForm);
+    check(`${label} can't send by posting the form`, (await one("SELECT count(*)::int AS n FROM team_messages WHERE body = $1", [`Sneaky note from ${label}`])).n === 0);
+  }
+
+  await database.query("UPDATE staff SET active = false WHERE username IN ('ivy.integrator', 'dee.digitizer', 'max.marketing')");
+}

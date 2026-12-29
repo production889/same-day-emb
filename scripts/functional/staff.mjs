@@ -4,7 +4,7 @@ import { runDigitizingChecks } from "./digitizing.mjs";
 import { runMarketingChecks } from "./marketing.mjs";
 import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
-import { runTeamMessageChecks } from "./team-messages.mjs";
+import { runTeamMessageChecks, runTeamMessageRoleChecks } from "./team-messages.mjs";
 import { runTextInvoiceChecks } from "./text-invoice.mjs";
 
 export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
@@ -101,6 +101,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
   await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
+  await runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {
