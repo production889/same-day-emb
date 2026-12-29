@@ -130,7 +130,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   manualPage = await page(manualPath);
   check(
     "the back office shows the Stripe invoice ID, payment link and status",
-    manualPage.includes(manualRow.stripe_invoice_id) && manualPage.includes(`https://invoice.stand-in.test/${manualRow.stripe_invoice_id}`) && manualPage.includes("Finalized, not paid"),
+    manualPage.includes(manualRow.stripe_invoice_id) && manualPage.includes(`https://invoice.stand-in.test/${manualRow.stripe_invoice_id}`) && manualPage.includes(">Not sent<"),
   );
   const again = await post(manualPath, finalizeForm);
   check("a second click on finalize makes no second Stripe invoice", standIns.invoices.size === 1 && again.headers.get("location")?.includes("error=not-ready"));
@@ -624,7 +624,10 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const walkInPage = await page(walkInPath);
   const walkInCustomer = await one("SELECT c.id, c.stripe_customer_id FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId]);
   const customerPath = `/admin/customers/${walkInCustomer.id}?invoice=${walkInId}`;
-  check("a finalized invoice shows a billing address box and an Edit customer button", walkInPage.includes("Billing address") && walkInPage.includes("Not on file yet") && walkInPage.includes(`/admin/customers/${walkInCustomer.id}`));
+  check(
+    "a finalized invoice shows only the invoice, with Edit customer in its More menu",
+    !walkInPage.includes("What was invoiced") && walkInPage.includes("Edit customer and billing address") && walkInPage.includes(`/admin/customers/${walkInCustomer.id}?invoice=${walkInId}`),
+  );
   check("the customer page requires sign-in", (await fetch(`${origin}${customerPath}`, { redirect: "manual" })).status !== 200);
   const badZip = await submit(customerPath, "Save customer", { addressZip: "924" });
   check("a ZIP code that doesn't look right is refused", badZip.location?.includes("error=bad-zip"));

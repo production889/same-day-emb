@@ -44,9 +44,8 @@ import { listAttachments } from "@/server/attachments";
 import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
-import { calendarDay, money, timestamp } from "../../format";
+import { money, timestamp } from "../../format";
 import { FilesSection } from "../../attachments/files-section";
-import { addressLines } from "@/domain/address";
 import {
   deleteInvoiceAction,
   reviseInvoiceAction,
@@ -309,6 +308,8 @@ export default async function InvoicePage({
               </section>
             ) : null}
 
+            {/* A finished invoice shows only the invoice itself: its number and status are on the sheet and the bar. */}
+            {isDraft ? (
             <section aria-labelledby="invoice-heading" className={flyCardClass}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -374,13 +375,9 @@ export default async function InvoicePage({
                     <SourceLine invoice={invoice} />
                   </div>
                 </details>
-              ) : (
-                <div className="mt-3 flex items-center justify-between gap-3">
-                  <SourceLine invoice={invoice} />
-                  <span className="text-slate">{createdDay(invoice.created_at)}</span>
-                </div>
-              )}
+              ) : null}
             </section>
+            ) : null}
 
             {isDraft ? (
               <>
@@ -447,48 +444,7 @@ export default async function InvoicePage({
                   <p className="text-sm text-slate">Saving sends nothing to the customer.</p>
                 </div>
               </>
-            ) : (
-              <section aria-labelledby="details-heading" className={flyCardClass}>
-                <h2 id="details-heading" className="text-slate">
-                  What was invoiced
-                </h2>
-              <div className="mt-4 flex flex-col gap-4">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="text-sm">
-                    <p>
-                      <span className="text-slate">Customer: </span>
-                      {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ") || "No details"}
-                    </p>
-                    <div className="mt-3 rounded-xl border border-line px-4 py-3">
-                      <p className="text-xs font-semibold tracking-wider text-slate uppercase">Billing address</p>
-                      {addressLines(invoiceAddress(invoice)).length ? (
-                        addressLines(invoiceAddress(invoice)).map((line) => (
-                          <p key={line} className="mt-1">
-                            {line}
-                          </p>
-                        ))
-                      ) : (
-                        <p className="mt-1 text-slate">Not on file yet</p>
-                      )}
-                    </div>
-                  </div>
-                  {invoice.customer_id ? (
-                    <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={buttonVariants({ size: "md", variant: "outline" })}>
-                      Edit customer
-                    </Link>
-                  ) : null}
-                </div>
-                <ItemTable items={invoice.items} />
-                <p className="text-sm text-slate">
-                  {invoice.fulfillment === "pickup" ? "Pickup" : "Shipping"}
-                  {invoice.deadline ? ` · needed by: ${/^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline) ? calendarDay(invoice.deadline) : invoice.deadline}` : ""}
-                  {invoice.decoration ? ` · ${invoice.decoration}` : ""}
-                  {invoice.payment_terms ? ` · ${PAYMENT_TERMS_LABELS[invoice.payment_terms]}` : ""}
-                </p>
-                {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}
-              </div>
-              </section>
-            )}
+            ) : null}
           </form>
 
           {emails.length > 0 ? (
@@ -816,6 +772,16 @@ export default async function InvoicePage({
                   Print
                 </a>
                 {customerLink ? <CopyLink url={customerLink} className={menuItemClass} /> : null}
+                {invoice.quote_id ? (
+                  <Link href={`/admin/quotes/${invoice.quote_id}`} className={menuItemClass}>
+                    Open the quote
+                  </Link>
+                ) : null}
+                {invoice.customer_id ? (
+                  <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={menuItemClass}>
+                    Edit customer and billing address
+                  </Link>
+                ) : null}
                 {invoice.status !== "void" ? (
                   <>
                     <Link href={`/admin/invoices/${invoice.id}/slip`} className={menuItemClass}>
