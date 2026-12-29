@@ -32,8 +32,9 @@ conversation review, staff logins or production settings (see `docs/STAFF.md`). 
 | V/TO | The eight questions, saved by section with who changed each last. Company Rocks come from the Rocks page. |
 | Accountability | Seats in a tree: title, who sits in it (any name, login or not), roles, and who it reports to. A seat can't report to itself or a seat under it. |
 
-Owners of numbers, Rocks and to-dos are the leadership team: the owner and active Integrators. Rows store the staff id
-or `owner`; someone whose Integrator login is turned off shows as "Former integrator".
+Owners of numbers and Rocks are the leadership team: the owner and active Integrators. A to-do can go to anyone on the
+team whose login is on, whatever their role (owner's decision, 2026-12-28); only the owner and Integrators given To-dos
+can see it. Rows store the staff id or `owner`; someone whose login is turned off shows as "Former team member".
 
 ## Data
 

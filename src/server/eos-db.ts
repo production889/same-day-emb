@@ -22,10 +22,17 @@ export interface Person {
   name: string;
 }
 
-/** Who can own a Rock, a number or a to-do: the owner, and everyone with an Integrator login that is on. */
+/** Who can own a Rock or a number: the owner, and everyone with an Integrator login that is on. */
 export async function leadershipPeople(): Promise<Person[]> {
   await requireLeadership();
   const rows = (await (await pool()).query<Person>("SELECT id::text AS key, name FROM staff WHERE active AND role = 'integrator' ORDER BY lower(name)")).rows;
+  return [{ key: OWNER_KEY, name: "Owner" }, ...rows];
+}
+
+/** Who can own a to-do: the owner, and everyone on the team whose login is on, whatever their role. */
+export async function todoPeople(): Promise<Person[]> {
+  await requireLeadership();
+  const rows = (await (await pool()).query<Person>("SELECT id::text AS key, name FROM staff WHERE active ORDER BY lower(name)")).rows;
   return [{ key: OWNER_KEY, name: "Owner" }, ...rows];
 }
 

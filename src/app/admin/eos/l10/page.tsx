@@ -4,7 +4,7 @@ import Link from "next/link";
 import { L10_AGENDA, ROCK_LABELS, ROCK_STATUSES, TODO_DAYS, addDays, averageRating, formatValue, goalText, lastWeekOf, onGoal, quarterLabel, quarterOf, shortDate, todoCompletion, type EosTool } from "@/domain/eos";
 import { businessToday } from "@/domain/pricing";
 import { eosToolsFor, requireEosTool } from "@/server/auth";
-import { leadershipPeople, listMeasurables, listMeetings, listOpenIssues, listRocks, listScores, listTodos, listTodosDue } from "@/server/eos-db";
+import { leadershipPeople, listMeasurables, listMeetings, listOpenIssues, listRocks, listScores, listTodos, listTodosDue, todoPeople } from "@/server/eos-db";
 
 import { Pill } from "../../production-ui";
 import { finishMeetingAction, rockStatusAction, solveIssueAction } from "../actions";
@@ -45,8 +45,9 @@ export default async function LevelTenPage() {
   const today = businessToday();
   const quarter = quarterOf(today);
   const lastWeek = lastWeekOf(today);
-  const [people, measurables, scores, rocks, issues, todos, dueLastWeek, meetings] = await Promise.all([
+  const [people, todoOwners, measurables, scores, rocks, issues, todos, dueLastWeek, meetings] = await Promise.all([
     leadershipPeople(),
+    can("todos") ? todoPeople() : Promise.resolve([]),
     when("scorecard", () => listMeasurables()),
     can("scorecard") ? listScores([lastWeek]) : Promise.resolve(new Map<string, number>()),
     when("rocks", () => listRocks(quarter)),
@@ -143,7 +144,7 @@ export default async function LevelTenPage() {
         ) : (
           <ul className="rounded-lg border border-line">
             {reviewTodos.map((todo) => (
-              <TodoRow key={todo.id} todo={todo} people={people} today={today} />
+              <TodoRow key={todo.id} todo={todo} people={todoOwners} today={today} />
             ))}
           </ul>
         )}
@@ -181,7 +182,7 @@ export default async function LevelTenPage() {
                         To-do (optional)
                         <input name="todo" maxLength={200} className={fieldClass} />
                       </label>
-                      <PersonSelect people={people} label="For" />
+                      <PersonSelect people={todoOwners} label="For" />
                     </>
                   ) : null}
                   <button type="submit" className={primaryButton}>
@@ -208,7 +209,7 @@ export default async function LevelTenPage() {
           <>
         <h3 className="text-sm font-semibold">New to-dos</h3>
         <div className="mt-2">
-          <AddTodoForm people={people} today={today} />
+          <AddTodoForm people={todoOwners} today={today} />
         </div>
           </>
         ) : null}

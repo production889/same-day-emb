@@ -53,6 +53,8 @@ import {
   setIntegratorAccess,
   setTopRank,
   solveIssue,
+  todoPeople,
+  type Person,
 } from "@/server/eos-db";
 
 /** Every action here checks first that the person may use its EOS tool (the owner, or an Integrator given it), then refreshes the EOS pages. */
@@ -69,10 +71,10 @@ const id = (formData: FormData, name = "id") => {
   return parsed.success ? parsed.data : null;
 };
 
-/** A leadership person's key from the form, or null when it isn't one. */
-async function who(formData: FormData): Promise<string | null> {
+/** A person's key from the form, or null when it isn't one of these people (the leadership team unless given). */
+async function who(formData: FormData, people: Promise<Person[]> = leadershipPeople()): Promise<string | null> {
   const key = text(formData, "who");
-  return (await leadershipPeople()).some((person) => person.key === key) ? key : null;
+  return (await people).some((person) => person.key === key) ? key : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -214,7 +216,7 @@ export async function solveIssueAction(formData: FormData): Promise<void> {
   if (!issueId) return;
   const today = businessToday();
   const todo = text(formData, "todo").replace(/\s+/g, " ").slice(0, MAX_TITLE);
-  const person = await who(formData);
+  const person = await who(formData, todoPeople());
   // The to-do is made only for someone who may use To-dos.
   if (todo !== "" && person !== null && (await eosToolsFor(user)).includes("todos")) await addTodo({ title: todo, who: person, due: addDays(today, TODO_DAYS), issueId });
   await solveIssue(issueId, optionalBody(formData, "solution"), today);
@@ -247,7 +249,7 @@ function dueDate(formData: FormData): string {
 export async function addTodoAction(formData: FormData): Promise<void> {
   await requireEosTool("todos");
   const name = title(formData);
-  const person = await who(formData);
+  const person = await who(formData, todoPeople());
   if (name !== "" && person !== null) await addTodo({ title: name, who: person, due: dueDate(formData), issueId: null });
   done();
 }
@@ -256,7 +258,7 @@ export async function saveTodoAction(formData: FormData): Promise<void> {
   await requireEosTool("todos");
   const todoId = id(formData);
   const name = title(formData);
-  const person = await who(formData);
+  const person = await who(formData, todoPeople());
   if (todoId && name !== "" && person !== null) await saveTodo({ id: todoId, title: name, who: person, due: dueDate(formData) });
   done();
 }

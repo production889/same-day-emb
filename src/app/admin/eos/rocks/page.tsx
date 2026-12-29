@@ -117,7 +117,7 @@ export default async function RocksPage({ searchParams }: { searchParams: Promis
         )}
       </section>
 
-      {[...byPerson, ...(unknown.length > 0 ? [{ person: { key: "", name: "Former integrator" }, rocks: unknown }] : [])].map(({ person, rocks: theirs }) => (
+      {[...byPerson, ...(unknown.length > 0 ? [{ person: { key: "", name: "Former team member" }, rocks: unknown }] : [])].map(({ person, rocks: theirs }) => (
         <section key={person.key} className="flex flex-col gap-3">
           <h2 className="font-semibold">{person.name}</h2>
           {theirs.length === 0 ? (
