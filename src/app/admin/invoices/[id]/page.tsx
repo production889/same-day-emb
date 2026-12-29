@@ -48,6 +48,7 @@ import { money, timestamp } from "../../format";
 import { FilesSection } from "../../attachments/files-section";
 import {
   deleteInvoiceAction,
+  restoreInvoiceAction,
   reviseInvoiceAction,
   finalizeInvoiceAction,
   markReviewedAction,
@@ -89,6 +90,7 @@ const ERRORS: Record<string, string> = {
   "original-paid": "The customer already paid the invoice this revises, so the revision was not finalized and nothing changed. Delete this draft. If the amount was wrong, refund or charge the difference in Stripe.",
   "original-not-void": "Stripe did not void the invoice this revises, so the revision was not finalized and the customer can still pay the original. Try again in a minute.",
   "not-revisable": "Only a finalized invoice that is not paid yet can be edited. A paid or voided invoice stays as it is.",
+  "not-deleted": "This invoice is not deleted, so there was nothing to restore.",
   "not-open": "Only a finalized invoice can be emailed, and only an unpaid one can be voided or marked paid.",
   "no-email": "Type the customer's email address, then send.",
   "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Download PDF instead.",
@@ -110,6 +112,7 @@ const NOTICES: Record<string, string> = {
   "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
   revising: "Editing a revision. The customer still sees and can pay the original until you finalize this.",
   "revision-discarded": "Revision deleted. This invoice did not change.",
+  restored: "Invoice restored to the Invoices list.",
   "details-saved": "Invoice details saved.",
 };
 
@@ -226,6 +229,17 @@ export default async function InvoicePage({
             <p role="status" className={`rounded-xl px-4 py-3 font-semibold ${text === "sent" ? "bg-lime/10 text-lime" : "bg-notice/10 text-notice"}`}>
               {TEXT_NOTICES[text]}
             </p>
+          ) : null}
+          {invoice.deleted_at ? (
+            <form action={restoreInvoiceAction} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 px-4 py-3">
+              <p role="status" className="font-semibold text-danger">
+                Deleted from the Invoices list {timestamp(invoice.deleted_at)}. Stripe still has it{invoice.status === "paid" ? ", with its payment" : ""}.
+              </p>
+              <input type="hidden" name="id" value={invoice.id} />
+              <button type="submit" className="h-9 rounded-full bg-charcoal px-4 text-sm font-semibold shadow-sm hover:bg-raised">
+                Restore
+              </button>
+            </form>
           ) : null}
           {isDraft && original ? (
             <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">

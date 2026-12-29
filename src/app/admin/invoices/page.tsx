@@ -2,18 +2,19 @@ import { randomUUID } from "node:crypto";
 
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, CalendarDays, FileText, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, FileText, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { formatCents, totals } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { intakeReadiness } from "@/server/email-intake";
 import { intakeAddress, intakeLabel } from "@/server/gmail";
-import { getIntakeState, listInvoices, toDraft } from "@/server/invoice-db";
+import { getIntakeState, listDeletedInvoices, listInvoices, toDraft } from "@/server/invoice-db";
 import { syncInvoice } from "@/server/invoicing";
 
 import { timestamp } from "../format";
-import { checkEmailAction, createInvoiceAction } from "./actions";
+import { checkEmailAction, createInvoiceAction, removeInvoiceAction, restoreInvoiceAction } from "./actions";
+import { TrashButton } from "./trash-button";
 import { flyButtonClass, flyCardClass } from "./[id]/fly";
 import { SOURCE_LABELS } from "./labels";
 import {
@@ -36,15 +37,26 @@ export const dynamic = "force-dynamic";
 
 const NOTICES: Record<string, string> = {
   deleted: "Draft deleted.",
+  "remove-deleted": "Draft deleted.",
+  "remove-hidden": "Invoice deleted. Any payment stays recorded in Stripe. To undo, use Deleted invoices at the bottom of this page.",
+  "remove-voided-and-hidden": "Invoice voided in Stripe, so it can no longer be paid, and deleted. To see it again, use Deleted invoices at the bottom of this page.",
+  "remove-not-found": "That invoice was already deleted.",
+  "remove-stripe-failed": "Stripe did not void the invoice, so it was not deleted and the customer can still pay it. Try again in a minute.",
+  "delete-confirm": "Nothing was deleted: confirm the question to delete an invoice.",
   "intake-done": "Checked the mailbox.",
   "intake-off": "Email intake is not set up, so there was nothing to check.",
   "intake-failed": "The mailbox check failed. Nothing was changed. Try again in a minute.",
   "reminder-sent": "Payment reminder texted to the customer.",
 };
 
-export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ notice?: string; month?: string; q?: string }> }) {
+export default async function InvoicesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ notice?: string; month?: string; q?: string; deleted?: string }>;
+}) {
   await requireAdmin();
-  const { notice, month, q } = await searchParams;
+  const { notice, month, q, deleted } = await searchParams;
+  if (deleted === "1") return <DeletedInvoices />;
   // Ask Stripe about the most recent unpaid invoices, so Paid shows here without opening each one.
   const before = await listInvoices();
   await Promise.all(
@@ -206,11 +218,26 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                         Text reminder
                       </Link>
                     ) : null}
+                    <TrashButton
+                      id={invoice.id}
+                      label={`invoice INV${invoice.number}`}
+                      question={deleteQuestion(invoice)}
+                      month={query ? "" : selected}
+                      q={q ?? ""}
+                      action={removeInvoiceAction}
+                    />
                   </li>
                 );
               })
             )}
           </ul>
+
+          <p className="text-center">
+            <Link href="/admin/invoices?deleted=1" className="inline-flex items-center gap-1.5 text-sm text-slate hover:text-lime hover:underline">
+              <Trash2 className="size-4" aria-hidden />
+              Deleted invoices
+            </Link>
+          </p>
 
           <section aria-labelledby="intake-heading" className={flyCardClass}>
             <h2 id="intake-heading" className="font-semibold">
@@ -247,6 +274,70 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       </div>
     </AdminShell>
   );
+}
+
+/** Invoices deleted from the list, each with Restore. Drafts are not here: deleting a draft is for good. */
+async function DeletedInvoices() {
+  const rows = await listDeletedInvoices();
+  return (
+    <AdminShell active="invoices">
+      <div className="invoice-fly min-h-dvh">
+        <div className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 pt-6 pb-16 md:px-0">
+          <header className="grid grid-cols-[3rem_1fr_3rem] items-center">
+            <Link href="/admin/invoices" aria-label="Back to invoices" className="flex size-12 items-center justify-center rounded-full bg-charcoal shadow-sm hover:bg-raised">
+              <ArrowLeft className="size-5" aria-hidden />
+            </Link>
+            <h1 className="text-center text-2xl font-semibold">Deleted invoices</h1>
+            <span aria-hidden />
+          </header>
+          <p className="text-center text-sm text-slate">
+            Finalized invoices you deleted. Stripe keeps every one, with any payment. Restore puts one back on the list as it was.
+          </p>
+          <ul className="flex flex-col rounded-2xl bg-charcoal/80 py-1 shadow-sm" aria-label="Deleted invoices">
+            {rows.length === 0 ? (
+              <li className="px-5 py-10 text-center text-slate">No deleted invoices.</li>
+            ) : (
+              rows.map((invoice) => (
+                <li key={invoice.id} className="flex items-center gap-3 px-3">
+                  <Link href={`/admin/invoices/${invoice.id}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2.5 hover:bg-raised/60">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{invoice.customer_name ?? invoice.customer_company ?? "No customer"}</span>
+                      <span className="block truncate text-[0.6875rem] text-slate">
+                        INV{invoice.number} · {invoice.status === "paid" ? "Paid" : "Void"} · deleted {invoice.deleted_at ? timestamp(invoice.deleted_at) : ""}
+                      </span>
+                    </span>
+                    <span className="text-sm font-medium tabular-nums">{formatCents(invoice.total_cents ?? 0)}</span>
+                  </Link>
+                  <form action={restoreInvoiceAction}>
+                    <input type="hidden" name="id" value={invoice.id} />
+                    <button type="submit" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong px-3 text-xs font-medium hover:border-lime hover:text-lime">
+                      <RotateCcw className="size-3.5" aria-hidden />
+                      Restore
+                    </button>
+                  </form>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      </div>
+    </AdminShell>
+  );
+}
+
+/** What the trash can asks before deleting, saying what happens to this kind of invoice. */
+function deleteQuestion(invoice: { number: string; status: string; customer_name: string | null }): string {
+  const name = `invoice INV${invoice.number}${invoice.customer_name ? ` for ${invoice.customer_name}` : ""}`;
+  switch (invoice.status) {
+    case "draft":
+      return `Delete draft ${name}? This can't be undone.`;
+    case "open":
+      return `Delete ${name}? It is not paid yet, so it will be voided in Stripe first and the customer will no longer be able to pay it.`;
+    case "paid":
+      return `Delete paid ${name} from the list? The payment stays recorded in Stripe, and the invoice can be restored.`;
+    default:
+      return `Delete voided ${name} from the list? It can be restored.`;
+  }
 }
 
 function MonthCard({ entry, selected }: { entry: MonthSummary; selected: boolean }) {
