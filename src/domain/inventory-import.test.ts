@@ -42,8 +42,8 @@ describe("reading CSV", () => {
   });
 
   it("takes the sheet's own header names", () => {
-    const rows = rowsOf("Ref,Category,Item / Product,Brand,Color,Size,Qty,Condition,Box,Use For,Notes\nIMG_1 row 1,SHIRT,ST35Ø,sport tek,BLK,XL,2,New,box #8,,");
-    expect(rows[0]?.fields).toMatchObject({ category: "Shirt", style: "ST350", brand: "Sport-Tek", color: "Black", size: "XL", qty: 2, condition: "new", location: "Box 8" });
+    const rows = rowsOf("Ref,Category,Item / Product,Brand,Color,Size,Qty,Condition,Box,Use For,Notes\nIMG_1 row 1,SHIRT,EX35Ø,sport tek,BLK,XL,2,New,box #18,,");
+    expect(rows[0]?.fields).toMatchObject({ category: "Shirt", style: "EX350", brand: "Sport-Tek", color: "Black", size: "XL", qty: 2, condition: "new", location: "Box 18" });
     expect(isReady(rows[0] as ImportRow)).toBe(true);
   });
 });
@@ -96,9 +96,9 @@ describe("one row", () => {
   });
 
   it("holds a row the file marks held, or with values past the last column", () => {
-    const held = only("IMG_1 row 8,Shirt,,Gildan,Black,L,1,New,Box 2,,,possible recount of Box 9");
+    const held = only("IMG_1 row 8,Shirt,,Gildan,Black,L,1,New,Box 2,,,possible recount of Box 19");
     expect(held.holds).toEqual(["held-in-file"]);
-    expect(held.heldNote).toBe("possible recount of Box 9");
+    expect(held.heldNote).toBe("possible recount of Box 19");
     expect(only("IMG_1 row 8,Shirt,,Gildan,Black,L,1,New,Box 2,,,,extra").holds).toContain("held-in-file");
   });
 
@@ -119,8 +119,8 @@ describe("the whole file", () => {
   it("holds rows that repeat a source, or the same item, size and box", () => {
     const rows = rowsOf(
       file(
-        "SYN_2 row 8,Poly shirt,TST35Ø,Sport-Tek,BLK,S,7,Not recorded,Box #79,,,",
-        "SYN_3 row 8,POLY SHIRT,TST350,sport tek,black,s,7,Not recorded,box 79,,,",
+        "SYN_2 row 8,Poly shirt,TEX35Ø,Sport-Tek,BLK,S,7,Not recorded,Box #79,,,",
+        "SYN_3 row 8,POLY SHIRT,TEX350,sport tek,black,s,7,Not recorded,box 79,,,",
         "SYN_3 row 9,Polo,TK110,Port Authority,Black,L,5,New,Box 79,,,",
         "SYN_3 row 9,Polo,TK110,Port Authority,Black,XL,6,New,Box 79,,,",
         "SYN_4 row 1,Shirt,,Gildan,Black,L,2,New,Box 81,,,",
@@ -139,10 +139,10 @@ describe("the whole file", () => {
   });
 
   it("matches the same item whatever the case or spacing, but not another size or box", () => {
-    const base = { category: "Shirt", style: "ST350", brand: "Sport-Tek", color: "Black", size: "L", location: "Box 9" };
-    expect(matchKey(base)).toBe(matchKey({ ...base, style: "st350 ", color: "BLACK" }));
+    const base = { category: "Shirt", style: "EX350", brand: "Sport-Tek", color: "Black", size: "L", location: "Box 19" };
+    expect(matchKey(base)).toBe(matchKey({ ...base, style: "ex350 ", color: "BLACK" }));
     expect(matchKey(base)).not.toBe(matchKey({ ...base, size: "XL" }));
-    expect(matchKey(base)).not.toBe(matchKey({ ...base, location: "Box 19" }));
+    expect(matchKey(base)).not.toBe(matchKey({ ...base, location: "Box 29" }));
   });
 
   it("adds the source to the notes only when they don't already name it", () => {
