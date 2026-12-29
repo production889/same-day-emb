@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Download, MessageSquare } from "lucide-react";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
@@ -21,7 +21,10 @@ import {
 } from "@/domain/invoice";
 import { SALES_TAX_RATE } from "@/config/pricing";
 import { requireAdmin } from "@/server/auth";
-import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
+import { InvoiceDocumentView } from "@/components/invoice/invoice-document-view";
+import { invoiceDocument } from "@/domain/invoice-document";
+import { customerInvoiceUrl } from "@/server/site-url";
+import { getInvoice, invoiceLinkToken, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
@@ -44,6 +47,7 @@ import {
 } from "../actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
 import { ClientPicker } from "./client-picker";
+import { CopyLink } from "./copy-link";
 import { DeadlineField } from "./deadline-field";
 import { DeleteDraftButton } from "./delete-draft-button";
 import { flyButtonClass, flyCardClass, flyPillClass } from "./fly";
@@ -70,7 +74,7 @@ const ERRORS: Record<string, string> = {
   "quote-not-approved": "The linked quote is no longer approved and unpaid, so this invoice can't be finalized.",
   "not-open": "Only a finalized invoice can be emailed, and only an unpaid one can be voided or marked paid.",
   "no-email": "Type the customer's email address, then send.",
-  "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Print or download PDF instead.",
+  "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Download PDF instead.",
   "void-confirm": "Tick the box to confirm before voiding.",
   "delete-confirm": "Tick the box to confirm before deleting.",
   "pay-method": "Choose how the customer paid.",
@@ -145,6 +149,10 @@ export default async function InvoicePage({
     invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
+  // A finished invoice opens on the customer's copy: the invoice as the PDF shows it, and its link.
+  const sheet = isDraft ? null : invoiceDocument(invoice);
+  const linkToken = invoice.status === "open" || invoice.status === "paid" ? await invoiceLinkToken(invoice.id) : null;
+  const customerLink = linkToken ? customerInvoiceUrl(linkToken) : null;
 
   const pillClass = `${flyPillClass} text-lime hover:bg-raised`;
 
@@ -200,6 +208,51 @@ export default async function InvoicePage({
               The customer wrote again on {timestamp(invoice.email_after_finalize_at)}, after this invoice was finalized. Read their email below. The
               invoice was not changed.
             </p>
+          ) : null}
+
+          {sheet ? (
+            <section aria-label="Customer's copy of the invoice" className="flex flex-col gap-4">
+              <div className="mx-auto w-full max-w-3xl">
+                <InvoiceDocumentView document={sheet} payUrl={invoice.status === "open" ? invoice.stripe_url : null} />
+              </div>
+              <div className={`${flyCardClass} mx-auto flex w-full max-w-3xl flex-col gap-4`}>
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate uppercase">Total</p>
+                    <p className="text-2xl font-semibold tabular-nums">{formatCents(sheet.totalCents)}</p>
+                    <p className="text-sm text-lime">{sheet.billTo.name}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-slate uppercase">Status</p>
+                    <span className={`mt-1 inline-flex h-8 items-center rounded-md px-3 text-sm font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
+                      {INVOICE_STATUS_LABELS[invoice.status]}
+                    </span>
+                  </div>
+                </div>
+                <a href={`/admin/invoices/${invoice.id}/pdf`} download className={`${flyButtonClass} h-11`}>
+                  <Download className="size-5" aria-hidden />
+                  Download PDF
+                </a>
+                {customerLink ? (
+                  <div className="flex flex-col gap-2 border-t border-line pt-4">
+                    <p className="text-sm font-semibold">Customer&apos;s link</p>
+                    <p className="text-sm text-slate">
+                      Opens this invoice with its PDF{invoice.status === "open" ? " and a button to pay" : ""}. Anyone with the link can see it, so send it only to the customer.
+                    </p>
+                    <p className="rounded-lg bg-raised px-3 py-2 text-sm break-all">{customerLink}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <CopyLink url={customerLink} className={`${flyPillClass} h-10 gap-2 text-sm text-lime hover:bg-raised`} />
+                      {textingOn ? (
+                        <a href="#copy-heading" className={`${flyPillClass} h-10 gap-2 text-sm text-lime hover:bg-raised`}>
+                          <MessageSquare className="size-4" aria-hidden />
+                          Text it to the customer
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </section>
           ) : null}
 
           <form id="invoice-form" action={saveInvoiceAction} className="contents">
@@ -543,7 +596,7 @@ export default async function InvoicePage({
                   rel="noreferrer"
                   className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}
                 >
-                  {invoice.status === "paid" ? "Stripe's invoice PDF" : "Print or download PDF"}
+                  Stripe&apos;s invoice PDF
                 </a>
               ) : (
                 <p className="mt-3 text-sm text-slate">Stripe&apos;s PDF of this invoice isn&apos;t available right now. Reload the page in a minute.</p>

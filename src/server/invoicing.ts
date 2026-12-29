@@ -4,12 +4,13 @@ import { canFinalize, formatCents, totals } from "@/domain/invoice";
 
 import { getQuote, markQuotePaidByOwner } from "./db";
 import { isCustomerEmailConfigured, sendCustomerPaidInvoiceEmail } from "./notify";
-import { siteUrl } from "./site-url";
+import { customerInvoiceUrl, siteUrl } from "./site-url";
 import { alertOwnerByText, hi, textCustomer, type TextResult } from "./texting";
 import {
   applyStripeStatus,
   claimFinalize,
   getInvoice,
+  invoiceLinkToken,
   markInvoiceOpen,
   markInvoiceSent,
   saveStripeLinks,
@@ -349,9 +350,13 @@ export async function textInvoiceLink(id: string, phone: string | null): Promise
     invoice = (await getInvoice(id)) ?? invoice;
   }
   if (invoice.stripe_url === null) return "failed";
+  // The customer's own invoice page: the invoice, its PDF and (while unpaid) the button to pay on Stripe.
+  const token = await invoiceLinkToken(invoice.id);
+  if (token === null) return "failed";
+  const link = customerInvoiceUrl(token);
   const body =
     invoice.status === "paid"
-      ? `${hi(invoice.customer_name)} here is a copy of your paid invoice from Same Day Embroidery: ${invoice.stripe_url}`
-      : `${hi(invoice.customer_name)} here is your invoice from Same Day Embroidery for ${formatCents(invoice.total_cents ?? 0)}. You can view and pay it here: ${invoice.stripe_url}`;
+      ? `${hi(invoice.customer_name)} here is a copy of your paid invoice from Same Day Embroidery: ${link}`
+      : `${hi(invoice.customer_name)} here is your invoice from Same Day Embroidery for ${formatCents(invoice.total_cents ?? 0)}. You can view and pay it here: ${link}`;
   return textCustomer({ phone: invoice.customer_phone, body, kind: "invoice-link", invoiceId: invoice.id });
 }

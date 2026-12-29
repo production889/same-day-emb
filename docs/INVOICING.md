@@ -24,8 +24,15 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
 2. **Finalize and get payment link.** Creates the Stripe customer, a draft Stripe invoice
    (`collection_method=send_invoice`, `auto_advance=false`), its lines, then finalizes it and stores
    `hosted_invoice_url`. Nothing is emailed. The invoice can no longer be edited.
-3. **Customer's copy.** On a finalized invoice: **Print or download PDF** opens Stripe's PDF of the
-   invoice (`invoice_pdf`). **Email invoice to customer** sends an unpaid invoice through Stripe
+3. **Customer's copy.** A finalized invoice opens on the invoice itself, laid out like the Invoice Fly
+   invoices the owner uses (`src/components/invoice/invoice-document-view.tsx`), made from the invoice's
+   own lines and totals (`src/domain/invoice-document.ts`). **Download PDF** gives the same invoice as a
+   PDF made by this site (`src/server/invoice-pdf.ts`, at `/admin/invoices/<id>/pdf`), with a Pay now
+   button to Stripe while it is unpaid. **Customer's link** (`/i/<token>`) opens that invoice and its PDF
+   for the customer without signing in; the token is 64 random hex characters, made the first time a
+   finished invoice is opened, and drafts never get one. **Copy link** copies it, and **Text the invoice
+   link** texts it. **Stripe's invoice PDF** still opens Stripe's own PDF (`invoice_pdf`).
+   **Email invoice to customer** sends an unpaid invoice through Stripe
    (`/v1/invoices/:id/send`), with its pay button. For a paid invoice, **Email a copy to customer** sends
    our own note through Resend with the link to Stripe's page for it, where the customer can download the
    invoice and receipt; Stripe's own invoice email is meant for collecting payment. An address typed

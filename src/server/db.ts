@@ -270,6 +270,8 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_attempt INTEGER NOT NULL DE
 -- per number, so asking twice opens the same one.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS text_phone TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_terms TEXT;
+-- The customer's link to their finished invoice (/i/<token>): long and random, like a quote's public_token.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_draft_per_text_phone ON invoices (text_phone) WHERE text_phone IS NOT NULL AND status = 'draft';
 -- Texts sent and received through Twilio. phone is the customer's number in +1 form. Each Twilio
 -- message id is kept once, so a replayed incoming text is not recorded twice.

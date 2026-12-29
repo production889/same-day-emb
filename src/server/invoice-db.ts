@@ -1,6 +1,6 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, PaymentTerms, TaxTreatment } from "@/domain/invoice";
 import type { Address } from "@/domain/address";
@@ -232,6 +232,24 @@ export async function listPaidInvoicesForPaidTab(): Promise<InvoiceRow[]> {
 
 export async function getInvoice(id: string): Promise<InvoiceRow | null> {
   const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.id = $1`, [id]);
+  return result.rows[0] ?? null;
+}
+
+/**
+ * The customer's link token for a finished invoice, made the first time it is asked for. Drafts get none:
+ * nothing reaches a customer before a person finalizes the invoice.
+ */
+export async function invoiceLinkToken(id: string): Promise<string | null> {
+  const result = await (await pool()).query<{ public_token: string }>(
+    `UPDATE invoices SET public_token = COALESCE(public_token, $2) WHERE id = $1 AND status IN ('open', 'paid') RETURNING public_token`,
+    [id, randomBytes(32).toString("hex")],
+  );
+  return result.rows[0]?.public_token ?? null;
+}
+
+/** A finished invoice by its customer link token. Drafts are never found this way. */
+export async function getInvoiceByToken(token: string): Promise<InvoiceRow | null> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.public_token = $1 AND i.status IN ('open', 'paid', 'void')`, [token]);
   return result.rows[0] ?? null;
 }
 

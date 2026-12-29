@@ -258,7 +258,24 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("the typed address is saved to the customer", (await one("SELECT c.email FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).email === "walkin@example.test");
   const draftPage = await page(`/admin/invoices/${(await submit("/admin/invoices", "Create invoice")).location?.split("/").at(-1)}`);
-  check("a draft has no print or email buttons", !draftPage.includes("Print or download PDF") && !draftPage.includes("Email a copy"));
+  const draftId = draftPage.match(/name="id" value="([0-9a-f-]{36})"/)?.[1];
+  check("a draft has no PDF, link or email buttons", !draftPage.includes("Download PDF") && !draftPage.includes("Copy link") && !draftPage.includes("Email a copy"));
+  check("a draft has no PDF to download", draftId !== undefined && (await get(`/admin/invoices/${draftId}/pdf`)).status === 404);
+
+  // --- The invoice PDF and the customer's link ---------------------------------------------------
+  const paidPage = await page(walkInPath);
+  check("a finished invoice opens on the invoice itself, with Download PDF and the customer's link", paidPage.includes("BALANCE DUE") && paidPage.includes(`/admin/invoices/${walkInId}/pdf`) && paidPage.includes("Copy link"));
+  const pdf = await get(`/admin/invoices/${walkInId}/pdf`);
+  const pdfBytes = Buffer.from(await pdf.arrayBuffer());
+  check("Download PDF gives a PDF of the invoice", pdf.status === 200 && pdf.headers.get("content-type") === "application/pdf" && pdfBytes.subarray(0, 5).toString() === "%PDF-");
+  check("the back-office PDF needs sign-in", (await fetch(`${origin}/admin/invoices/${walkInId}/pdf`, { redirect: "manual" })).status === 401);
+  const linkToken = paidPage.match(/\/i\/([0-9a-f]{64})/)?.[1];
+  const customerPage = linkToken ? await (await fetch(`${origin}/i/${linkToken}`)).text() : "";
+  check("the customer's link opens the invoice without signing in, marked paid", customerPage.includes("BALANCE DUE") && customerPage.includes("PAID") && customerPage.includes("Walk-in Customer"));
+  const customerPdf = linkToken ? await fetch(`${origin}/i/${linkToken}/pdf`) : null;
+  check("the customer's link has the PDF too", customerPdf?.status === 200 && customerPdf.headers.get("content-type") === "application/pdf");
+  check("a made-up link finds nothing", (await fetch(`${origin}/i/${"0".repeat(64)}`)).status === 404 && (await fetch(`${origin}/i/${"0".repeat(64)}/pdf`)).status === 404);
+  check("a draft never gets a customer link", (await one("SELECT public_token FROM invoices WHERE id = $1", [draftId])).public_token === null);
 
   // --- 2. Approved quote to invoice ----------------------------------------------------------
   const quoteId = randomUUID();
@@ -942,7 +959,7 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const invoiceTexted = await submit(walkInPath, "Text the invoice link", { phone: "909 555 0123" });
   check(
     "a paid invoice's link is texted to the number typed, which is saved to the customer",
-    invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && textsTo("+19095550123").at(-1)?.body.includes("https://invoice.stand-in.test/") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
+    invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && /\/i\/[0-9a-f]{64}$/.test(textsTo("+19095550123").at(-1)?.body ?? "") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
   );
 
   // Payment reminder: only for invoices that are finalized and not paid.
