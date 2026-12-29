@@ -67,6 +67,8 @@ Columns: `source_ref, category, style, brand, color, size, qty, condition, locat
 `source_ref`, `category`, `color`, `size`, `qty` and `condition` are required. `source_ref` says where the row
 came from, for example `IMG_0001 row 4`, and is kept on the saved row and in its notes. A size the form
 spells differently (`YOUTH M` becomes `Youth M`) is saved with `size written "YOUTH M"` in the notes.
+The file must be UTF-8 (a spreadsheet's "CSV UTF-8"): a file in another encoding is refused, never saved
+with letters swapped for `�`.
 
 1. **Preview.** Nothing is saved. The file is read and every row is either ready or held, with its reasons.
    The page shows the ready rows and pieces, how many are Not recorded or at 0, and the held rows.

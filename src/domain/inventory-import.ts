@@ -32,9 +32,10 @@ const HEADER_ALIASES: Record<string, ImportColumn> = {
   hold_reason: "hold",
 };
 
-export type ImportFileProblem = "empty" | "too-big" | "too-many-rows" | "bad-quotes" | "missing-columns" | "unknown-columns" | "repeated-columns" | "no-rows";
+export type ImportFileProblem = "empty" | "not-utf8" | "too-big" | "too-many-rows" | "bad-quotes" | "missing-columns" | "unknown-columns" | "repeated-columns" | "no-rows";
 export const FILE_PROBLEM_LABELS: Record<ImportFileProblem, string> = {
   empty: "The file is empty.",
+  "not-utf8": "Some letters in the file can't be read (they show as �), so letters like é or Ø would be saved wrong. In the spreadsheet, save it as \"CSV UTF-8\" and try again.",
   "too-big": "The file is over 1 MB. Split it into smaller files.",
   "too-many-rows": `The file has more than ${MAX_IMPORT_ROWS} rows. Split it into smaller files.`,
   "bad-quotes": "A quoted value isn't closed, so the rows can't be read safely. Check the file in a spreadsheet and save it as CSV again.",
@@ -248,6 +249,8 @@ function readRow(line: number, raw: Record<ImportColumn, string>): ImportRow {
 /** Reads a whole file and holds rows that repeat a source reference or the same item in the same box. */
 export function readImportFile(text: string): { rows: ImportRow[] } | { problem: ImportFileProblem } {
   if (text.trim() === "") return { problem: "empty" };
+  // A file saved in another encoding decodes with replacement characters; saving those would change what the sheet says.
+  if (text.includes("\uFFFD")) return { problem: "not-utf8" };
   if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) return { problem: "too-big" };
   const cells = parseCsv(text);
   if (cells === null) return { problem: "bad-quotes" };

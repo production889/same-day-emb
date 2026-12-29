@@ -16,7 +16,12 @@ export async function previewImportAction(formData: FormData): Promise<void> {
   let name: string | null = null;
   if (file instanceof File && file.size > 0) {
     if (file.size > MAX_IMPORT_BYTES) redirect("/admin/inventory/import?error=too-big");
-    text = await file.text();
+    try {
+      // fatal: bytes that aren't UTF-8 are refused, never swapped for a replacement character.
+      text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    } catch {
+      redirect("/admin/inventory/import?error=not-utf8");
+    }
     name = file.name || null;
   } else if (pasted.length > MAX_IMPORT_BYTES) {
     redirect("/admin/inventory/import?error=too-big");

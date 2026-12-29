@@ -29,6 +29,10 @@ describe("reading CSV", () => {
     expect(readImportFile(file('"IMG_1 row 1,Shirt'))).toEqual({ problem: "bad-quotes" });
   });
 
+  it("refuses a file with letters it couldn't read instead of saving them garbled", () => {
+    expect(readImportFile(file("SYN_1 row 1,Shirt,EX-10\uFFFD,Synbrand,Black,L,1,New,Box 1,,,"))).toEqual({ problem: "not-utf8" });
+  });
+
   it("needs the required columns and refuses unknown or repeated ones", () => {
     expect(readImportFile("category,color,size,qty\nShirt,Black,L,1")).toEqual({ problem: "missing-columns" });
     expect(readImportFile(`${HEADER},price\n`)).toEqual({ problem: "unknown-columns" });

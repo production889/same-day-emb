@@ -76,7 +76,7 @@ export default async function ImportInventoryPage({ searchParams }: { searchPara
               <span className="text-foreground">qty</span>: a whole number, 0 or more. A written 0 is saved as 0. A blank or unclear count is held.
             </li>
             <li>Sizes are tidied as on the add form. When that changes how a size is written, the size as written goes in the notes.</li>
-            <li>Anything in the hold column holds the row. Up to {MAX_IMPORT_ROWS} rows and 1 MB per file.</li>
+            <li>Anything in the hold column holds the row. Up to {MAX_IMPORT_ROWS} rows and 1 MB per file, saved as &quot;CSV UTF-8&quot;.</li>
           </ul>
         </section>
 

@@ -53,6 +53,10 @@ export async function runInventoryImportChecks({ jenny, maria, check, page: rawP
   const bad = await upload("category,color\nShirt,Black");
   check("a file without the needed columns is refused and says why", bad.headers.get("location")?.includes("error=missing-columns") && (await page(bad.headers.get("location"))).includes("must name these columns") && (await count("SELECT 1 FROM inventory_imports")) === 0);
   check("a file with an unclosed quote is refused", (await upload(`${HEADER}\n"SYN-1 row 1,Shirt`)).headers.get("location")?.includes("error=bad-quotes"));
+  // Saved by a spreadsheet as Windows-1252, "Ø" is one byte (0xD8) that isn't UTF-8: refused, not stored as "�".
+  const latin1 = Buffer.concat([Buffer.from(`${HEADER}\nSYN-1 row 1,Shirt,EX-10`), Buffer.from([0xd8]), Buffer.from(",G,Black,L,1,New,Box 1,,,")]);
+  const notUtf8 = await upload(latin1);
+  check("a file that isn't UTF-8 is refused and says how to save it", notUtf8.headers.get("location")?.includes("error=not-utf8") && (await page(notUtf8.headers.get("location"))).includes("CSV UTF-8") && (await count("SELECT 1 FROM inventory_imports")) === 0);
 
   const csv = [
     HEADER,
