@@ -686,7 +686,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   color TEXT NOT NULL,
   size TEXT NOT NULL,
   qty INTEGER NOT NULL CHECK (qty >= 0),
-  condition TEXT NOT NULL DEFAULT 'new' CHECK (condition IN ('new', 'washed', 'damaged')),
+  condition TEXT NOT NULL DEFAULT 'new' CHECK (condition IN ('new', 'washed', 'damaged', 'unknown')),
   location TEXT,
   use_for TEXT,
   notes TEXT,
@@ -698,6 +698,14 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   removed_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS inventory_items_active ON inventory_items (removed_at, location);
+-- "unknown" (condition not recorded on the sheet) came later, so tables made before it need their condition
+-- check widened, once. Existing rows keep their condition.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory_items'::regclass AND conname = 'inventory_items_condition_check' AND pg_get_constraintdef(oid) LIKE '%unknown%') THEN
+    ALTER TABLE inventory_items DROP CONSTRAINT IF EXISTS inventory_items_condition_check;
+    ALTER TABLE inventory_items ADD CONSTRAINT inventory_items_condition_check CHECK (condition IN ('new', 'washed', 'damaged', 'unknown'));
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS inventory_changes (
   id UUID PRIMARY KEY,
   item_id UUID NOT NULL REFERENCES inventory_items (id) ON DELETE CASCADE,
