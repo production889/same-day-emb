@@ -6,6 +6,7 @@ import { formatCents } from "@/domain/invoice";
 import { invoiceDocument, type DocumentSource, type InvoiceDocument } from "@/domain/invoice-document";
 import { FONT_SCALES, GRADIENT_FADE, LOGO_HEIGHTS, SPACING_SCALES, lighten, textOn, type InvoiceLook } from "@/domain/invoice-look";
 
+import { DEFAULT_INVOICE_LOGO_PNG } from "./default-invoice-logo";
 import { fallbackLook, getInvoiceLogo, getInvoiceSettings, type StoredLogo } from "./invoice-settings";
 
 /** A4, in points. Every invoice is one A4 page: a long one is shrunk to fit (see invoicePdf). */
@@ -84,7 +85,9 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
   pdf.setCreator(look.businessName);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const logo = options.logo ? await (options.logo.type === "image/png" ? pdf.embedPng(options.logo.bytes) : pdf.embedJpg(options.logo.bytes)).catch(() => null) : null;
+  // No logo uploaded (or it can't be read): the Same Day Embroidery logo.
+  const uploaded = options.logo ? await (options.logo.type === "image/png" ? pdf.embedPng(options.logo.bytes) : pdf.embedJpg(options.logo.bytes)).catch(() => null) : null;
+  const logo = uploaded ?? (await pdf.embedPng(DEFAULT_INVOICE_LOGO_PNG));
 
   // Laid out top-down on one tall page; at the end the page is cut to A4 and the drawing fitted onto it.
   const page = pdf.addPage([WIDTH, TALL]);
@@ -121,14 +124,10 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
 
   // --- Shop ---------------------------------------------------------------------------------------
   const logoHeight = LOGO_HEIGHTS[look.logoSize];
-  if (logo) {
+  {
     const width = Math.min(220, (logo.width / logo.height) * logoHeight);
     const height = (logo.height / logo.width) * width;
     page.drawImage(logo, { x: MARGIN, y: y - height, width, height });
-  } else {
-    // No logo uploaded: the site's bolt mark, drawn from the same path as the site's logo.
-    const scale = logoHeight / 32;
-    page.drawSvgPath("M16 2 5 13.5h10L7 30", { x: MARGIN, y, scale, borderColor: INK, borderWidth: 3.25 * scale, borderLineCap: 1 });
   }
   const contact = [look.phone, look.email, look.address, look.website].filter((line) => line.trim() !== "");
   let contactY = y - 8;

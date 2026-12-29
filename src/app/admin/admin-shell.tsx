@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { BadgeDollarSign, Boxes, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageCircle, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
 
-import { LogoMark } from "@/components/brand/logo";
+import { LogoBadge } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { ROLE_LABELS, isLeadershipRole, landingFor } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
@@ -137,7 +137,7 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
       <aside className="hidden border-r border-line bg-charcoal/60 print:hidden lg:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-3 py-6">
           <Link href={user === null ? "/admin/sign-in" : landingFor(user.role)} className="flex items-center gap-2.5 rounded-md px-3">
-            <LogoMark className="h-6" />
+            <LogoBadge />
             <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
             <span className="sr-only">back office home</span>
           </Link>
@@ -154,7 +154,7 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
           summary={
             <>
               <span className="flex items-center gap-2.5">
-                <LogoMark className="h-6" />
+                <LogoBadge />
                 <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
               </span>
               <span className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-medium">

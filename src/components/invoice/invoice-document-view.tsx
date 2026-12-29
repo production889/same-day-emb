@@ -42,7 +42,7 @@ interface Props {
   document: InvoiceDocument;
   payUrl: string | null;
   look: InvoiceLook;
-  /** Where the uploaded logo is served; null draws the site's bolt mark. */
+  /** Where the uploaded logo is served; null shows the Same Day Embroidery logo. */
   logoUrl: string | null;
   /** The page's CSP nonce, for the <style> element that colors the sheet. Leave out when a script sets the colors. */
   nonce?: string;
@@ -82,7 +82,7 @@ export function InvoiceDocumentView({ document, payUrl, look, logoUrl, nonce, cl
           // eslint-disable-next-line @next/next/no-img-element -- next/image sets an inline style, which the CSP blocks.
           <img src={logoUrl} alt={look.businessName} className={`${LOGO_CLASSES[look.logoSize]} w-auto max-w-[60%] object-contain`} />
         ) : (
-          <LogoMark className={LOGO_CLASSES[look.logoSize]} />
+          <LogoMark className={`${LOGO_CLASSES[look.logoSize]} max-w-[60%] object-contain`} alt={look.businessName} />
         )}
         <div className={`text-right text-[0.8em] ${GREY}`}>
           {contact.map((line) => (
