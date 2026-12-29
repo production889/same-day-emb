@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 const WAIT_MS = 300;
 
 /** Filters the conversation list as staff type. The search is in the address, so it stays while they open chats. */
-export function ThreadSearch({ query, phone }: { query: string; phone: string | null }) {
+export function ThreadSearch({ query, phone, show }: { query: string; phone: string | null; show: "all" | "unread" | "read" }) {
   const router = useRouter();
   const [typed, setTyped] = useState(query);
   const [asked, setAsked] = useState(query);
@@ -30,11 +30,12 @@ export function ThreadSearch({ query, phone }: { query: string; phone: string | 
       const params = new URLSearchParams();
       if (phone !== null) params.set("phone", phone);
       if (wanted !== "") params.set("q", wanted);
+      if (show !== "all") params.set("show", show);
       setAsked(wanted);
       router.replace(params.size > 0 ? `/admin/texts?${params}` : "/admin/texts", { scroll: false });
     }, WAIT_MS);
     return () => clearTimeout(timer);
-  }, [wanted, asked, phone, router]);
+  }, [wanted, asked, phone, show, router]);
 
   return (
     <form action="/admin/texts" method="get" role="search" onSubmit={(event) => event.preventDefault()} className="mt-4">
