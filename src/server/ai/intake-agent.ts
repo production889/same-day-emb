@@ -447,11 +447,6 @@ export async function runIntakeTurn(
   const contact = sms
     ? { name: fromChat.name ?? formContact?.name ?? null, email: fromChat.email ?? formContact?.email ?? null, phone: formContact?.phone ?? null }
     : (formContact ?? fromChat);
-  const missing = missingEssentialFields(brief).map((field) => MISSING_LABELS[field]);
-  const orderReady = parsed.data.complete && missing.length === 0;
-  const complete = orderReady && isContactComplete(contact);
-  const needsContact = orderReady && !complete;
-
   // A graduation stole called a "sash" must not get the sash price: decide from the customer's own words.
   const sash = decideSashOrStole({
     ownItemKind: oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS),
@@ -461,6 +456,13 @@ export async function runIntakeTurn(
   });
   const ownItemKind = pricedOwnItemKind(oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS), sash);
 
+  // Ask once which it is before the order can finish, so the customer is never left without a price unasked.
+  const askSash = sash.kind === "unclear" && sash.ask;
+  const missing = missingEssentialFields(brief).map((field) => MISSING_LABELS[field]);
+  const orderReady = parsed.data.complete && missing.length === 0 && !askSash;
+  const complete = orderReady && isContactComplete(contact);
+  const needsContact = orderReady && !complete;
+
   let reply = parsed.data.reply.trim();
   // Code-level guard: the model never states a price. Estimates come from the rate card.
   if (PRICE_PATTERN.test(reply)) {
@@ -468,8 +470,6 @@ export async function runIntakeTurn(
       ? "Our team confirms the final price once they review the details."
       : "You'll see a starting estimate on screen once I have the basics, and our team confirms the final price.";
   }
-  // Ask once which it is, unless the order is already done (then the owner prices it).
-  if (sash.kind === "unclear" && sash.ask && !orderReady) reply = SASH_QUESTION;
   if (parsed.data.complete && missing.length > 0) {
     reply = `Almost there. I still need ${missing.join(", ")}.`;
   } else if (needsContact && sms) {
@@ -478,6 +478,7 @@ export async function runIntakeTurn(
   } else if (needsContact) {
     reply = "That's everything I need for the order. Add your contact details below so we can send your quote.";
   }
+  if (askSash) reply = SASH_QUESTION;
   if (sms) reply = reply.slice(0, 600);
 
   return {
