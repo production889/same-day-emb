@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { estimateQuote } from "./pricing";
-import { SASH_QUESTION, decideSashOrStole, pricedOwnItemKind, type SashWorn } from "./sash-or-stole";
+import { SASH_FOLLOW_UP, SASH_QUESTION, SASH_SETTLED, decideSashOrStole, pricedOwnItemKind, sashReply, type SashWorn } from "./sash-or-stole";
 import type { OwnItemKind } from "./pricing";
 
 const decide = (ownItemKind: OwnItemKind | null, customer: string[], worn: SashWorn | null = null, assistant: string[] = []) =>
@@ -64,5 +64,37 @@ describe("a sash that could be either", () => {
 
   it("is not clear when the model says stole but nothing the customer said backs it", () => {
     expect(decide("stole", ["names on 2 of them"])).toMatchObject({ kind: "unclear" });
+  });
+});
+
+describe("the chat's reply about a sash or stole", () => {
+  const modelAsks = "Is it a stole that hangs around the neck, or a sash that goes across the body?";
+
+  it("asks the question the first time it is not clear, whatever the model wrote", () => {
+    expect(sashReply(decide("sash", ["names on 2 sashes"]), "What color are they?")).toBe(SASH_QUESTION);
+  });
+
+  it("never asks again once asked, in our words or the model's own, and says the team will check", () => {
+    const after = decide("sash", ["names on 2 sashes", "not sure"], null, [SASH_QUESTION]);
+    expect(sashReply(after, SASH_QUESTION)).toBe(SASH_FOLLOW_UP);
+    expect(sashReply(after, modelAsks)).toBe(SASH_FOLLOW_UP);
+    expect(sashReply(after, "What date do you need them?")).toBe("What date do you need them?");
+  });
+
+  it("does not ask again once the answer settles it, either way", () => {
+    const stole = decide("sash", ["names on 2 sashes", "for graduation"], null, [SASH_QUESTION]);
+    const sash = decide("sash", ["names on 2 sashes", "pageant"], "across-body", [SASH_QUESTION]);
+    expect(sashReply(stole, SASH_QUESTION)).toBe(SASH_SETTLED);
+    expect(sashReply(sash, modelAsks)).toBe(SASH_SETTLED);
+    expect(sashReply(stole, "What date do you need them?")).toBe("What date do you need them?");
+  });
+
+  it("leaves replies about anything else alone", () => {
+    expect(sashReply(decide("shirt", ["shirts"]), "What color?")).toBe("What color?");
+    expect(sashReply(decide(null, ["hi"]), "Hi! What can we make for you?")).toBe("Hi! What can we make for you?");
+  });
+
+  it("never puts a price in the question or the follow-ups", () => {
+    for (const text of [SASH_QUESTION, SASH_FOLLOW_UP, SASH_SETTLED]) expect(text).not.toMatch(/\$\s?\d/);
   });
 });

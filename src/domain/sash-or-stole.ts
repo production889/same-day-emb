@@ -41,6 +41,27 @@ export function decideSashOrStole(input: {
   return unclear();
 }
 
+/** Said instead when the question was asked before and the customer's answer did not settle it. */
+export const SASH_FOLLOW_UP = "No problem. Our team will check which it is and price it when they review your request.";
+
+/** A reply that asks again whether it is a stole or a sash, in our words or the model's own. */
+function asksAgain(reply: string): boolean {
+  return reply.includes(SASH_QUESTION) || (/around the neck/i.test(reply) && /across the body/i.test(reply));
+}
+
+/** Said instead when the customer has already made clear which it is and the model asks anyway. */
+export const SASH_SETTLED = "Got it, thanks.";
+
+/**
+ * The chat's reply about a sash or stole: the question the first time it is not clear, and never the question
+ * again, whether the answer settled it or not.
+ */
+export function sashReply(decision: SashDecision, reply: string): string {
+  if (decision.kind === "not-sash" || !asksAgain(reply)) return decision.kind === "unclear" && decision.ask ? SASH_QUESTION : reply;
+  if (decision.kind === "unclear") return decision.ask ? SASH_QUESTION : SASH_FOLLOW_UP;
+  return SASH_SETTLED;
+}
+
 /** The item kind to price with: a sash or stole that is not clear gets none, so no price is shown. */
 export function pricedOwnItemKind(ownItemKind: OwnItemKind | null, decision: SashDecision): OwnItemKind | null {
   if (decision.kind === "not-sash") return ownItemKind;

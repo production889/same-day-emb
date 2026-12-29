@@ -6,7 +6,7 @@ import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
 import { PRODUCTS, PRODUCT_KEYS } from "@/config/products";
 import { readTextUsage } from "@/domain/api-cost";
 import { DESIGN_KINDS, DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignKind, type DesignSpot, type OwnItemKind, type StolePlacements } from "@/domain/pricing";
-import { SASH_QUESTION, SASH_WORN, decideSashOrStole, pricedOwnItemKind } from "@/domain/sash-or-stole";
+import { SASH_QUESTION, SASH_WORN, decideSashOrStole, pricedOwnItemKind, sashReply } from "@/domain/sash-or-stole";
 import { MAX_MOCKUP_ITEMS, type MockupItem } from "@/domain/text-mockups";
 import {
   ARTWORK_STATUSES,
@@ -118,7 +118,7 @@ const PRICE_RULE_FIELDS = [
   "designKind: text when the design is only names, words, initials or numbers; logo for a logo, picture, drawing or any other artwork. Null until you know.",
   "forCompany: true when the order is for a business, team or organization, false when it is personal or a gift, null when you can't tell. Do not ask just to fill this in.",
   "stolePlacements, only when ownItemKind is stole, otherwise null: how many of each go on one stole, counting both sides. text for a single word, name, initials, a year or other short text in one spot (such as Class of 2026); longText for a long phrase or sentence running vertically down the stole (such as First Generation); logo for an embroidered logo, emblem or other artwork. Null until they have said what goes on it, or when you can't tell whether some text is short or a long vertical phrase.",
-  `sashWorn, only when ownItemKind is sash or stole, otherwise null: around-neck when they said it hangs around the neck or down the front like a graduation stole; across-body when they said it goes across the body from one shoulder, or named a kind that is worn that way (such as a pageant, quinceañera or birthday sash); null when they have not said. If they call it a sash and you can't tell how it is worn, ask exactly: "${SASH_QUESTION}"`,
+  `sashWorn, only when ownItemKind is sash or stole, otherwise null: around-neck when they said it hangs around the neck or down the front like a graduation stole; across-body when they said it goes across the body from one shoulder, or named a kind that is worn that way (such as a pageant, quinceañera or birthday sash); null when they have not said. If they call it a sash and you can't tell how it is worn, ask exactly: "${SASH_QUESTION}" Ask it only once: if it is already in the conversation, do not ask it again.`,
   "needsPersonPrice: true when the order mixes different kinds of products (such as shirts and hats), mixes their own items with ones we supply, is for crewneck sweatshirts we supply, or uses a famous brand, team or character's artwork. Otherwise false.",
 ].join(" ");
 
@@ -478,7 +478,8 @@ export async function runIntakeTurn(
   } else if (needsContact) {
     reply = "That's everything I need for the order. Add your contact details below so we can send your quote.";
   }
-  if (askSash) reply = SASH_QUESTION;
+  // The question the first time it is needed, and never again after that.
+  reply = sashReply(sash, reply);
   if (sms) reply = reply.slice(0, 600);
 
   return {
