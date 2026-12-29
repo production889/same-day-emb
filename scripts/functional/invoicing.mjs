@@ -1203,12 +1203,33 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     textsTo(lead).at(-1)?.body,
   );
 
-  // A customer's own sash is $40 flat; a job no rule covers gets no price at all.
+  // A customer's own sash worn across the body is $40 flat; a job no rule covers gets no price at all.
   const sashLead = "+19095550186";
-  standIns.settings.brief = { product: "graduation sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", designSpot: null };
-  await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
+  standIns.settings.brief = { product: "pageant sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: "across-body", designSpot: null };
+  await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 pageant sashes I have", NumMedia: "0" });
   await waitFor(() => textsTo(sashLead).length >= 1);
   check("a customer's own sashes get the flat price by text", textsTo(sashLead)[0]?.body.includes("Starting price: $40 each, so $80 for 2, before tax"), textsTo(sashLead)[0]?.body);
+  // A graduation stole the customer calls a "sash" gets the stole sheet ($25 for a name), never the $40 sash price.
+  const gradSashLead = "+19095550182";
+  standIns.settings.brief = { product: "graduation sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: null, designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 0 } };
+  await incoming({ MessageSid: "SM00000000000000000000000000000284", From: gradSashLead, To: "+18005550100", Body: "Quote for names on 2 graduation sashes I have", NumMedia: "0" });
+  await waitFor(() => textsTo(gradSashLead).length >= 1);
+  check(
+    "a graduation sash gets the stole price by text, not the sash price",
+    textsTo(gradSashLead)[0]?.body.includes("Starting price: $25 each, so $50 for 2, before tax") && !textsTo(gradSashLead)[0]?.body.includes("$40"),
+    textsTo(gradSashLead)[0]?.body,
+  );
+  // A plain "sash" that could be either gets no price and one question about which it is.
+  const unclearLead = "+19095550183";
+  standIns.settings.brief = { product: "sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: null, designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 0 } };
+  await incoming({ MessageSid: "SM00000000000000000000000000000285", From: unclearLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
+  await waitFor(() => textsTo(unclearLead).length >= 1);
+  const unclearQuote = await one("SELECT per_piece_low FROM quotes WHERE customer_phone = $1", [unclearLead]);
+  check(
+    "a sash that could be a stole gets a question and no price by text",
+    textsTo(unclearLead)[0]?.body.includes("graduation stole that hangs around the neck") && !textsTo(unclearLead)[0]?.body.includes("$") && unclearQuote?.per_piece_low === null,
+    textsTo(unclearLead)[0]?.body,
+  );
   // A customer's own stole is priced from the stole sheet: one name ($25) and one logo ($45) is $70 a stole.
   const stoleLead = "+19095550181";
   standIns.settings.brief = { product: "graduation stole", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "stole", designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 1 } };

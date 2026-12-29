@@ -6,6 +6,7 @@ import { PRODUCT_CATEGORIES, type ProductCategory } from "@/config/pricing";
 import { PRODUCTS, PRODUCT_KEYS } from "@/config/products";
 import { readTextUsage } from "@/domain/api-cost";
 import { DESIGN_KINDS, DESIGN_SPOTS, OWN_ITEM_KINDS, businessToday, type DesignKind, type DesignSpot, type OwnItemKind, type StolePlacements } from "@/domain/pricing";
+import { SASH_QUESTION, SASH_WORN, decideSashOrStole, pricedOwnItemKind } from "@/domain/sash-or-stole";
 import { MAX_MOCKUP_ITEMS, type MockupItem } from "@/domain/text-mockups";
 import {
   ARTWORK_STATUSES,
@@ -69,7 +70,11 @@ export interface IntakeTurnResult {
   garmentSource: GarmentSource | null;
   /** Sizes as the customer gave them, for example "10 S, 20 M, 20 L". */
   sizeBreakdown: string | null;
-  /** The next four only choose a price rule. Code in src/domain/pricing.ts does the pricing. */
+  /**
+   * The next four only choose a price rule. Code in src/domain/pricing.ts does the pricing. A sash or stole is
+   * checked against the customer's own words (src/domain/sash-or-stole.ts): ownItemKind is null when it is not
+   * clear which one it is, so it gets no price.
+   */
   ownItemKind: OwnItemKind | null;
   designSpot: DesignSpot | null;
   designKind: DesignKind | null;
@@ -108,11 +113,12 @@ function smsRules(context: IntakeContext): string[] {
 /** How to fill the fields that choose a price rule. The same for the website and texts. */
 const PRICE_RULE_FIELDS = [
   "Fill these from what the customer said; they are for the shop only, so never mention them.",
-  "ownItemKind, only when the customer brings their own items: stole when they call it a stole (such as a graduation stole); sash when they call it a sash; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; jacket for a jacket, coat or vest; other for anything else, including bags, hats, aprons, blankets and jeans.",
+  "ownItemKind, only when the customer brings their own items: stole for a stole, or for a graduation sash worn around the neck; sash for a sash worn across the body (such as a pageant, quinceañera or birthday sash); if they say sash and you can't tell which, use sash; shirt for a t-shirt, polo, long-sleeve or button-up shirt; sweatshirt for a hoodie, crewneck or sweater; jacket for a jacket, coat or vest; other for anything else, including bags, hats, aprons, blankets and jeans.",
   "designSpot: left-chest for one small logo or name on the chest; large-back for one large design on the back; other-single for one design anywhere else, such as the front of a hat; multiple for more than one spot on the same item. Null until they say where it goes.",
   "designKind: text when the design is only names, words, initials or numbers; logo for a logo, picture, drawing or any other artwork. Null until you know.",
   "forCompany: true when the order is for a business, team or organization, false when it is personal or a gift, null when you can't tell. Do not ask just to fill this in.",
   "stolePlacements, only when ownItemKind is stole, otherwise null: how many of each go on one stole, counting both sides. text for a single word, name, initials, a year or other short text in one spot (such as Class of 2026); longText for a long phrase or sentence running vertically down the stole (such as First Generation); logo for an embroidered logo, emblem or other artwork. Null until they have said what goes on it, or when you can't tell whether some text is short or a long vertical phrase.",
+  `sashWorn, only when ownItemKind is sash or stole, otherwise null: around-neck when they said it hangs around the neck or down the front like a graduation stole; across-body when they said it goes across the body from one shoulder, or named a kind that is worn that way (such as a pageant, quinceañera or birthday sash); null when they have not said. If they call it a sash and you can't tell how it is worn, ask exactly: "${SASH_QUESTION}"`,
   "needsPersonPrice: true when the order mixes different kinds of products (such as shirts and hats), mixes their own items with ones we supply, is for crewneck sweatshirts we supply, or uses a famous brand, team or character's artwork. Otherwise false.",
 ].join(" ");
 
@@ -192,6 +198,7 @@ const BRIEF_KEYS = [
   "forCompany",
   "needsPersonPrice",
   "stolePlacements",
+  "sashWorn",
   "mockups",
 ] as const;
 
@@ -236,6 +243,7 @@ const JSON_SCHEMA = {
             { type: "null" },
           ],
         },
+        sashWorn: { anyOf: [{ type: "string", enum: [...SASH_WORN] }, { type: "null" }] },
         mockups: {
           type: "array",
           items: {
@@ -289,6 +297,8 @@ const responseSchema = z.object({
     needsPersonPrice: z.boolean(),
     // Optional, so a reply without it still works: a stole then gets no automatic price.
     stolePlacements: z.object({ text: z.number(), longText: z.number(), logo: z.number() }).nullish(),
+    // Optional, so a reply without it still works: a sash then counts as not clear unless the customer's words say graduation.
+    sashWorn: z.string().nullish(),
     mockups: z.array(z.object({ category: z.string(), color: z.string().nullable(), placement: z.string().nullable(), method: z.string().nullable(), product: z.string().nullable(), changed: z.boolean() })),
   }),
   contact: z.object({
@@ -442,6 +452,15 @@ export async function runIntakeTurn(
   const complete = orderReady && isContactComplete(contact);
   const needsContact = orderReady && !complete;
 
+  // A graduation stole called a "sash" must not get the sash price: decide from the customer's own words.
+  const sash = decideSashOrStole({
+    ownItemKind: oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS),
+    worn: oneOf(parsed.data.brief.sashWorn ?? null, SASH_WORN),
+    customerMessages: history.filter((turn) => turn.role === "user").map((turn) => turn.content),
+    assistantMessages: history.filter((turn) => turn.role === "assistant").map((turn) => turn.content),
+  });
+  const ownItemKind = pricedOwnItemKind(oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS), sash);
+
   let reply = parsed.data.reply.trim();
   // Code-level guard: the model never states a price. Estimates come from the rate card.
   if (PRICE_PATTERN.test(reply)) {
@@ -449,6 +468,8 @@ export async function runIntakeTurn(
       ? "Our team confirms the final price once they review the details."
       : "You'll see a starting estimate on screen once I have the basics, and our team confirms the final price.";
   }
+  // Ask once which it is, unless the order is already done (then the owner prices it).
+  if (sash.kind === "unclear" && sash.ask && !orderReady) reply = SASH_QUESTION;
   if (parsed.data.complete && missing.length > 0) {
     reply = `Almost there. I still need ${missing.join(", ")}.`;
   } else if (needsContact && sms) {
@@ -469,12 +490,12 @@ export async function runIntakeTurn(
     garmentColor: cleanText(parsed.data.brief.garmentColor, 40),
     garmentSource: oneOf(parsed.data.brief.garmentSource, GARMENT_SOURCES),
     sizeBreakdown: cleanText(parsed.data.brief.sizeBreakdown, 200),
-    ownItemKind: oneOf(parsed.data.brief.ownItemKind, OWN_ITEM_KINDS),
+    ownItemKind,
     designSpot: oneOf(parsed.data.brief.designSpot, DESIGN_SPOTS),
     designKind: oneOf(parsed.data.brief.designKind ?? null, DESIGN_KINDS),
     forCompany: parsed.data.brief.forCompany,
     needsPersonPrice: parsed.data.brief.needsPersonPrice,
-    stolePlacements: cleanStolePlacements(parsed.data.brief.stolePlacements ?? null),
+    stolePlacements: ownItemKind === "stole" ? cleanStolePlacements(parsed.data.brief.stolePlacements ?? null) : null,
     mockupItems: parsed.data.brief.mockups.flatMap((item) => {
       const category = oneOf(item.category, PRODUCT_CATEGORIES);
       return category === null ? [] : [{ category, color: cleanText(item.color, 60), placement: cleanText(item.placement, 80), method: oneOf(item.method, DECORATION_METHODS), product: oneOf(item.product, PRODUCT_KEYS), changed: item.changed }];
