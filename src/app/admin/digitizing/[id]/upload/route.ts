@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { MAX_FILES_PER_UPLOAD, checkFile } from "@/domain/files";
+import { MAX_FILES_PER_UPLOAD, MAX_PLAIN_POST_BYTES, checkOrderFile } from "@/domain/artwork-files";
 import { currentUser } from "@/server/auth";
 import { addArtwork, submitVersion, type NewFile } from "@/server/digitizing-db";
 
 export const runtime = "nodejs";
 
-/** All the files in one go. Vercel refuses a request over about 4.5 MB before it gets here. */
-const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-
 /**
  * Files for a digitizing order: artwork from the office, or a finished design. A plain form post that
  * answers with a redirect back to the order. Who may do which is decided in digitizing-db.ts.
+ *
+ * The page sends files in parts through ../uploads instead. This is what it falls back to without
+ * JavaScript, for small files: Vercel refuses a request over about 4.5 MB before it gets here.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
   const user = await currentUser();
@@ -31,16 +31,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const uploads = form.getAll("files").filter((entry): entry is File => typeof entry !== "string" && entry.size > 0);
   if (uploads.length === 0) return back("error=none");
   if (uploads.length > MAX_FILES_PER_UPLOAD) return back("error=too-many");
-  if (uploads.reduce((total, upload) => total + upload.size, 0) > MAX_UPLOAD_BYTES) return back("error=too-big");
+  if (uploads.reduce((total, upload) => total + upload.size, 0) > MAX_PLAIN_POST_BYTES) return back("error=plain-too-big");
+  const design = form.get("purpose") === "design";
   const files: NewFile[] = [];
   for (const upload of uploads) {
     const bytes = new Uint8Array(await upload.arrayBuffer());
-    const checked = checkFile(upload.name, bytes);
+    const checked = checkOrderFile(upload.name, bytes, bytes.byteLength, design ? "design" : "artwork");
     if (typeof checked === "string") return back(`error=${checked === "empty" ? "none" : checked === "size" ? "too-big" : checked}`);
     files.push({ ...checked, bytes });
   }
 
-  const design = form.get("purpose") === "design";
   const note = (form.get("note") ?? "").toString().replace(/\r\n/g, "\n").trim().slice(0, 2000) || null;
   const result = design ? await submitVersion(id.data, files, note) : await addArtwork(id.data, files);
   if (result === "ok") return back(`notice=${design ? "submitted" : "artwork"}`);

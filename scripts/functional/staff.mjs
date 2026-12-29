@@ -12,6 +12,8 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const as = (cookie) => ({
     get: (path) => fetch(`${origin}${path}`, { headers: { cookie }, redirect: "manual" }),
     post: (path, body) => fetch(`${origin}${path}`, { method: "POST", headers: { cookie, origin }, body, redirect: "manual" }),
+    // Any method and headers, for the steps of an upload in parts.
+    send: (method, path, body, headers = {}) => fetch(`${origin}${path}`, { method, headers: { cookie, origin, ...headers }, body, redirect: "manual" }),
   });
   const cookieFrom = (response) => (response.headers.getSetCookie?.() ?? []).map((value) => value.split(";")[0]).join("; ");
   const visitor = as("");
