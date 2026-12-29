@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, ChevronDown, FileText, Plus, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, FileText, Plus, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { formatCents, totals } from "@/domain/invoice";
@@ -15,7 +16,7 @@ import { syncInvoice } from "@/server/invoicing";
 
 import { timestamp } from "../format";
 import { checkEmailAction, createInvoiceAction, removeInvoiceAction, restoreInvoiceAction, setInvoiceListViewAction } from "./actions";
-import { listView } from "./list-view";
+import { LIST_GROUP_LABELS, LIST_GROUPS, STATUS_FILTER_LABELS, STATUS_FILTERS, isFiltered, listView } from "./list-view";
 import { TrashButton } from "./trash-button";
 import { flyButtonClass, flyCardClass } from "./[id]/fly";
 import { SOURCE_LABELS } from "./labels";
@@ -29,6 +30,9 @@ import {
   monthKey,
   monthLabel,
   monthSummaries,
+  groupInvoices,
+  groupLabel,
+  matchesStatus,
   orderDueLabel,
   orderedLabel,
   paymentDueLabel,
@@ -90,13 +94,18 @@ export default async function InvoicesPage({
   };
 
   const query = q?.trim().toLowerCase() ?? "";
-  const shown = query
-    ? invoices.filter((invoice) =>
-        [invoice.number, invoice.customer_name, invoice.customer_company, invoice.customer_email, ...invoice.items.map((item) => item.description)].some(
-          (text) => text?.toLowerCase().includes(query),
-        ),
-      )
-    : invoices.filter((invoice) => invoiceMonth(invoice) === selected);
+  const shown = (
+    query
+      ? invoices.filter((invoice) =>
+          [invoice.number, invoice.customer_name, invoice.customer_company, invoice.customer_email, ...invoice.items.map((item) => item.description)].some(
+            (text) => text?.toLowerCase().includes(query),
+          ),
+        )
+      : invoices.filter((invoice) => invoiceMonth(invoice) === selected)
+  ).filter((invoice) => matchesStatus(listStatus(invoice, now), view.status));
+  const groups = groupInvoices(shown, view.group);
+  const back = { month: query ? "" : selected, q: q ?? "" };
+  const statusWord = view.status === "all" ? "" : `${STATUS_FILTER_LABELS[view.status].toLowerCase()} `;
 
   return (
     <AdminShell active="invoices">
@@ -182,85 +191,104 @@ export default async function InvoicesPage({
 
           <div className="flex justify-end">
             <details className="group relative" open={filters === "open"}>
-              <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-full bg-charcoal px-4 text-sm font-semibold shadow-sm hover:bg-raised [&::-webkit-details-marker]:hidden">
-                <SlidersHorizontal className="size-4" aria-hidden />
-                Filters
-                {!view.reminders || view.details ? <span className="size-2 rounded-full bg-lime" aria-label="(changed)" /> : null}
-                <ChevronDown className="size-4 text-slate transition-transform group-open:rotate-180" aria-hidden />
+              <summary
+                aria-label="Filters"
+                className="relative inline-flex size-10 cursor-pointer list-none items-center justify-center rounded-full bg-charcoal shadow-sm hover:bg-raised [&::-webkit-details-marker]:hidden"
+              >
+                <SlidersHorizontal className="size-[1.125rem]" aria-hidden />
+                {isFiltered(view) ? <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-lime" aria-label="(changed)" /> : null}
               </summary>
-              <div className="absolute top-11 right-0 z-10 flex w-60 flex-col gap-1 rounded-2xl bg-charcoal p-2 shadow-lg" aria-label="List view">
-                <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={query ? "" : selected} q={q ?? ""} />
-                <ViewSwitch setting="details" label="Order & due dates" on={view.details} month={query ? "" : selected} q={q ?? ""} />
+              <div className="absolute top-12 right-0 z-10 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-2xl bg-charcoal p-4 shadow-lg" aria-label="Filters">
+                <div className="flex items-center justify-between">
+                  <p className="text-base font-semibold">Filters</p>
+                  <ListChoice setting="reset" value="" back={back}>
+                    <span className="text-sm font-semibold text-lime hover:underline">Reset</span>
+                  </ListChoice>
+                </div>
+                <ChoiceGroup label="Status" setting="status" options={STATUS_FILTERS} labels={STATUS_FILTER_LABELS} chosen={view.status} back={back} />
+                <ChoiceGroup label="Group by" setting="group" options={LIST_GROUPS} labels={LIST_GROUP_LABELS} chosen={view.group} back={back} />
+                <div className="flex flex-col gap-1 border-t border-line pt-3" aria-label="List view">
+                  <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={back.month} q={back.q} />
+                  <ViewSwitch setting="details" label="Order & due dates" on={view.details} month={back.month} q={back.q} />
+                </div>
               </div>
             </details>
           </div>
 
-          <ul
-            className="flex flex-col rounded-2xl bg-charcoal/80 py-1 shadow-sm"
-            aria-label={query ? "Matching invoices" : `Invoices for ${monthLabel(selected, "long")}`}
-          >
-            {shown.length === 0 ? (
-              <li className="px-5 py-10 text-center text-slate">{query ? "No invoices match." : "No invoices this month."}</li>
-            ) : (
-              shown.map((invoice) => {
-                const status = listStatus(invoice, now);
-                const owed = balanceCents(invoice);
-                const due = view.details ? orderDueLabel(invoice.deadline, now, invoice.status === "void") : null;
-                const payBy = view.details ? paymentDueLabel(invoice, now) : null;
-                return (
-                  <li key={invoice.id} className="flex items-center gap-3 px-3">
-                    <Link href={`/admin/invoices/${invoice.id}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2.5 hover:bg-raised/60">
-                      <span className="flex size-[2.125rem] shrink-0 items-center justify-center rounded-full bg-raised text-slate">
-                        <FileText className="size-4" aria-hidden />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{invoice.customer_name ?? invoice.customer_company ?? "No customer yet"}</span>
-                        <span className="block truncate text-[0.6875rem] text-slate">
-                          INV{invoice.number}
-                          {invoice.status === "draft" ? ` · ${SOURCE_LABELS[invoice.source]}` : ""}
+          {groups.length === 0 ? (
+            <p className="rounded-2xl bg-charcoal/80 px-5 py-10 text-center text-slate shadow-sm">
+              {query ? `No ${statusWord}invoices match.` : `No ${statusWord}invoices this month.`}
+            </p>
+          ) : null}
+          {groups.map((section) => (
+            <section key={section.key} aria-label={groupLabel(section.key, view.group, now)} className="flex flex-col gap-2">
+              <h2 className="flex items-baseline justify-between px-2 text-sm">
+                <span className="font-semibold">{groupLabel(section.key, view.group, now)}</span>
+                <span className="text-slate tabular-nums">
+                  {section.invoices.length} {section.invoices.length === 1 ? "invoice" : "invoices"} · {formatCents(section.totalCents)}
+                </span>
+              </h2>
+              <ul className="flex flex-col rounded-2xl bg-charcoal/80 py-1 shadow-sm">
+                {section.invoices.map((invoice) => {
+                  const status = listStatus(invoice, now);
+                  const owed = balanceCents(invoice);
+                  const due = view.details ? orderDueLabel(invoice.deadline, now, invoice.status === "void") : null;
+                  const payBy = view.details ? paymentDueLabel(invoice, now) : null;
+                  return (
+                    <li key={invoice.id} className="flex items-center gap-3 px-3">
+                      <Link href={`/admin/invoices/${invoice.id}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2.5 hover:bg-raised/60">
+                        <span className="flex size-[2.125rem] shrink-0 items-center justify-center rounded-full bg-raised text-slate">
+                          <FileText className="size-4" aria-hidden />
                         </span>
-                        {view.details ? (
-                          <span className="mt-0.5 flex flex-wrap gap-x-2 text-[0.6875rem] text-slate">
-                            <span>{orderedLabel(invoice.created_at, now)}</span>
-                            {due ? <span className={due.soon ? "font-semibold text-danger" : "font-medium text-foreground"}>{due.text}</span> : <span>No due date</span>}
-                            {payBy ? <span>{payBy}</span> : null}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{invoice.customer_name ?? invoice.customer_company ?? "No customer yet"}</span>
+                          <span className="block truncate text-[0.6875rem] text-slate">
+                            INV{invoice.number}
+                            {invoice.status === "draft" ? ` · ${SOURCE_LABELS[invoice.source]}` : ""}
                           </span>
-                        ) : null}
-                      </span>
-                      <span className="flex shrink-0 flex-col items-end">
-                        <span className="text-sm font-medium tabular-nums">
-                          {invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}
+                          {view.details ? (
+                            <span className="mt-0.5 flex flex-wrap gap-x-2 text-[0.6875rem] text-slate">
+                              <span>{orderedLabel(invoice.created_at, now)}</span>
+                              {due ? <span className={due.soon ? "font-semibold text-danger" : "font-medium text-foreground"}>{due.text}</span> : <span>No due date</span>}
+                              {payBy ? <span>{payBy}</span> : null}
+                            </span>
+                          ) : null}
                         </span>
-                        <span className="flex gap-2 text-[0.6875rem] font-medium">
-                          {invoice.status === "draft" && invoice.needs_review ? <span className="text-notice">Needs review</span> : null}
-                          <span className={LIST_STATUS_CLASSES[status]}>
-                            {LIST_STATUS_LABELS[status]}
-                            {owed > 0 && invoice.totalCents !== null && owed < invoice.totalCents ? ` · ${formatCents(owed)} left` : ""}
+                        <span className="flex shrink-0 flex-col items-end">
+                          <span className="text-sm font-medium tabular-nums">
+                            {invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}
+                          </span>
+                          <span className="flex gap-2 text-[0.6875rem] font-medium">
+                            {invoice.status === "draft" && invoice.needs_review ? <span className="text-notice">Needs review</span> : null}
+                            <span className={LIST_STATUS_CLASSES[status]}>
+                              {LIST_STATUS_LABELS[status]}
+                              {owed > 0 && invoice.totalCents !== null && owed < invoice.totalCents ? ` · ${formatCents(owed)} left` : ""}
+                            </span>
                           </span>
                         </span>
-                      </span>
-                    </Link>
-                    {view.reminders && invoice.status === "open" ? (
-                      <Link
-                        href={`/admin/invoices/${invoice.id}/remind`}
-                        className="hidden h-7 shrink-0 items-center rounded-full border border-line-strong px-3 text-xs font-medium hover:border-lime hover:text-lime sm:inline-flex"
-                      >
-                        Text reminder
                       </Link>
-                    ) : null}
-                    <TrashButton
-                      id={invoice.id}
-                      label={`invoice INV${invoice.number}`}
-                      question={deleteQuestion(invoice)}
-                      month={query ? "" : selected}
-                      q={q ?? ""}
-                      action={removeInvoiceAction}
-                    />
-                  </li>
-                );
-              })
-            )}
-          </ul>
+                      {view.reminders && invoice.status === "open" ? (
+                        <Link
+                          href={`/admin/invoices/${invoice.id}/remind`}
+                          className="hidden h-7 shrink-0 items-center rounded-full border border-line-strong px-3 text-xs font-medium hover:border-lime hover:text-lime sm:inline-flex"
+                        >
+                          Text reminder
+                        </Link>
+                      ) : null}
+                      <TrashButton
+                        id={invoice.id}
+                        label={`invoice INV${invoice.number}`}
+                        question={deleteQuestion(invoice)}
+                        month={query ? "" : selected}
+                        q={q ?? ""}
+                        action={removeInvoiceAction}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
 
           <p className="text-center">
             <Link href="/admin/invoices?deleted=1" className="inline-flex items-center gap-1.5 text-sm text-slate hover:text-lime hover:underline">
@@ -303,6 +331,44 @@ export default async function InvoicesPage({
         </div>
       </div>
     </AdminShell>
+  );
+}
+
+/** A small form that remembers one Filters choice and comes back with the drop-down open. Works without JavaScript. */
+function ListChoice({ setting, value, back, pressed, className = "", children }: { setting: "status" | "group" | "reset"; value: string; back: { month: string; q: string }; pressed?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <form action={setInvoiceListViewAction} className="contents">
+      <input type="hidden" name="setting" value={setting} />
+      <input type="hidden" name="value" value={value} />
+      <input type="hidden" name="month" value={back.month} />
+      <input type="hidden" name="q" value={back.q} />
+      <button type="submit" aria-pressed={pressed} className={className}>
+        {children}
+      </button>
+    </form>
+  );
+}
+
+/** A row of choices, one picked, such as Status: All / Paid / Unpaid / Overdue. */
+function ChoiceGroup<T extends string>({ label, setting, options, labels, chosen, back }: { label: string; setting: "status" | "group"; options: readonly T[]; labels: Record<T, string>; chosen: T; back: { month: string; q: string } }) {
+  return (
+    <div role="group" aria-label={label}>
+      <p className="mb-2 text-xs font-semibold tracking-wide text-slate uppercase">{label}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((option) => (
+          <ListChoice
+            key={option}
+            setting={setting}
+            value={option}
+            back={back}
+            pressed={option === chosen}
+            className={`h-8 rounded-full border px-3.5 text-sm font-medium ${option === chosen ? "border-lime bg-lime text-white" : "border-line-strong hover:border-lime hover:text-lime"}`}
+          >
+            {labels[option]}
+          </ListChoice>
+        ))}
+      </div>
+    </div>
   );
 }
 

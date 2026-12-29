@@ -189,3 +189,57 @@ export function paymentDueLabel(invoice: Pick<ListedInvoice, "status" | "finaliz
   const due = new Date(new Date(invoice.finalized_at).getTime() + invoice.due_days * DAY_MS);
   return `Payment due ${shortDay(shopDay(due), now)}`;
 }
+
+/** Which invoices a Status filter keeps. Unpaid includes overdue ones; drafts and void ones show only under All. */
+export function matchesStatus(status: ListStatus, filter: "all" | "paid" | "unpaid" | "overdue"): boolean {
+  if (filter === "all") return true;
+  if (filter === "unpaid") return status === "unpaid" || status === "overdue";
+  return status === filter;
+}
+
+/** The shop's calendar day an invoice is dated: finalized, or made for a draft. */
+export function invoiceDay(invoice: Pick<ListedInvoice, "created_at" | "finalized_at">): string {
+  return shopDay(new Date(invoice.finalized_at ?? invoice.created_at));
+}
+
+/** The day, the week (keyed by its Sunday) or the month an invoice falls in. */
+export function groupKey(invoice: Pick<ListedInvoice, "created_at" | "finalized_at">, group: "daily" | "weekly" | "monthly"): string {
+  if (group === "monthly") return invoiceMonth(invoice);
+  const day = invoiceDay(invoice);
+  if (group === "daily") return day;
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - date.getUTCDay());
+  return date.toISOString().slice(0, 10);
+}
+
+/** "Tue, Dec 29", "Dec 27 – Jan 2" or "December 2026", for a group's heading. */
+export function groupLabel(key: string, group: "daily" | "weekly" | "monthly", now: Date): string {
+  if (group === "monthly") return monthLabel(key, "long");
+  if (group === "daily") {
+    const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(new Date(`${key}T12:00:00Z`));
+    return `${weekday}, ${shortDay(key, now)}`;
+  }
+  const end = new Date(`${key}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 6);
+  return `${shortDay(key, now)} – ${shortDay(end.toISOString().slice(0, 10), now)}`;
+}
+
+/** Invoices in groups, newest group first. Within a group they keep the order they came in. */
+export function groupInvoices<T extends Pick<ListedInvoice, "created_at" | "finalized_at" | "status" | "totalCents">>(
+  invoices: T[],
+  group: "daily" | "weekly" | "monthly",
+): Array<{ key: string; invoices: T[]; totalCents: number }> {
+  const groups = new Map<string, T[]>();
+  for (const invoice of invoices) {
+    const key = groupKey(invoice, group);
+    groups.set(key, [...(groups.get(key) ?? []), invoice]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0))
+    .map(([key, members]) => ({
+      key,
+      invoices: members,
+      // Void invoices count for nothing, as in the month totals.
+      totalCents: members.reduce((sum, invoice) => sum + (invoice.status === "void" ? 0 : (invoice.totalCents ?? 0)), 0),
+    }));
+}
