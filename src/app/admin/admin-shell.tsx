@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeDollarSign, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
+import { BadgeDollarSign, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageCircle, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -8,13 +8,14 @@ import { currentUser, type CurrentUser } from "@/server/auth";
 import { countDigitizing } from "@/server/digitizing-db";
 import { countQuotesByStatus } from "@/server/db";
 import { countUnansweredTexts } from "@/server/sms-db";
+import { listThreads } from "@/server/team-messages";
 import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review" | "eos";
+export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "messages" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review" | "eos";
 
 interface NavItem {
   section: AdminSection;
@@ -34,10 +35,15 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     return [{ section: "digitizing", href: "/admin/digitizing", label: "Digitizing", icon: PenTool, count: await countDigitizing(user), countLabel: "to do" }];
   }
   if (user.role === "marketing") return [MARKETING];
-  const waiting = (await taggedConversations(personKey(user))).length;
+  const [waiting, unreadThreads] = await Promise.all([
+    taggedConversations(personKey(user)).then((rows) => rows.length),
+    listThreads(personKey(user)).then((rows) => rows.filter((row) => row.unread > 0).length),
+  ]);
+  const messages: NavItem = { section: "messages", href: "/admin/messages", label: "Messages", icon: MessageCircle, count: unreadThreads, countLabel: "with new messages" };
   if (user.role === "production") {
     return [
       { section: "inbox", href: "/admin/inbox", label: "For you", icon: Inbox, count: waiting, countLabel: "conversations waiting" },
+      messages,
       { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     ];
   }
@@ -52,6 +58,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },
+    messages,
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
     { section: "pricing", href: "/admin/pricing", label: "Pricing", icon: Tags, count: null },
   ];
