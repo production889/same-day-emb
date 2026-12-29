@@ -348,3 +348,11 @@ html:has(.landing) {
 .invoice-fly input[type="date"] {
   color-scheme: light;
 }
+
+/* An invoice sheet's colors before its page sets them (src/components/invoice/invoice-document-view.tsx). */
+:where([data-invoice-sheet]) {
+  --inv-accent: #daf762;
+  --inv-accent-end: #daf762;
+  --inv-on: #0d1117;
+  --inv-label: #5b6576;
+}

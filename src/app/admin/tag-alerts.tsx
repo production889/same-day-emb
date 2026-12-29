@@ -40,6 +40,8 @@ export function TagAlerts() {
   // On phones the Texts page puts the reply box at the bottom right, where the bell would cover it.
   const onTexts = path.startsWith("/admin/texts");
   const onMessages = path.startsWith("/admin/messages");
+  // An invoice and the Customize screen keep their buttons in a bar along the bottom: sit above it.
+  const overBottomBar = /^\/admin\/invoices\/[^/]+$/.test(path);
   const [alerts, setAlerts] = useState<Alerts | null>(null);
   const [sound, setSound] = useState<"off" | "waiting" | "on">("off");
   const audio = useRef<AudioContext | null>(null);
@@ -118,7 +120,7 @@ export function TagAlerts() {
   const message = onMessages ? null : alerts.messages.newest;
   const messageCount = alerts.messages.unread;
   return (
-    <aside aria-label="Tags" className="fixed right-4 bottom-4 z-40 flex max-w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2 print:hidden">
+    <aside aria-label="Tags" className={`fixed right-4 ${overBottomBar ? "bottom-52 sm:bottom-56" : "bottom-4"} z-40 flex max-w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2 print:hidden`}>
       <div role="status">
         {newest ? (
           <Link href={`/admin/inbox?phone=${encodeURIComponent(newest.phone)}`} onClick={() => setAlerts({ ...alerts, unread: 0, newest: null })} className="block rounded-2xl border border-lime bg-raised p-4 text-sm shadow-lg hover:bg-charcoal">

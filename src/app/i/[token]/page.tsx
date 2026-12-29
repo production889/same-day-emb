@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
 
@@ -6,6 +7,7 @@ import { InvoiceDocumentView } from "@/components/invoice/invoice-document-view"
 import { formatCents } from "@/domain/invoice";
 import { invoiceDocument } from "@/domain/invoice-document";
 import { getInvoiceByToken } from "@/server/invoice-db";
+import { getInvoiceSettings, invoiceLogoUrl } from "@/server/invoice-settings";
 import { syncInvoice } from "@/server/invoicing";
 import { flyButtonClass } from "@/app/admin/invoices/[id]/fly";
 
@@ -23,6 +25,7 @@ export default async function CustomerInvoicePage({ params }: { params: Promise<
   const invoice = await syncInvoice(found);
   const document = invoiceDocument(invoice);
   const payUrl = invoice.status === "open" ? invoice.stripe_url : null;
+  const [settings, nonce] = await Promise.all([getInvoiceSettings(), headers().then((list) => list.get("x-nonce") ?? "")]);
 
   return (
     <div className="invoice-fly min-h-dvh">
@@ -39,7 +42,7 @@ export default async function CustomerInvoicePage({ params }: { params: Promise<
           </a>
         </div>
 
-        <InvoiceDocumentView document={document} payUrl={payUrl} />
+        <InvoiceDocumentView document={document} payUrl={payUrl} look={settings.look} logoUrl={invoiceLogoUrl(settings)} nonce={nonce} />
 
         {payUrl ? (
           <a href={payUrl} className={`${flyButtonClass} h-12`}>

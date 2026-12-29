@@ -58,7 +58,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const invoiceIdFrom = (location) => location?.match(/\/admin\/invoices\/([0-9a-f-]{36})/)?.[1] ?? null;
 
   // This is the throwaway test database, and the stand-ins start empty each run, so invoicing starts empty too.
-  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media; DELETE FROM sms_agent_sessions");
+  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media; DELETE FROM sms_agent_sessions; DELETE FROM invoice_settings");
 
   // --- Sign in -------------------------------------------------------------------------------
   check("the invoices page requires sign-in", (await get("/admin/invoices")).status !== 200);
@@ -276,6 +276,48 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("the customer's link has the PDF too", customerPdf?.status === 200 && customerPdf.headers.get("content-type") === "application/pdf");
   check("a made-up link finds nothing", (await fetch(`${origin}/i/${"0".repeat(64)}`)).status === 404 && (await fetch(`${origin}/i/${"0".repeat(64)}/pdf`)).status === 404);
   check("a draft never gets a customer link", (await one("SELECT public_token FROM invoices WHERE id = $1", [draftId])).public_token === null);
+
+  // --- Customize: how every invoice looks, and Invoice Details ---------------------------------------
+  const walkInTotal = (await one("SELECT total_cents FROM invoices WHERE id = $1", [walkInId])).total_cents;
+  const customizePath = `/admin/invoices/customize?invoice=${walkInId}`;
+  check("the Customize screen opens on the invoice", (await page(customizePath)).includes("Customize") && (await page(customizePath)).includes("BALANCE DUE"));
+  const looked = await submit(customizePath, 'name="gradient"', { title: "Functional Shop | Test", color: "#DC2626", gradient: "on", terms: "Pay within 7 days.", fontSize: "l" });
+  const savedLook = (await one("SELECT look FROM invoice_settings"))?.look ?? {};
+  check(
+    "Customize saves the look",
+    looked.location?.includes("result=saved") && savedLook.title === "Functional Shop | Test" && savedLook.color === "#dc2626" && savedLook.gradient === true && savedLook.fontSize === "l",
+    JSON.stringify(savedLook),
+  );
+  await submit(customizePath, 'name="gradient"', { color: "red", fontSize: "huge" });
+  const keptLook = (await one("SELECT look FROM invoice_settings")).look;
+  check("a color or size that isn't one of the options is not saved", keptLook.color === "#dc2626" && keptLook.fontSize === "l");
+  const styledPage = await page(walkInPath);
+  check("the invoice is drawn in the saved look", styledPage.includes("Functional Shop | Test") && styledPage.includes("--inv-accent:#dc2626") && styledPage.includes("Pay within 7 days."));
+  const styledCustomer = linkToken ? await (await fetch(`${origin}/i/${linkToken}`)).text() : "";
+  check("the customer's copy is drawn in the saved look too", styledCustomer.includes("Functional Shop | Test") && styledCustomer.includes("Pay within 7 days."));
+  check("the PDF still downloads in the new look", (await get(`/admin/invoices/${walkInId}/pdf`)).status === 200);
+
+  const customizePage = await page(customizePath);
+  const logoFields = formOn(customizePage, 'id="logo-form"');
+  const uploadLogo = async (bytes, name) => {
+    const fields = formOn(customizePage, 'id="logo-form"');
+    fields.set("logo", new Blob([bytes]), name);
+    return (await post(customizePath, fields)).headers.get("location") ?? "";
+  };
+  check("the logo upload form is on the Customize screen", logoFields !== null);
+  check("a logo that isn't a PNG or JPEG is refused", (await uploadLogo(Buffer.from("<svg onload=alert(1)>"), "logo.png")).includes("result=logo-type") && (await one("SELECT logo FROM invoice_settings")).logo === null);
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf000000030101005a4d0d0a0000000049454e44ae426082", "hex");
+  check("a PNG logo is saved", (await uploadLogo(png, "logo.png")).includes("result=logo-saved"));
+  const logoResponse = await fetch(`${origin}/invoice-logo`);
+  check("the logo is served as a PNG", logoResponse.status === 200 && logoResponse.headers.get("content-type") === "image/png");
+  check("the invoice shows the uploaded logo, and its PDF still downloads", (await page(walkInPath)).includes("/invoice-logo?v=") && (await get(`/admin/invoices/${walkInId}/pdf`)).status === 200);
+
+  const detailed = await submit(walkInPath, "Save details", { headline: "Spring uniforms", poNumber: "PO-7781" });
+  const detailedPage = await page(walkInPath);
+  check(
+    "Invoice Details saves a headline and PO number on a finished invoice, and no amount changes",
+    detailed.location?.includes("notice=details-saved") && detailedPage.includes("Spring uniforms") && detailedPage.includes("PO-7781") && (await one("SELECT total_cents FROM invoices WHERE id = $1", [walkInId])).total_cents === walkInTotal,
+  );
 
   // --- 2. Approved quote to invoice ----------------------------------------------------------
   const quoteId = randomUUID();

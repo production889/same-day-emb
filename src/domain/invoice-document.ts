@@ -22,6 +22,9 @@ export interface InvoiceDocument {
   /** "Paid in full" or "Deposit", when staff chose one. */
   terms: string | null;
   notes: string | null;
+  /** Invoice Details: printed under the title, and with the number. */
+  headline: string | null;
+  poNumber: string | null;
 }
 
 export interface DocumentRow {
@@ -49,6 +52,8 @@ export interface DocumentSource {
   amount_paid_cents: number | null;
   payment_terms: PaymentTerms | null;
   notes: string | null;
+  headline?: string | null;
+  po_number?: string | null;
   customer_name: string | null;
   customer_company: string | null;
   customer_email: string | null;
@@ -126,5 +131,7 @@ export function invoiceDocument(source: DocumentSource): InvoiceDocument {
     balanceCents: source.status === "paid" || source.status === "void" ? 0 : Math.max(0, totalCents - paidCents),
     terms: source.payment_terms ? PAYMENT_TERMS_LABELS[source.payment_terms] : null,
     notes: source.notes?.trim() || null,
+    headline: source.headline?.trim() || null,
+    poNumber: source.po_number?.trim() || null,
   };
 }
