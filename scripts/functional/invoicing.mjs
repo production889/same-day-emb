@@ -789,6 +789,27 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     String(restored.location),
   );
 
+  // --- Invoices list switches: Text reminders and Details ------------------------------------------
+  const dueSoon = await newFinalized("Jose Due", "14");
+  const tomorrow = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(Date.now() + 86400000));
+  await database.query("UPDATE invoices SET deadline = $2 WHERE id = $1", [dueSoon, tomorrow]);
+  const compact = await page("/admin/invoices");
+  check("by default the list shows Text reminder buttons and no details", compact.includes("Text reminder") && compact.includes('role="switch"') && !compact.includes("Ordered "));
+  const switchCookie = async (setting, value) => {
+    const fields = formOn(compact, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  };
+  const detailsOn = await switchCookie("details", "on");
+  const remindersOff = await switchCookie("reminders", "off");
+  const switched = await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${detailsOn}; ${remindersOff}` } })).text();
+  check(
+    "Details shows when each order was taken and is due, and Text reminders can be hidden",
+    detailsOn.startsWith("invoice_list_details=on") && remindersOff.startsWith("invoice_list_reminders=off") && switched.includes("Ordered ") && switched.includes("Due tomorrow") && switched.includes("Payment due") && !switched.includes(">Text reminder<"),
+    `${detailsOn} ${remindersOff}`,
+  );
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;

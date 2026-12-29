@@ -134,3 +134,58 @@ export function shortMoney(cents: number): string {
   if (Math.abs(dollars) >= 1000) return `$${(dollars / 1000).toFixed(dollars >= 100000 ? 0 : 1).replace(/\.0$/, "")}K`;
   return `$${Math.round(dollars)}`;
 }
+
+const SHOP_ZONE = "America/Los_Angeles";
+
+/** The shop's calendar day for a moment, as "2026-12-29". */
+function shopDay(at: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: SHOP_ZONE }).format(at);
+}
+
+/** "Dec 29", or "Dec 29, 2027" when it is not this year. */
+function shortDay(day: string, now: Date): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  const sameYear = day.slice(0, 4) === shopDay(now).slice(0, 4);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" }).format(date);
+}
+
+/** Whole days from the shop's today to `day` (negative when it has passed). */
+function daysFromToday(day: string, now: Date): number {
+  return Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${shopDay(now)}T00:00:00Z`)) / DAY_MS);
+}
+
+/** "today", "tomorrow", "yesterday", or "in 3 days" / "5 days ago". */
+function relativeDay(days: number): string {
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  return days > 0 ? `in ${days} days` : `${-days} days ago`;
+}
+
+/** The day the order was taken: when the invoice was started, in the shop's time zone. */
+export function orderedLabel(createdAt: string, now: Date): string {
+  const at = new Date(createdAt);
+  return Number.isNaN(at.getTime()) ? "" : `Ordered ${shortDay(shopDay(at), now)}`;
+}
+
+/**
+ * When the order is due (the invoice's "needed by" date). A picked date reads "Due tomorrow, Dec 30";
+ * text from an email is shown as written. `soon` marks today, tomorrow and past due dates of an order
+ * not yet done, for highlighting.
+ */
+export function orderDueLabel(deadline: string | null, now: Date, done: boolean): { text: string; soon: boolean } | null {
+  if (!deadline?.trim()) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline) || Number.isNaN(Date.parse(`${deadline}T00:00:00Z`))) return { text: `Due ${deadline.trim()}`, soon: false };
+  const days = daysFromToday(deadline, now);
+  const when = shortDay(deadline, now);
+  const text = Math.abs(days) <= 1 ? `Due ${relativeDay(days)}, ${when}` : days < 0 ? `Was due ${when}` : `Due ${when}`;
+  return { text, soon: !done && days <= 1 };
+}
+
+/** When payment is due on a finalized, unpaid invoice: "Payment due Jan 4", or null. */
+export function paymentDueLabel(invoice: Pick<ListedInvoice, "status" | "finalized_at" | "due_days">, now: Date): string | null {
+  if (invoice.status !== "open" || invoice.finalized_at === null) return null;
+  if (invoice.due_days === null) return "Payment due on receipt";
+  const due = new Date(new Date(invoice.finalized_at).getTime() + invoice.due_days * DAY_MS);
+  return `Payment due ${shortDay(shopDay(due), now)}`;
+}
