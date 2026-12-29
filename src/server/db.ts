@@ -275,6 +275,11 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
 -- Invoice Fly's Invoice Details: a headline printed under the title, and the customer's PO number.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS headline TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS po_number TEXT;
+-- Edit on a finalized, unpaid invoice makes a revision: a draft copy pointing at the original. Stripe
+-- can't change a finalized invoice's lines, so finalizing the revision voids the original in Stripe and
+-- makes a new Stripe invoice; the customer's link moves to the revision. One revision draft at a time.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revises_id UUID REFERENCES invoices (id);
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_revision_draft ON invoices (revises_id) WHERE revises_id IS NOT NULL AND status = 'draft';
 -- How every invoice looks (the Customize screen): one row. look holds the business details, terms,
 -- color, sizes and spacing (src/domain/invoice-look.ts); the logo is stored as bytes, PNG or JPEG.
 CREATE TABLE IF NOT EXISTS invoice_settings (
@@ -431,7 +436,10 @@ CREATE TABLE IF NOT EXISTS sms_opt_outs (
   opted_out_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- One live invoice per approved quote, so a double click cannot make two.
-CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote ON invoices (quote_id) WHERE quote_id IS NOT NULL AND status <> 'void';
+-- One live invoice per quote. A revision draft is left out: it only goes live once the original is void.
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote_v2 ON invoices (quote_id)
+  WHERE quote_id IS NOT NULL AND status <> 'void' AND NOT (status = 'draft' AND revises_id IS NOT NULL);
+DROP INDEX IF EXISTS invoices_one_per_quote;
 CREATE INDEX IF NOT EXISTS invoices_updated ON invoices (updated_at DESC);
 -- Every email the intake has handled. The message id is the key, so a replay is ignored. The row
 -- outlives a deleted draft (invoice_id goes null) so the same email cannot bring the draft back.

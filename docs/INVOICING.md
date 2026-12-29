@@ -40,9 +40,19 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
    The screen is laid out like Invoice Fly's: the invoice fills the page (zoom and full screen), and a
    bar along the bottom holds the total, the status, **Send invoice** (link, email, text), **Edit**
    (Invoice Details), **Unpaid** (record a payment) and **More** (PDF, print, slips, void).
-   **Invoice Details** sets a custom headline and a PO number (`headline`, `po_number`). They are only
-   printed on the invoice, never sent to Stripe, so a finished invoice can change them; its items and
-   amounts cannot.
+   **Invoice Details** sets a custom headline and a PO number (`headline`, `po_number`), printed on the
+   invoice only and never sent to Stripe.
+   **Edit** on a finalized, unpaid invoice opens a **revision** in the full editor: a draft copy
+   (`revises_id` = the original) of its customer, lines, tax, notes and details. Stripe can't change a
+   finalized invoice's lines, so nothing changes for the customer while the revision is a draft, and the
+   original stays payable. **Finalize revision** first asks Stripe about the original: if the customer
+   already paid it, the revision stops (`original-paid`) and nothing is voided. Otherwise the original is
+   voided in Stripe, a new Stripe invoice is made from the revision (new Stripe number and pay page,
+   `metadata[sde_revises_invoice_id]`), and the customer's link (`public_token`) moves to it, so
+   `/i/<token>` opens the revised invoice. The original is kept as Void, "Replaced by" the revision.
+   Voiding comes first so the customer never has two payable invoices for one order. Deleting a revision
+   draft leaves the original as it was. A paid invoice can't be revised: Edit then only changes the
+   headline and PO number; a wrong amount is refunded or charged in Stripe.
    **Customize** (`/admin/invoices/customize`) sets how every invoice looks, the page and the PDF alike:
    the logo (PNG or JPEG up to 1 MB, checked by its bytes, served at `/invoice-logo`) and its size, the
    color (solid or gradient), the business details printed at the top, the terms and conditions printed

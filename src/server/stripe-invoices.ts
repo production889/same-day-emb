@@ -190,6 +190,8 @@ export async function createStripeDraft(invoice: InvoiceRow, stripeCustomerId: s
     discounts: "",
   });
   if (invoice.notes) body.set("description", invoice.notes.slice(0, 500));
+  // A revision says, in Stripe too, which of our invoices it replaces (that one is voided in Stripe).
+  if (invoice.revises_id) body.set("metadata[sde_revises_invoice_id]", invoice.revises_id);
   return toInvoice(await call<RawInvoice>("POST", "/invoices", body, `sde-invoice-${invoice.id}-${hash}`));
 }
 

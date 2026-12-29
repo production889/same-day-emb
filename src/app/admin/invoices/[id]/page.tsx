@@ -26,7 +26,17 @@ import { InvoiceDocumentView } from "@/components/invoice/invoice-document-view"
 import { invoiceDocument } from "@/domain/invoice-document";
 import { customerInvoiceUrl } from "@/server/site-url";
 import { getInvoiceSettings, invoiceLogoUrl } from "@/server/invoice-settings";
-import { getInvoice, invoiceLinkToken, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
+import {
+  getInvoice,
+  invoiceLinkToken,
+  listApprovedQuotesForEmail,
+  listCustomers,
+  listEmailsForInvoice,
+  replacementOf,
+  revisionDraftOf,
+  toDraft,
+  type InvoiceRow,
+} from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { isWebhookConfigured } from "@/server/stripe-invoices";
@@ -39,6 +49,7 @@ import { FilesSection } from "../../attachments/files-section";
 import { addressLines } from "@/domain/address";
 import {
   deleteInvoiceAction,
+  reviseInvoiceAction,
   finalizeInvoiceAction,
   markReviewedAction,
   recordPaymentAction,
@@ -76,6 +87,9 @@ const ERRORS: Record<string, string> = {
   "stripe-failed": "Stripe did not accept that. Nothing was sent to the customer. Try again in a minute.",
   "total-mismatch": "Stripe's total did not match this invoice's total, so it was not finalized. Nothing was sent. Try once more. If it happens again, tell whoever looks after the site.",
   "quote-not-approved": "The linked quote is no longer approved and unpaid, so this invoice can't be finalized.",
+  "original-paid": "The customer already paid the invoice this revises, so the revision was not finalized and nothing changed. Delete this draft. If the amount was wrong, refund or charge the difference in Stripe.",
+  "original-not-void": "Stripe did not void the invoice this revises, so the revision was not finalized and the customer can still pay the original. Try again in a minute.",
+  "not-revisable": "Only a finalized invoice that is not paid yet can be edited. A paid or voided invoice stays as it is.",
   "not-open": "Only a finalized invoice can be emailed, and only an unpaid one can be voided or marked paid.",
   "no-email": "Type the customer's email address, then send.",
   "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Download PDF instead.",
@@ -95,6 +109,8 @@ const NOTICES: Record<string, string> = {
   sent: "Invoice emailed to the customer.",
   voided: "Invoice voided.",
   "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
+  revising: "Editing a revision. The customer still sees and can pay the original until you finalize this.",
+  "revision-discarded": "Revision deleted. This invoice did not change.",
   "details-saved": "Invoice details saved.",
 };
 
@@ -154,6 +170,13 @@ export default async function InvoicePage({
     invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
+  // Edit on a finalized, unpaid invoice opens a revision; these link the two.
+  const [revisionDraftId, replacement, original] = await Promise.all([
+    invoice.status === "open" ? revisionDraftOf(invoice.id) : Promise.resolve(null),
+    invoice.status === "void" ? replacementOf(invoice.id) : Promise.resolve(null),
+    invoice.revises_id ? getInvoice(invoice.revises_id) : Promise.resolve(null),
+  ]);
+  const originalNumber = original ? (original.stripe_number ?? original.number) : null;
   // A finished invoice opens on the customer's copy: the invoice as the PDF shows it, and its link.
   const sheet = isDraft ? null : invoiceDocument(invoice);
   const linkToken = invoice.status === "open" || invoice.status === "paid" ? await invoiceLinkToken(invoice.id) : null;
@@ -203,6 +226,35 @@ export default async function InvoicePage({
           {text && TEXT_NOTICES[text] ? (
             <p role="status" className={`rounded-xl px-4 py-3 font-semibold ${text === "sent" ? "bg-lime/10 text-lime" : "bg-notice/10 text-notice"}`}>
               {TEXT_NOTICES[text]}
+            </p>
+          ) : null}
+          {isDraft && original ? (
+            <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">
+              Revising invoice{" "}
+              <Link href={`/admin/invoices/${original.id}`} className="underline">
+                {originalNumber}
+              </Link>
+              . Change anything below, then finalize. Finalizing voids {originalNumber} in Stripe and makes this the customer&apos;s invoice, with a
+              new Stripe number and pay page; the customer&apos;s link keeps working and opens this one. Until then, {originalNumber} stays as it is and can
+              still be paid. Delete this draft to drop the changes.
+            </p>
+          ) : null}
+          {revisionDraftId ? (
+            <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">
+              A revision of this invoice is being edited.{" "}
+              <Link href={`/admin/invoices/${revisionDraftId}`} className="underline">
+                Open the revision
+              </Link>
+              . This invoice stays payable until the revision is finalized.
+            </p>
+          ) : null}
+          {replacement ? (
+            <p role="status" className="rounded-xl bg-raised px-4 py-3 font-semibold">
+              Replaced by the revised invoice{" "}
+              <Link href={`/admin/invoices/${replacement.id}`} className="text-lime underline">
+                {replacement.number}
+              </Link>
+              . This one is void in Stripe and can no longer be paid.
             </p>
           ) : null}
           {invoice.email_after_finalize_at ? (
@@ -548,7 +600,7 @@ export default async function InvoicePage({
                 <form action={finalizeInvoiceAction} className="mt-5">
                   <input type="hidden" name="id" value={invoice.id} />
                   <Button type="submit" size="md" disabled={!canFinalize(draft) || !stripeOn}>
-                    Finalize and get payment link
+                    {originalNumber ? `Finalize revision and void ${originalNumber}` : "Finalize and get payment link"}
                   </Button>
                   <p className="mt-2 text-sm text-slate">
                     {stripeOn
@@ -710,10 +762,29 @@ export default async function InvoicePage({
                     </button>
                   ) : null}
                   <div className="grid grid-cols-3 divide-x divide-line text-sm">
-                    <button type="button" popoverTarget="details-sheet" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
-                      <Pencil className="size-4" aria-hidden />
-                      Edit
-                    </button>
+                    {invoice.status === "open" ? (
+                      revisionDraftId ? (
+                        <Link href={`/admin/invoices/${revisionDraftId}`} className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                          <Pencil className="size-4" aria-hidden />
+                          Edit
+                        </Link>
+                      ) : (
+                        <form action={reviseInvoiceAction} className="contents">
+                          <input type="hidden" name="id" value={invoice.id} />
+                          <button type="submit" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                            <Pencil className="size-4" aria-hidden />
+                            Edit
+                          </button>
+                        </form>
+                      )
+                    ) : invoice.status === "paid" ? (
+                      <button type="button" popoverTarget="details-sheet" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                        <Pencil className="size-4" aria-hidden />
+                        Edit
+                      </button>
+                    ) : (
+                      <span className="flex h-10 items-center justify-center gap-1.5 text-slate">Void</span>
+                    )}
                     {invoice.status === "open" ? (
                       <button type="button" popoverTarget="paid-sheet" className="flex h-10 items-center justify-center gap-2 hover:bg-raised">
                         <span className="h-4 w-7 rounded-full bg-line-strong p-0.5" aria-hidden>
@@ -772,9 +843,11 @@ export default async function InvoicePage({
                 ) : null}
               </div>
 
-              <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
-                <DetailsForm invoice={invoice} heading="details-sheet-heading" />
-              </section>
+              {invoice.status === "paid" ? (
+                <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
+                  <DetailsForm invoice={invoice} heading="details-sheet-heading" />
+                </section>
+              ) : null}
 
               {invoice.status === "open" ? (
                 <>
@@ -913,7 +986,7 @@ function DetailsForm({ invoice, heading }: { invoice: InvoiceRow; heading: strin
       <DetailsFields
         invoice={invoice}
         heading={heading}
-        note="Printed on the invoice only. The items and amounts can't change once an invoice is finalized: void it and make a new one instead."
+        note="This invoice is paid, so Stripe keeps its items and amounts as they are. The headline and PO number are printed on our copy only and can still change. To correct an amount, refund or charge the difference in Stripe."
       />
       <button type="submit" className={`${flyButtonClass} mt-4 h-10`}>
         Save details
