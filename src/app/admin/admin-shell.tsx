@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeDollarSign, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageCircle, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
+import { BadgeDollarSign, Boxes, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageCircle, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "messages" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review" | "eos";
+export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "messages" | "invoices" | "customers" | "texts" | "blanks" | "inventory" | "pricing" | "spend" | "staff" | "review" | "eos";
 
 interface NavItem {
   section: AdminSection;
@@ -60,6 +60,7 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },
     messages,
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
+    { section: "inventory", href: "/admin/inventory", label: "Inventory", icon: Boxes, count: null },
     { section: "pricing", href: "/admin/pricing", label: "Pricing", icon: Tags, count: null },
   ];
   if (user.role === "owner") {

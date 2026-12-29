@@ -663,6 +663,40 @@ CREATE TABLE IF NOT EXISTS eos_seats (
   parent_id UUID REFERENCES eos_seats (id) ON DELETE SET NULL,
   position INTEGER NOT NULL DEFAULT 0
 );
+-- In-house inventory (inventory-db.ts): what is on the shop's own shelves, counted by hand. Supplier stock
+-- (S&S) is never stored here. One row is one style, color and size in one place, like a line of the paper
+-- count sheet. Rows are never deleted: removed_at hides one, and inventory_changes keeps every count.
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id UUID PRIMARY KEY,
+  category TEXT NOT NULL,
+  style TEXT,
+  brand TEXT,
+  color TEXT NOT NULL,
+  size TEXT NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty >= 0),
+  condition TEXT NOT NULL DEFAULT 'new' CHECK (condition IN ('new', 'washed', 'damaged')),
+  location TEXT,
+  use_for TEXT,
+  notes TEXT,
+  flagged BOOLEAN NOT NULL DEFAULT false,
+  counted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  counted_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  removed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS inventory_items_active ON inventory_items (removed_at, location);
+CREATE TABLE IF NOT EXISTS inventory_changes (
+  id UUID PRIMARY KEY,
+  item_id UUID NOT NULL REFERENCES inventory_items (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('added', 'recounted', 'used', 'received', 'edited', 'removed', 'restored')),
+  qty_before INTEGER,
+  qty_after INTEGER NOT NULL,
+  note TEXT,
+  changed_by TEXT NOT NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS inventory_changes_item ON inventory_changes (item_id, changed_at);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
