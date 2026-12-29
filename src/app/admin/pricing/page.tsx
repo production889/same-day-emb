@@ -10,7 +10,11 @@ import {
   OWN_ITEM_RUSH,
   RATE_CARD,
   SETUP_FEE,
+  STOLE_RUSH_BUSINESS_DAYS,
+  STOLE_RUSH_OPTIONS,
+  STOLE_SHEET,
   SUPPLIED_EMBROIDERY_SHEET,
+  type StolePlacementKind,
 } from "@/config/pricing";
 import { estimateQuote, suppliedEach } from "@/domain/pricing";
 import { requireAdmin } from "@/server/auth";
@@ -18,6 +22,7 @@ import { requireAdmin } from "@/server/auth";
 import { AdminShell } from "../admin-shell";
 import { money } from "../format";
 import { PrintButton } from "../invoices/[id]/slip/print-button";
+import { StoleArt } from "./stole-art";
 
 export const metadata: Metadata = { title: "Pricing" };
 
@@ -68,6 +73,15 @@ function StepTable({ sheet, caption }: { sheet: Sheet; caption: string }) {
     </div>
   );
 }
+
+const stoleKinds = Object.keys(STOLE_SHEET) as StolePlacementKind[];
+
+/** "$25 per text placement", as the sheet words each price. */
+const stolePriceWords: Record<StolePlacementKind, string> = {
+  text: "per text placement",
+  longText: "long text phrase",
+  logo: "per logo",
+};
 
 const suppliedCategories = (Object.keys(GARMENT_COSTS) as Array<keyof typeof GARMENT_COSTS>).filter(
   (category) => GARMENT_COSTS[category] !== undefined,
@@ -131,11 +145,52 @@ export default async function PricingPage() {
             <dl className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
               <dt>Shirt or hoodie back, each (plus {money(SETUP_FEE)} setup for a logo)</dt>
               <dd className="text-right font-semibold">{money(OWN_ITEM_PRICES.largeBack)}</dd>
-              <dt>Sash or stole, flat, no setup</dt>
+              <dt>Sash, flat, no setup (stoles: see the stole sheet)</dt>
               <dd className="text-right font-semibold">{money(OWN_ITEM_PRICES.sash)}</dd>
             </dl>
           </section>
         </div>
+
+        <section aria-labelledby="stole-heading" className={`${cardClass} mt-5`}>
+          <h2 id="stole-heading" className="text-lg font-semibold">
+            Stole embroidery
+          </h2>
+          <p className="mt-1 text-sm text-slate">
+            On stoles they bring, priced by each placement. A stole with more than one adds them up. No setup.
+          </p>
+          <ul className="mt-6 grid gap-6 sm:grid-cols-3">
+            {stoleKinds.map((kind) => (
+              <li key={kind} className="text-center">
+                <p className="inline-block rounded-md bg-raised px-3 py-1 text-xs font-semibold uppercase tracking-wide">
+                  {STOLE_SHEET[kind].label}
+                </p>
+                <div className="mt-4">
+                  <StoleArt kind={kind} label={`Example: ${STOLE_SHEET[kind].label}`} />
+                </div>
+                <p className="mt-4 text-3xl font-semibold tabular-nums">{money(STOLE_SHEET[kind].each)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide">{stolePriceWords[kind]}</p>
+                <p className="mx-auto mt-1 max-w-56 text-sm text-slate">{STOLE_SHEET[kind].note}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-6 rounded-xl border border-line p-4">
+            <h3 className="text-sm font-semibold uppercase tracking-wide">Rush options (if needed)</h3>
+            <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+              {STOLE_RUSH_OPTIONS.map((option) => (
+                <div key={option.title}>
+                  <dt className="font-semibold uppercase">{option.title}</dt>
+                  <dd className="font-semibold uppercase">{option.charge}</dd>
+                  <dd className="text-xs text-slate">{option.condition}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <p className="mt-3 text-xs text-slate print:hidden">
+            Staff note: the sheet does not say whether the $50 rush fee is per stole or per order. The chat and texts
+            give no automatic price for a stole needed within {STOLE_RUSH_BUSINESS_DAYS} business days, so you price
+            those.
+          </p>
+        </section>
 
         <section aria-labelledby="business-heading" className={`${cardClass} mt-5`}>
           <h2 id="business-heading" className="text-lg font-semibold">
@@ -214,7 +269,8 @@ export default async function PricingPage() {
             Rush on items they bring (staff only)
           </h2>
           <p className="mt-1 text-sm text-slate">
-            Added to the embroidery price, never to setup, and never shown or named to the customer. Counted in business
+            Added to the embroidery price, never to setup, and never shown or named to the customer. Not used for stoles,
+            which follow the stole sheet above. Counted in business
             days (Monday to Friday) to the in-hands date. Left off the printed list.
           </p>
           <div className="mt-4 overflow-x-auto">

@@ -12,8 +12,11 @@ import {
   RATE_CARD,
   RUSH_SURCHARGES,
   SETUP_FEE,
+  STOLE_RUSH_BUSINESS_DAYS,
+  STOLE_SHEET,
   SUPPLIED_EMBROIDERY_SHEET,
   type ProductCategory,
+  type StolePlacementKind,
 } from "@/config/pricing";
 import type { DecorationMethod } from "@/domain/project";
 
@@ -24,8 +27,11 @@ import type { DecorationMethod } from "@/domain/project";
  * owner to approve, never a committed price.
  */
 
-/** What kind of item the customer is bringing. "other" has no price rule. */
-export const OWN_ITEM_KINDS = ["sash", "shirt", "sweatshirt", "jacket", "other"] as const;
+/**
+ * What kind of item the customer is bringing. "other" has no price rule. "stole" was split from "sash"
+ * (2026-12-29) for the stole sheet; a sash, and any saved order marked "sash", keeps the sash price.
+ */
+export const OWN_ITEM_KINDS = ["sash", "stole", "shirt", "sweatshirt", "jacket", "other"] as const;
 export type OwnItemKind = (typeof OWN_ITEM_KINDS)[number];
 
 /** Where the design goes, as far as pricing cares. */
@@ -35,6 +41,9 @@ export type DesignSpot = (typeof DESIGN_SPOTS)[number];
 /** text: names, words or numbers typed on a computer, no setup. logo: artwork that needs a setup. */
 export const DESIGN_KINDS = ["text", "logo"] as const;
 export type DesignKind = (typeof DESIGN_KINDS)[number];
+
+/** How many of each placement go on one stole, as the stole sheet prices them. */
+export type StolePlacements = Record<StolePlacementKind, number>;
 
 export interface EstimateInput {
   category: ProductCategory | null;
@@ -48,6 +57,8 @@ export interface EstimateInput {
   designSpot?: DesignSpot | null;
   /** Text or a logo. Unknown is priced as a logo, so the starting price is never short. */
   designKind?: DesignKind | null;
+  /** A stole: what goes on each one. Null when the customer has not said, which gets no price. */
+  stolePlacements?: StolePlacements | null;
   /** The order is for a company, which sees the setup fee as its own line. */
   forCompany?: boolean | null;
   /** Mixed products and other jobs no rule covers. They get no automatic price. */
@@ -113,7 +124,28 @@ export function estimateQuote(input: EstimateInput, todayIso: string = businessT
   const daysOut = requestedDate === null ? null : daysBetween(todayIso, requestedDate);
   if (!input.ownItems) return garmentEstimate(input, quantity, daysOut);
   const businessDays = requestedDate === null ? null : businessDaysBetween(todayIso, requestedDate);
+  if (input.ownItemKind === "stole") return stoleEstimate(input, quantity, businessDays);
   return ownItemEstimate(input, quantity, ownItemRushPercent(businessDays));
+}
+
+/** Price of one stole: the sum of its placements on the stole sheet. Null when nothing is known to go on it. */
+export function stoleEach(placements: StolePlacements | null | undefined): number | null {
+  if (placements === null || placements === undefined) return null;
+  const counts = Object.values(placements);
+  if (counts.some((count) => !Number.isInteger(count) || count < 0) || counts.every((count) => count === 0)) return null;
+  return (Object.keys(STOLE_SHEET) as StolePlacementKind[]).reduce((sum, kind) => sum + STOLE_SHEET[kind].each * placements[kind], 0);
+}
+
+/**
+ * Stoles the customer brings, from the stole sheet: no setup, no quantity tiers. The sheet's rush options are
+ * unclear (whether the $50 fee is per stole or per order), so a stole needed within the rush window gets no
+ * automatic price and the owner prices it.
+ */
+function stoleEstimate(input: EstimateInput, quantity: number, businessDays: number | null): PriceEstimate | null {
+  if (input.decorationMethod === "dtf") return null;
+  if (businessDays !== null && businessDays <= STOLE_RUSH_BUSINESS_DAYS) return null;
+  const each = stoleEach(input.stolePlacements);
+  return each === null ? null : exactEstimate(quantity, each, each * quantity, 0, null, 0);
 }
 
 /** Monday-to-Friday days after `fromIso` up to and including `toIso`: 0 for today, null for a past or bad date. */
