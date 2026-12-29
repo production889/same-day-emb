@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeft, Download, MessageSquare } from "lucide-react";
+import { Check, ChevronLeft, Download, MoreVertical, Pencil, Printer, Send } from "lucide-react";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
@@ -24,6 +25,7 @@ import { requireAdmin } from "@/server/auth";
 import { InvoiceDocumentView } from "@/components/invoice/invoice-document-view";
 import { invoiceDocument } from "@/domain/invoice-document";
 import { customerInvoiceUrl } from "@/server/site-url";
+import { getInvoiceSettings, invoiceLogoUrl } from "@/server/invoice-settings";
 import { getInvoice, invoiceLinkToken, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
@@ -41,6 +43,7 @@ import {
   markReviewedAction,
   recordPaymentAction,
   saveInvoiceAction,
+  saveInvoiceDetailsAction,
   textInvoiceAction,
   sendInvoiceAction,
   voidInvoiceAction,
@@ -52,6 +55,7 @@ import { DeadlineField } from "./deadline-field";
 import { DeleteDraftButton } from "./delete-draft-button";
 import { flyButtonClass, flyCardClass, flyPillClass } from "./fly";
 import { LineItems } from "./line-items";
+import { SheetViewer } from "./sheet-viewer";
 import { AdminShell } from "../../admin-shell";
 
 export const metadata: Metadata = { title: "Invoice" };
@@ -91,6 +95,7 @@ const NOTICES: Record<string, string> = {
   sent: "Invoice emailed to the customer.",
   voided: "Invoice voided.",
   "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
+  "details-saved": "Invoice details saved.",
 };
 
 const TEXT_NOTICES: Record<string, string> = {
@@ -153,6 +158,7 @@ export default async function InvoicePage({
   const sheet = isDraft ? null : invoiceDocument(invoice);
   const linkToken = invoice.status === "open" || invoice.status === "paid" ? await invoiceLinkToken(invoice.id) : null;
   const customerLink = linkToken ? customerInvoiceUrl(linkToken) : null;
+  const [settings, nonce] = await Promise.all([getInvoiceSettings(), headers().then((list) => list.get("x-nonce") ?? "")]);
 
   const pillClass = `${flyPillClass} text-lime hover:bg-raised`;
 
@@ -164,6 +170,7 @@ export default async function InvoicePage({
             <Link href="/admin/invoices" aria-label="All invoices" className="flex size-12 items-center justify-center rounded-full bg-charcoal shadow-sm hover:bg-raised">
               <ChevronLeft className="size-6" aria-hidden />
             </Link>
+            {sheet ? <p className="text-lg font-medium">{sheet.number}</p> : null}
             <div className="flex flex-wrap justify-end gap-2">
               {isDraft ? (
                 <>
@@ -175,16 +182,11 @@ export default async function InvoicePage({
                   </button>
                   <DeleteDraftButton id={invoice.id} action={deleteInvoiceAction} className={`${flyPillClass} text-danger hover:bg-danger/10`} />
                 </>
-              ) : invoice.status !== "void" ? (
-                <>
-                  <Link href={`/admin/invoices/${invoice.id}/slip`} className={pillClass}>
-                    Order slip
-                  </Link>
-                  <Link href={`/admin/invoices/${invoice.id}/production`} className={pillClass}>
-                    Production slip
-                  </Link>
-                </>
-              ) : null}
+              ) : (
+                <Link href={`/admin/invoices/customize?invoice=${invoice.id}`} className={pillClass}>
+                  Customize
+                </Link>
+              )}
             </div>
           </div>
 
@@ -211,52 +213,30 @@ export default async function InvoicePage({
           ) : null}
 
           {sheet ? (
-            <section aria-label="Customer's copy of the invoice" className="flex flex-col gap-4">
-              <div className="mx-auto w-full max-w-3xl">
-                <InvoiceDocumentView document={sheet} payUrl={invoice.status === "open" ? invoice.stripe_url : null} />
-              </div>
-              <div className={`${flyCardClass} mx-auto flex w-full max-w-3xl flex-col gap-4`}>
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <p className="text-xs text-slate uppercase">Total</p>
-                    <p className="text-2xl font-semibold tabular-nums">{formatCents(sheet.totalCents)}</p>
-                    <p className="text-sm text-lime">{sheet.billTo.name}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-slate uppercase">Status</p>
-                    <span className={`mt-1 inline-flex h-8 items-center rounded-md px-3 text-sm font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
-                      {INVOICE_STATUS_LABELS[invoice.status]}
-                    </span>
-                  </div>
-                </div>
-                <a href={`/admin/invoices/${invoice.id}/pdf`} download className={`${flyButtonClass} h-11`}>
-                  <Download className="size-5" aria-hidden />
-                  Download PDF
-                </a>
-                {customerLink ? (
-                  <div className="flex flex-col gap-2 border-t border-line pt-4">
-                    <p className="text-sm font-semibold">Customer&apos;s link</p>
-                    <p className="text-sm text-slate">
-                      Opens this invoice with its PDF{invoice.status === "open" ? " and a button to pay" : ""}. Anyone with the link can see it, so send it only to the customer.
-                    </p>
-                    <p className="rounded-lg bg-raised px-3 py-2 text-sm break-all">{customerLink}</p>
-                    <div className="flex flex-wrap gap-2">
-                      <CopyLink url={customerLink} className={`${flyPillClass} h-10 gap-2 text-sm text-lime hover:bg-raised`} />
-                      {textingOn ? (
-                        <a href="#copy-heading" className={`${flyPillClass} h-10 gap-2 text-sm text-lime hover:bg-raised`}>
-                          <MessageSquare className="size-4" aria-hidden />
-                          Text it to the customer
-                        </a>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
+            <section aria-label="Customer's copy of the invoice" className="-mx-4 md:-mx-8">
+              <SheetViewer>
+                <InvoiceDocumentView
+                  document={sheet}
+                  payUrl={invoice.status === "open" ? invoice.stripe_url : null}
+                  look={settings.look}
+                  logoUrl={invoiceLogoUrl(settings)}
+                  nonce={nonce}
+                />
+              </SheetViewer>
             </section>
           ) : null}
 
           <form id="invoice-form" action={saveInvoiceAction} className="contents">
             <input type="hidden" name="id" value={invoice.id} />
+
+            {isDraft ? (
+              <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
+                <DetailsFields invoice={invoice} heading="details-sheet-heading" note="Saved with the draft." />
+                <button type="submit" className={`${flyButtonClass} mt-4 h-10`}>
+                  Save draft
+                </button>
+              </section>
+            ) : null}
 
             {isDraft ? (
               <section aria-labelledby="client-heading" className={flyCardClass}>
@@ -298,6 +278,10 @@ export default async function InvoicePage({
                     <span className="text-base text-lime">Details</span>
                     <span className="text-sm text-slate">{createdDay(invoice.created_at)}</span>
                   </summary>
+                  <button type="button" popoverTarget="details-sheet" className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-lime hover:underline">
+                    <Pencil className="size-3.5" aria-hidden />
+                    Headline and PO number{invoice.headline || invoice.po_number ? `: ${[invoice.headline, invoice.po_number].filter(Boolean).join(" · ")}` : ""}
+                  </button>
                   <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <label className={labelClass}>
@@ -499,6 +483,7 @@ export default async function InvoicePage({
             </section>
           ) : null}
 
+          {isDraft ? (
           <section aria-labelledby="preview-heading" className={`${cardClass} scroll-mt-6`} id="preview">
             <h2 id="preview-heading" className="text-lg font-semibold">
               Preview
@@ -575,12 +560,26 @@ export default async function InvoicePage({
               </>
             ) : null}
           </section>
+          ) : null}
 
           {invoice.status === "open" || invoice.status === "paid" ? (
-            <section aria-labelledby="copy-heading" className={cardClass}>
-              <h2 id="copy-heading" className="text-lg font-semibold">
-                Customer&apos;s copy
-              </h2>
+            <section id="send-sheet" popover="auto" aria-labelledby="copy-heading" className={popoverClass}>
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="copy-heading" className="text-lg font-semibold">
+                  Send invoice
+                </h2>
+                <CloseButton target="send-sheet" />
+              </div>
+              {customerLink ? (
+                <div className="mt-4 flex flex-col gap-2">
+                  <p className="text-sm font-semibold">Customer&apos;s link</p>
+                  <p className="text-sm text-slate">
+                    Opens this invoice with its PDF{invoice.status === "open" ? " and a button to pay" : ""}. Anyone with the link can see it, so send it only to the customer.
+                  </p>
+                  <p className="rounded-lg bg-raised px-3 py-2 text-sm break-all">{customerLink}</p>
+                  <CopyLink url={customerLink} className={`${flyPillClass} h-10 gap-2 self-start text-sm text-lime hover:bg-raised`} />
+                </div>
+              ) : null}
               {invoice.status === "paid" ? (
                 <>
                   <Link href={`/admin/invoices/${invoice.id}/receipt`} className={`${buttonVariants({ size: "md" })} mt-4`}>
@@ -680,7 +679,113 @@ export default async function InvoicePage({
                     This moves to Paid when Stripe says it was paid.{" "}
                     {isWebhookConfigured() ? "" : "Stripe is asked each time this page or the list is opened, because Stripe's notifications are not set up yet."}
                   </p>
-                  <form action={recordPaymentAction} className="mt-5 border-t border-line pt-4">
+                </>
+              ) : null}
+            </section>
+          ) : null}
+
+          {sheet ? (
+            <>
+              {/* Room for the bar fixed at the bottom. */}
+              <div className="h-40" aria-hidden />
+              <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-charcoal shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:left-60">
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 pb-2">
+                  <div className="flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-[0.6875rem] text-slate uppercase">Total</p>
+                      <p className="text-xl font-semibold tabular-nums">{formatCents(sheet.totalCents)}</p>
+                      <p className="text-sm text-lime">{sheet.billTo.name}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[0.6875rem] text-slate uppercase">Status</p>
+                      <span className={`mt-1 inline-flex h-7 items-center rounded-md px-3 text-sm font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
+                        {invoice.status === "open" ? (invoice.sent_at ? "Sent" : "Not sent") : INVOICE_STATUS_LABELS[invoice.status]}
+                      </span>
+                    </div>
+                  </div>
+                  {invoice.status === "open" || invoice.status === "paid" ? (
+                    <button type="button" popoverTarget="send-sheet" className={`${flyButtonClass} h-11`}>
+                      <Send className="size-5" aria-hidden />
+                      Send invoice
+                    </button>
+                  ) : null}
+                  <div className="grid grid-cols-3 divide-x divide-line text-sm">
+                    <button type="button" popoverTarget="details-sheet" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                      <Pencil className="size-4" aria-hidden />
+                      Edit
+                    </button>
+                    {invoice.status === "open" ? (
+                      <button type="button" popoverTarget="paid-sheet" className="flex h-10 items-center justify-center gap-2 hover:bg-raised">
+                        <span className="h-4 w-7 rounded-full bg-line-strong p-0.5" aria-hidden>
+                          <span className="block size-3 rounded-full bg-white" />
+                        </span>
+                        Unpaid
+                      </button>
+                    ) : (
+                      <span className="flex h-10 items-center justify-center gap-1.5 text-slate">
+                        {invoice.status === "paid" ? <Check className="size-4 text-emerald-700" aria-hidden /> : null}
+                        {INVOICE_STATUS_LABELS[invoice.status]}
+                      </span>
+                    )}
+                    <button type="button" popoverTarget="more-menu" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                      <MoreVertical className="size-4" aria-hidden />
+                      More
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="more-menu" popover="auto" className={menuClass}>
+                <a href={`/admin/invoices/${invoice.id}/pdf`} download className={menuItemClass}>
+                  <Download className="size-4" aria-hidden />
+                  Download PDF
+                </a>
+                <a href={`/admin/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer" className={menuItemClass}>
+                  <Printer className="size-4" aria-hidden />
+                  Print
+                </a>
+                {customerLink ? <CopyLink url={customerLink} className={menuItemClass} /> : null}
+                {invoice.status !== "void" ? (
+                  <>
+                    <Link href={`/admin/invoices/${invoice.id}/slip`} className={menuItemClass}>
+                      Order slip
+                    </Link>
+                    <Link href={`/admin/invoices/${invoice.id}/production`} className={menuItemClass}>
+                      Production slip
+                    </Link>
+                  </>
+                ) : null}
+                {invoice.status === "paid" ? (
+                  <Link href={`/admin/invoices/${invoice.id}/receipt`} className={menuItemClass}>
+                    Print receipt
+                  </Link>
+                ) : null}
+                {invoice.stripe_pdf_url ? (
+                  <a href={invoice.stripe_pdf_url} target="_blank" rel="noreferrer" className={menuItemClass}>
+                    Stripe&apos;s invoice PDF
+                  </a>
+                ) : null}
+                {invoice.status === "open" ? (
+                  <button type="button" popoverTarget="void-sheet" className={`${menuItemClass} text-danger`}>
+                    Void invoice
+                  </button>
+                ) : null}
+              </div>
+
+              <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
+                <DetailsForm invoice={invoice} heading="details-sheet-heading" />
+              </section>
+
+              {invoice.status === "open" ? (
+                <>
+                  <section id="paid-sheet" popover="auto" aria-labelledby="paid-sheet-heading" className={popoverClass}>
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 id="paid-sheet-heading" className="text-lg font-semibold">
+                        Mark as paid
+                      </h2>
+                      <CloseButton target="paid-sheet" />
+                    </div>
+                  <form action={recordPaymentAction} className="mt-4">
                     <input type="hidden" name="id" value={invoice.id} />
                     <p className="text-sm font-semibold">Paid in person?</p>
                     <p className="mt-1 text-sm text-slate">
@@ -711,7 +816,16 @@ export default async function InvoicePage({
                       Record payment
                     </Button>
                   </form>
-                  <form action={voidInvoiceAction} className="mt-5 border-t border-line pt-4">
+                  </section>
+                  <section id="void-sheet" popover="auto" aria-labelledby="void-sheet-heading" className={popoverClass}>
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 id="void-sheet-heading" className="text-lg font-semibold">
+                        Void invoice
+                      </h2>
+                      <CloseButton target="void-sheet" />
+                    </div>
+                    <p className="mt-1 text-sm text-slate">Only Stripe cancels a finished invoice, so it is voided there, not deleted.</p>
+                  <form action={voidInvoiceAction} className="mt-4">
                     <input type="hidden" name="id" value={invoice.id} />
                     <label className="flex items-start gap-2 text-sm">
                       <input type="checkbox" name="confirm" value="yes" className="mt-1" />
@@ -721,9 +835,10 @@ export default async function InvoicePage({
                       Void invoice
                     </Button>
                   </form>
+                  </section>
                 </>
               ) : null}
-            </section>
+            </>
           ) : null}
 
           <FilesSection
@@ -739,6 +854,71 @@ export default async function InvoicePage({
         </div>
       </div>
     </AdminShell>
+  );
+}
+
+const popoverClass =
+  "fixed inset-x-0 top-auto bottom-0 m-0 mx-auto max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-charcoal p-5 text-foreground shadow-2xl backdrop:bg-black/40 sm:bottom-auto sm:top-[10dvh] sm:rounded-2xl";
+const menuClass =
+  "fixed inset-x-0 top-auto bottom-28 m-0 mx-auto w-[min(22rem,calc(100%-2rem))] rounded-xl bg-charcoal py-1.5 text-foreground shadow-2xl backdrop:bg-black/30";
+const menuItemClass = "flex h-11 w-full items-center gap-3 px-4 text-left text-sm hover:bg-raised";
+
+function CloseButton({ target }: { target: string }) {
+  return (
+    <button type="button" popoverTarget={target} popoverTargetAction="hide" className="h-9 rounded-full px-3 text-sm font-semibold text-slate hover:bg-raised">
+      Close
+    </button>
+  );
+}
+
+/** Invoice Fly's Invoice Details: number and dates for reference, and the headline and PO number to edit. */
+function DetailsFields({ invoice, heading, note, form }: { invoice: InvoiceRow; heading: string; note: string; form?: string }) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={heading} className="text-lg font-semibold">
+          Invoice details
+        </h2>
+        <CloseButton target="details-sheet" />
+      </div>
+      <dl className="mt-4 flex flex-col divide-y divide-line text-sm">
+        <div className="flex justify-between gap-3 py-2">
+          <dt className="text-slate">Invoice number</dt>
+          <dd className="font-semibold">{invoice.stripe_number ?? invoice.number}</dd>
+        </div>
+        <div className="flex justify-between gap-3 py-2">
+          <dt className="text-slate">Creation date</dt>
+          <dd className="text-lime">{createdDay(invoice.created_at)}</dd>
+        </div>
+      </dl>
+      <div className="mt-3 flex flex-col gap-3">
+        <label className={labelClass}>
+          Custom headline
+          <Input name="headline" form={form} maxLength={120} defaultValue={invoice.headline ?? ""} placeholder="Like the job name or event" autoComplete="off" className={fieldClass} />
+        </label>
+        <label className={labelClass}>
+          PO number
+          <Input name="poNumber" form={form} maxLength={40} defaultValue={invoice.po_number ?? ""} autoComplete="off" className={fieldClass} />
+        </label>
+      </div>
+      <p className="mt-2 text-sm text-slate">{note}</p>
+    </>
+  );
+}
+
+function DetailsForm({ invoice, heading }: { invoice: InvoiceRow; heading: string }) {
+  return (
+    <form action={saveInvoiceDetailsAction}>
+      <input type="hidden" name="id" value={invoice.id} />
+      <DetailsFields
+        invoice={invoice}
+        heading={heading}
+        note="Printed on the invoice only. The items and amounts can't change once an invoice is finalized: void it and make a new one instead."
+      />
+      <button type="submit" className={`${flyButtonClass} mt-4 h-10`}>
+        Save details
+      </button>
+    </form>
   );
 }
 

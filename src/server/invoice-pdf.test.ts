@@ -26,7 +26,18 @@ describe("the invoice PDF", () => {
     expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(1);
     if (process.env.SAVE_SAMPLE_PDF) {
       const { writeFile } = await import("node:fs/promises");
-      await writeFile(process.env.SAVE_SAMPLE_PDF, await invoicePdf(invoiceDocument(sampleSource()), { payUrl: "https://example.test/i/abc" }));
+      const { defaultLook } = await import("@/domain/invoice-look");
+      const look = {
+        ...defaultLook({ name: "Sample Shop", phone: "909-555-0100", address: "100 Main St, San Bernardino, CA 92401" }),
+        title: "Sample Owner | Sample Shop",
+        email: "orders@example.test",
+        website: "example.test",
+        terms: "Payment terms:\nA deposit is required to begin production.\n\nFinal payment:\nAll balances must be paid in full before items are released.",
+        color: "#dc2626",
+        gradient: true,
+      };
+      const source = sampleSource({ headline: "Spring uniforms", po_number: "PO-7781" });
+      await writeFile(process.env.SAVE_SAMPLE_PDF, await invoicePdf(invoiceDocument(source), { payUrl: "https://example.test/i/abc", look }));
     }
   });
 });

@@ -66,6 +66,9 @@ export interface InvoiceRow {
   tax_cents: number | null;
   due_days: number | null;
   payment_terms: PaymentTerms | null;
+  /** Invoice Details: a line printed under the invoice's title, and the customer's PO number. */
+  headline: string | null;
+  po_number: string | null;
   total_cents: number | null;
   stripe_invoice_id: string | null;
   stripe_content_hash: string | null;
@@ -108,7 +111,7 @@ export interface InvoiceEmailRow {
 const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.text_phone, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
-         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.payment_terms, i.total_cents,
+         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.payment_terms, i.headline, i.po_number, i.total_cents,
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_attempt, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
@@ -245,6 +248,19 @@ export async function invoiceLinkToken(id: string): Promise<string | null> {
     [id, randomBytes(32).toString("hex")],
   );
   return result.rows[0]?.public_token ?? null;
+}
+
+/**
+ * Saves the Invoice Details headline and PO number. They are only printed on the invoice, and never sent
+ * to Stripe, so they can change after the invoice is finalized.
+ */
+export async function saveInvoiceDetails(id: string, details: { headline: string | null; poNumber: string | null }): Promise<boolean> {
+  const result = await (await pool()).query("UPDATE invoices SET headline = $2, po_number = $3, updated_at = now() WHERE id = $1 AND status <> 'void'", [
+    id,
+    details.headline,
+    details.poNumber,
+  ]);
+  return (result.rowCount ?? 0) > 0;
 }
 
 /** A finished invoice by its customer link token. Drafts are never found this way. */

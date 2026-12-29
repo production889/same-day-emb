@@ -18,6 +18,7 @@ import {
   getInvoice,
   markReviewed,
   saveDraft,
+  saveInvoiceDetails,
   updateCustomer,
   updateCustomerAddress,
 } from "@/server/invoice-db";
@@ -166,7 +167,25 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
     dueDays: invoice.due_days ?? DEFAULT_DUE_DAYS,
     paymentTerms: terms,
   });
+  if (saved) await saveInvoiceDetails(invoice.id, readDetails(formData));
   redirect(`${back}?${saved ? "notice=saved" : "error=not-draft"}`);
+}
+
+const readDetails = (formData: FormData) => ({
+  headline: orNull(text(formData, "headline", 120).replace(/\s+/g, " ")),
+  poNumber: orNull(text(formData, "poNumber", 40).replace(/\s+/g, " ")),
+});
+
+/**
+ * Invoice Details (after Invoice Fly): the headline printed under the invoice's title and the customer's PO
+ * number. Only printed on the invoice and never sent to Stripe, so a finished invoice can change them too.
+ */
+export async function saveInvoiceDetailsAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const saved = await saveInvoiceDetails(id.data, readDetails(formData));
+  redirect(`/admin/invoices/${id.data}?${saved ? "notice=details-saved" : "error=not-open"}`);
 }
 
 /** Staff confirm they checked an email draft against the email. Required before it can be finalized. */

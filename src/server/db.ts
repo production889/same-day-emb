@@ -272,6 +272,18 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS text_phone TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_terms TEXT;
 -- The customer's link to their finished invoice (/i/<token>): long and random, like a quote's public_token.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
+-- Invoice Fly's Invoice Details: a headline printed under the title, and the customer's PO number.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS headline TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS po_number TEXT;
+-- How every invoice looks (the Customize screen): one row. look holds the business details, terms,
+-- color, sizes and spacing (src/domain/invoice-look.ts); the logo is stored as bytes, PNG or JPEG.
+CREATE TABLE IF NOT EXISTS invoice_settings (
+  id BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  look JSONB NOT NULL DEFAULT '{}'::jsonb,
+  logo BYTEA,
+  logo_type TEXT
+);
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_draft_per_text_phone ON invoices (text_phone) WHERE text_phone IS NOT NULL AND status = 'draft';
 -- Texts sent and received through Twilio. phone is the customer's number in +1 form. Each Twilio
 -- message id is kept once, so a replayed incoming text is not recorded twice.

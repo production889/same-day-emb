@@ -37,6 +37,19 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
    our own note through Resend with the link to Stripe's page for it, where the customer can download the
    invoice and receipt; Stripe's own invoice email is meant for collecting payment. An address typed
    there is saved to the customer, here and in Stripe.
+   The screen is laid out like Invoice Fly's: the invoice fills the page (zoom and full screen), and a
+   bar along the bottom holds the total, the status, **Send invoice** (link, email, text), **Edit**
+   (Invoice Details), **Unpaid** (record a payment) and **More** (PDF, print, slips, void).
+   **Invoice Details** sets a custom headline and a PO number (`headline`, `po_number`). They are only
+   printed on the invoice, never sent to Stripe, so a finished invoice can change them; its items and
+   amounts cannot.
+   **Customize** (`/admin/invoices/customize`) sets how every invoice looks, the page and the PDF alike:
+   the logo (PNG or JPEG up to 1 MB, checked by its bytes, served at `/invoice-logo`) and its size, the
+   color (solid or gradient), the business details printed at the top, the terms and conditions printed
+   at the end, the font size and the line spacing. It is one row in `invoice_settings`
+   (`src/domain/invoice-look.ts`, `src/server/invoice-settings.ts`). It changes no amount. Because the
+   color can be any color and the CSP allows no style attributes, the sheet gets it as CSS variables
+   from a `<style>` element with the page's nonce.
 4. **Record payment** (for money taken outside Stripe: cash, check, Zelle, a card run on another
    machine). Asks Stripe to mark the open invoice paid outside Stripe (`/v1/invoices/:id/pay` with
    `paid_out_of_band=true`; no charge is made). The invoice turns Paid when Stripe reports it paid, like
