@@ -1230,6 +1230,48 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     textsTo(unclearLead)[0]?.body.includes("graduation stole that hangs around the neck") && !textsTo(unclearLead)[0]?.body.includes("$") && unclearQuote?.per_piece_low === null,
     textsTo(unclearLead)[0]?.body,
   );
+  // An unclear sash over two texts: asked once, then priced from the answer, or left to the owner when the
+  // answer still doesn't settle it. The stand-in model repeats the question on the second turn, and the order
+  // is not complete yet, so the reply seen is the chat's own.
+  const SASH_QUESTION_START = "Quick question so I price it right: is it a graduation stole that hangs around the neck";
+  const sashBrief = { product: "sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: null, designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 0 } };
+  const sashOverTwoTexts = async (phone, sids, answer, answerBrief) => {
+    standIns.settings.turnsBeforeComplete = 99;
+    standIns.settings.brief = sashBrief;
+    await incoming({ MessageSid: sids[0], From: phone, To: "+18005550100", Body: "Can you put names on 2 sashes I have?", NumMedia: "0" });
+    await waitFor(() => textsTo(phone).length >= 1);
+    const first = textsTo(phone)[0]?.body ?? "";
+    standIns.settings.brief = { ...sashBrief, ...answerBrief };
+    standIns.settings.chatReply = `${SASH_QUESTION_START}, or a sash worn across the body from one shoulder?`;
+    await incoming({ MessageSid: sids[1], From: phone, To: "+18005550100", Body: answer, NumMedia: "0" });
+    await waitFor(() => textsTo(phone).length >= 2);
+    standIns.settings.chatReply = null;
+    standIns.settings.brief = {};
+    standIns.settings.turnsBeforeComplete = 1;
+    const second = textsTo(phone)[1]?.body ?? "";
+    const asked = textsTo(phone).filter((text) => text.body.includes(SASH_QUESTION_START)).length;
+    const saved = await one("SELECT per_piece_low FROM quotes WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 1", [phone]);
+    return { first, second, asked, saved: saved?.per_piece_low ?? null };
+  };
+  const toStole = await sashOverTwoTexts("+19095550184", ["SM00000000000000000000000000000280", "SM00000000000000000000000000000281"], "It's for my graduation, it hangs around the neck", { sashWorn: "around-neck" });
+  check("an unclear sash by text: the first reply asks which it is and gives no price", toStole.first.includes(SASH_QUESTION_START) && !toStole.first.includes("$"), toStole.first);
+  check(
+    "an unclear sash answered as a graduation stole gets the stole price by text, and is not asked again",
+    toStole.second.includes("Starting price: $25 each, so $50 for 2, before tax") && !toStole.second.includes("$40") && toStole.asked === 1 && toStole.saved === 25,
+    JSON.stringify(toStole),
+  );
+  const toSash = await sashOverTwoTexts("+19095550185", ["SM00000000000000000000000000000282", "SM00000000000000000000000000000283"], "It goes across the body, it's for a pageant", { sashWorn: "across-body" });
+  check(
+    "an unclear sash answered as worn across the body gets the $40 sash price by text, and is not asked again",
+    toSash.first.includes(SASH_QUESTION_START) && toSash.second.includes("Starting price: $40 each, so $80 for 2, before tax") && toSash.asked === 1 && toSash.saved === 40,
+    JSON.stringify(toSash),
+  );
+  const stillUnclear = await sashOverTwoTexts("+19095550197", ["SM00000000000000000000000000000294", "SM00000000000000000000000000000295"], "Not sure, it was a gift", { sashWorn: null });
+  check(
+    "an unclear sash whose answer is still unclear gets no price by text, and is not asked again",
+    stillUnclear.first.includes(SASH_QUESTION_START) && !stillUnclear.second.includes("$") && stillUnclear.second.includes("Our team will check which it is") && stillUnclear.asked === 1 && stillUnclear.saved === null,
+    JSON.stringify(stillUnclear),
+  );
   // A customer's own stole is priced from the stole sheet: one name ($25) and one logo ($45) is $70 a stole.
   const stoleLead = "+19095550181";
   standIns.settings.brief = { product: "graduation stole", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "stole", designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 1 } };

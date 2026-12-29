@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Text conversations the site asked to have read for an invoice. */
@@ -190,6 +190,7 @@ export async function startStandIns() {
           },
           contact: typedEmail ? { name: "Text Tester", email: typedEmail, phone: null } : { name: null, email: null, phone: null },
         };
+        if (settings.chatReply !== null) turn.reply = settings.chatReply;
         if (bySms && settings.smsReplyWithPrice) turn.reply = "That will be about $300.";
         response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(turn) } }], usage: { prompt_tokens: 3000, completion_tokens: 400 } }));
       } else if (url.endsWith("/images/edits")) {
