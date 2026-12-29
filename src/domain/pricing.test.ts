@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { businessDaysBetween, businessToday, customerEstimate, estimateQuote, priceText, priceTextToSend, type EstimateInput } from "./pricing";
+import { businessDaysBetween, businessToday, customerEstimate, estimateQuote, priceText, priceTextToSend, stoleEach, type EstimateInput } from "./pricing";
 
 const TODAY = "2026-11-22";
 
@@ -59,6 +59,55 @@ describe("customers' own items", () => {
 
   it("charges $40 flat for a sash, with no setup, even for a company", () => {
     expect(own({ ownItemKind: "sash", quantity: 2, forCompany: true })).toMatchObject({ perPieceLow: 40, perPieceHigh: 40, totalLow: 80, totalHigh: 80, setupFee: 0 });
+  });
+
+  it("keeps a sash at $40 flat even when stole placements are passed in", () => {
+    const placements = { text: 1, longText: 1, logo: 1 };
+    expect(own({ ownItemKind: "sash", stolePlacements: placements })).toMatchObject({ perPieceLow: 40, totalLow: 40, setupFee: 0 });
+    expect(own({ ownItemKind: "sash", stolePlacements: placements, requestedDate: "2026-11-22" })).toMatchObject({ perPieceLow: 60, rushPercent: 50 });
+  });
+
+  describe("stoles, from the stole sheet", () => {
+    const stole = (text: number, longText: number, logo: number, extra: Partial<EstimateInput> = {}) =>
+      own({ ownItemKind: "stole", stolePlacements: { text, longText, logo }, ...extra });
+
+    it("prices $25 per text placement, $40 per long vertical phrase and $45 per logo", () => {
+      expect(stole(1, 0, 0)).toMatchObject({ perPieceLow: 25, perPieceHigh: 25, totalLow: 25, setupFee: 0 });
+      expect(stole(0, 1, 0)).toMatchObject({ perPieceLow: 40, totalLow: 40 });
+      expect(stole(0, 0, 1)).toMatchObject({ perPieceLow: 45, totalLow: 45, setupFee: 0 });
+    });
+
+    it("adds up the placements on one stole and has no quantity tiers or setup, even for a company", () => {
+      expect(stole(2, 0, 1)).toMatchObject({ perPieceLow: 95, totalLow: 95 });
+      expect(stole(1, 1, 1, { quantity: 30, forCompany: true })).toMatchObject({ perPieceLow: 110, totalLow: 3300, setupFee: 0, firstPiece: null });
+      expect(priceText(stole(1, 0, 1, { quantity: 2 })!)).toBe("Starting price: $70 each, so $140 for 2, before tax and any shipping.");
+    });
+
+    it("gives no price until what goes on the stole is known", () => {
+      expect(own({ ownItemKind: "stole" })).toBeNull();
+      expect(own({ ownItemKind: "stole", stolePlacements: null })).toBeNull();
+      expect(stole(0, 0, 0)).toBeNull();
+      expect(stole(-1, 1, 0)).toBeNull();
+      expect(stole(1.5, 0, 0)).toBeNull();
+      expect(stoleEach(undefined)).toBeNull();
+      expect(stole(1, 0, 0, { needsPersonPrice: true })).toBeNull();
+      expect(stole(1, 0, 0, { decorationMethod: "dtf" })).toBeNull();
+    });
+
+    it("leaves a stole needed within 5 business days to the owner, since the sheet's rush fee is unclear", () => {
+      // TODAY is Sunday 2026-11-22: Friday the 27th is 5 business days out, Monday the 30th is 6.
+      expect(stole(1, 0, 0, { requestedDate: "2026-11-22" })).toBeNull();
+      expect(stole(1, 0, 0, { requestedDate: "2026-11-23" })).toBeNull();
+      expect(stole(1, 0, 0, { requestedDate: "2026-11-27" })).toBeNull();
+      expect(stole(1, 0, 0, { requestedDate: "2026-11-30" })).toMatchObject({ perPieceLow: 25, rushPercent: 0 });
+    });
+
+    it("changes no other price: shirts, jackets and the hidden rush on them stay as they were", () => {
+      expect(own({ ownItemKind: "shirt", designSpot: "left-chest", designKind: "text" })).toMatchObject({ perPieceLow: 25, totalLow: 25 });
+      expect(own({ ownItemKind: "jacket", designSpot: "large-back", quantity: 1, forCompany: true })).toMatchObject({ perPieceLow: 100, totalLow: 150 });
+      expect(own({ ownItemKind: "shirt", designSpot: "left-chest", designKind: "text", stolePlacements: { text: 3, longText: 0, logo: 0 } })).toMatchObject({ perPieceLow: 25 });
+      expect(own({ ownItemKind: "shirt", designSpot: "left-chest", quantity: 2, requestedDate: "2026-11-22" })).toMatchObject({ firstPiece: 75, eachAfter: 37.5 });
+    });
   });
 
   it("prices a gift from the gift sheet: text $25 then $20, a logo $50 then $25, never a setup line", () => {

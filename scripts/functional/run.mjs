@@ -12,6 +12,7 @@ import pg from "pg";
 import { runCustomerImportChecks } from "./customer-import.mjs";
 import { runInvoicingChecks } from "./invoicing.mjs";
 import { isolatedEnvironment, isolationProblems } from "./isolation.mjs";
+import { runSashChatChecks } from "./sash-chat.mjs";
 import { startStandIns } from "./stand-ins.mjs";
 
 const problems = isolationProblems(process.env);
@@ -195,6 +196,7 @@ try {
 
   await runInvoicingChecks({ origin, database, standIns, check });
   await runCustomerImportChecks({ origin, database, standIns, check });
+  await runSashChatChecks({ origin, database, standIns, check });
 } catch (error) {
   check("functional run", false, error instanceof Error ? error.message : String(error));
 } finally {

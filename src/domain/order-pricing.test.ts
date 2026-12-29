@@ -82,6 +82,18 @@ describe("rules", () => {
     expect([at(11), at(12), at(144)]).toEqual([24, 18, 9.5]);
   });
 
+  it("keeps a customer's sash at $40 flat and leaves a stole to the owner", () => {
+    const state = build([
+      customer("m1", [
+        ...item("sash", { supply: "customer", ownItemKind: "sash", quantity: 3, method: "embroidery" }),
+        ...item("stole", { supply: "customer", ownItemKind: "stole", quantity: 2, method: "embroidery" }),
+      ]),
+    ]);
+    const estimate = priceOrder(state, OPTIONS);
+    expect(estimate.lines.map((line) => [line.itemId, line.perPieceLow, line.basis])).toEqual([["sash", 40, "customer's sash, flat price"]]);
+    expect(estimate.unpriced).toEqual([{ itemId: "stole", label: expect.any(String), reason: expect.stringContaining("priced by what goes on it") }]);
+  });
+
   it("prices customer-supplied and shop-supplied lines in one order", () => {
     const state = build([
       customer("m1", [
