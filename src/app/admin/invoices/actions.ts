@@ -19,11 +19,21 @@ import {
   markReviewed,
   saveDraft,
   saveInvoiceDetails,
+  restoreInvoice,
   startRevision,
   updateCustomer,
   updateCustomerAddress,
 } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, sendPaymentReminder, textInvoiceLink, voidInvoice } from "@/server/invoicing";
+import {
+  PAID_OUTSIDE_METHODS,
+  finalizeInvoice,
+  recordPaymentOutsideStripe,
+  removeInvoice,
+  sendInvoice,
+  sendPaymentReminder,
+  textInvoiceLink,
+  voidInvoice,
+} from "@/server/invoicing";
 import { MAX_REMINDER_LENGTH } from "@/domain/payment-reminder";
 import { dialable } from "@/domain/follow-up";
 import { checkoutLineItems } from "@/server/stripe";
@@ -296,6 +306,36 @@ export async function deleteInvoiceAction(formData: FormData): Promise<void> {
   // Throwing away a revision goes back to the invoice it was revising, which never changed.
   if (deleted && invoice?.revises_id) redirect(`/admin/invoices/${invoice.revises_id}?notice=revision-discarded`);
   redirect(deleted ? "/admin/invoices?notice=deleted" : `/admin/invoices/${id.data}?error=not-draft`);
+}
+
+/**
+ * The trash can on the Invoices list, after the browser asked "are you sure". See removeInvoice for
+ * what happens to each kind of invoice. Goes back to the same month or search.
+ */
+export async function removeInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const back = new URLSearchParams();
+  const month = formData.get("month");
+  const q = formData.get("q");
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
+  if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success || formData.get("confirm") !== "yes") {
+    back.set("notice", "delete-confirm");
+    redirect(`/admin/invoices?${back}`);
+  }
+  const result = await removeInvoice(id.data);
+  back.set("notice", `remove-${result}`);
+  redirect(`/admin/invoices?${back}`);
+}
+
+/** Puts an invoice deleted from the list back on it. */
+export async function restoreInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const restored = await restoreInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}?${restored ? "notice=restored" : "error=not-deleted"}`);
 }
 
 /** Checks the mailbox now instead of waiting for the schedule. */

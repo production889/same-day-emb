@@ -71,6 +71,8 @@ export interface InvoiceRow {
   po_number: string | null;
   /** On a revision: the finalized invoice it replaces once it is finalized itself. */
   revises_id: string | null;
+  /** Set when staff deleted a finalized invoice from the Invoices list; it is hidden, not removed. */
+  deleted_at: string | null;
   total_cents: number | null;
   stripe_invoice_id: string | null;
   stripe_content_hash: string | null;
@@ -113,7 +115,7 @@ export interface InvoiceEmailRow {
 const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.text_phone, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
-         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.payment_terms, i.headline, i.po_number, i.revises_id, i.total_cents,
+         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.payment_terms, i.headline, i.po_number, i.revises_id, i.deleted_at, i.total_cents,
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_attempt, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
@@ -225,7 +227,13 @@ export async function setStripeCustomer(id: string, stripeCustomerId: string): P
 // ---------------------------------------------------------------------------
 
 export async function listInvoices(): Promise<InvoiceRow[]> {
-  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} ORDER BY i.updated_at DESC LIMIT 200`);
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.deleted_at IS NULL ORDER BY i.updated_at DESC LIMIT 200`);
+  return result.rows;
+}
+
+/** Invoices deleted from the list (hidden, kept), newest first, for restoring. */
+export async function listDeletedInvoices(): Promise<InvoiceRow[]> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC LIMIT 200`);
   return result.rows;
 }
 
@@ -347,6 +355,24 @@ export async function moveCustomerLink(fromId: string, toId: string): Promise<vo
   } finally {
     client.release();
   }
+}
+
+/**
+ * Hides a finalized invoice from the back office lists (the trash can). Only paid or void ones: an
+ * unpaid one is voided in Stripe first (see removeInvoice), so nobody can pay an invoice we hid. Any
+ * revision being drafted for it is dropped with it.
+ */
+export async function hideInvoice(id: string): Promise<boolean> {
+  const db = await pool();
+  const result = await db.query("UPDATE invoices SET deleted_at = now() WHERE id = $1 AND status IN ('paid', 'void') AND deleted_at IS NULL", [id]);
+  await db.query("DELETE FROM invoices WHERE revises_id = $1 AND status = 'draft'", [id]);
+  return result.rowCount === 1;
+}
+
+/** Puts a deleted invoice back on the lists. */
+export async function restoreInvoice(id: string): Promise<boolean> {
+  const result = await (await pool()).query("UPDATE invoices SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL", [id]);
+  return result.rowCount === 1;
 }
 
 export async function createManualInvoice(id: string): Promise<void> {

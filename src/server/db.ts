@@ -279,6 +279,9 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS po_number TEXT;
 -- can't change a finalized invoice's lines, so finalizing the revision voids the original in Stripe and
 -- makes a new Stripe invoice; the customer's link moves to the revision. One revision draft at a time.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revises_id UUID REFERENCES invoices (id);
+-- The trash can on the Invoices list. A finalized invoice can't be deleted in Stripe, so ours is hidden,
+-- not removed: Stripe keeps its record, payments stay recorded, and it can be restored.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_revision_draft ON invoices (revises_id) WHERE revises_id IS NOT NULL AND status = 'draft';
 -- How every invoice looks (the Customize screen): one row. look holds the business details, terms,
 -- color, sizes and spacing (src/domain/invoice-look.ts); the logo is stored as bytes, PNG or JPEG.
@@ -1090,7 +1093,7 @@ export async function countQuotesByStatus(): Promise<Record<QuoteStatus, number>
 }
 
 /** A paid invoice made by hand, or one whose quote isn't marked paid. Paid quotes are listed themselves. */
-export const PAID_INVOICE_NOT_ON_A_PAID_QUOTE = `i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid')`;
+export const PAID_INVOICE_NOT_ON_A_PAID_QUOTE = `i.status = 'paid' AND i.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid')`;
 
 export async function getQuote(id: string): Promise<QuoteRow | null> {
   const result = await (await pool()).query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM quotes WHERE id = $1`, [id]);

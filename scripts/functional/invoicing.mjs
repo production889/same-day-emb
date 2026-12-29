@@ -728,6 +728,67 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     );
   }
 
+  // --- Trash can on the Invoices list ---------------------------------------------------------------
+  // A draft is deleted for good. A finalized invoice can't be deleted in Stripe, so ours is hidden and
+  // kept: an unpaid one is voided in Stripe first, a paid one keeps its payment. Both can be restored.
+  const trashMarker = (number) => `aria-label="Delete invoice INV${number}"`;
+  const numberOf = async (id) => (await one("SELECT number::text AS n FROM invoices WHERE id = $1", [id])).n;
+  const newFinalized = async (name, price) => {
+    const made = await submit("/admin/invoices", "Create invoice");
+    const id = invoiceIdFrom(made.location);
+    await submit(`/admin/invoices/${id}`, "Save draft", { customerName: name, customerEmail: `${name.split(" ")[0].toLowerCase()}@example.test`, desc_0: "tees", qty_0: "10", price_0: price, fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
+    await submit(`/admin/invoices/${id}`, "Finalize and get payment link");
+    return id;
+  };
+
+  const trashDraft = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
+  const trashDraftNumber = await numberOf(trashDraft);
+  const listPage = await page("/admin/invoices");
+  check("every invoice on the list has a trash can", listPage.includes(trashMarker(trashDraftNumber)));
+  const unconfirmed = await submit("/admin/invoices", trashMarker(trashDraftNumber), { confirm: null });
+  check("without the confirmation nothing is deleted", unconfirmed.location?.includes("notice=delete-confirm") && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [trashDraft])).n === 1, String(unconfirmed.location));
+  const draftGone = await submit("/admin/invoices", trashMarker(trashDraftNumber));
+  check(
+    "the trash can deletes a draft for good and stays on the list",
+    draftGone.location?.startsWith("/admin/invoices?") && draftGone.location.includes("notice=remove-deleted") && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [trashDraft])).n === 0,
+    String(draftGone.location),
+  );
+
+  const trashOpen = await newFinalized("Robin Trash", "11");
+  const trashOpenStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [trashOpen])).stripe_invoice_id;
+  const stripeCountBeforeTrash = standIns.invoices.size;
+  const openGone = await submit("/admin/invoices", trashMarker(await numberOf(trashOpen)));
+  const openRow = await one("SELECT status, deleted_at FROM invoices WHERE id = $1", [trashOpen]);
+  check(
+    "deleting an unpaid invoice voids it in Stripe first, so it can't be paid, and keeps our record",
+    openGone.location?.includes("notice=remove-voided-and-hidden") && openRow.status === "void" && openRow.deleted_at !== null && standIns.invoices.get(trashOpenStripe)?.status === "void" && standIns.invoices.size === stripeCountBeforeTrash,
+    JSON.stringify({ location: openGone.location, openRow }),
+  );
+  check("a deleted invoice is gone from the list", !(await page("/admin/invoices")).includes(`/admin/invoices/${trashOpen}"`));
+
+  const trashPaid = await newFinalized("Sky Paid", "13");
+  const trashPaidStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [trashPaid])).stripe_invoice_id;
+  standIns.payInvoice(trashPaidStripe);
+  await webhook(standIns.signedEvent({ id: "evt_test_paid_trash", type: "invoice.paid", data: { object: { id: trashPaidStripe } } }));
+  check("an invoice to delete is paid", (await statusOf(trashPaid)) === "paid");
+  check("the Paid tab lists it before it is deleted", (await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`));
+  const paidGone = await submit("/admin/invoices", trashMarker(await numberOf(trashPaid)));
+  const trashPaidRow = await one("SELECT status, deleted_at, amount_paid_cents FROM invoices WHERE id = $1", [trashPaid]);
+  check(
+    "a paid invoice can be deleted: it leaves the lists, its payment stays recorded here and in Stripe",
+    paidGone.location?.includes("notice=remove-hidden") && trashPaidRow.status === "paid" && trashPaidRow.deleted_at !== null && trashPaidRow.amount_paid_cents === 13000 && standIns.invoices.get(trashPaidStripe)?.status === "paid" && !(await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`),
+    JSON.stringify({ location: paidGone.location, trashPaidRow }),
+  );
+  const deletedList = await page("/admin/invoices?deleted=1");
+  check("deleted invoices are listed with Restore", deletedList.includes(`/admin/invoices/${trashPaid}`) && deletedList.includes(`/admin/invoices/${trashOpen}`) && deletedList.includes("Restore"));
+  check("a deleted invoice's page says so", (await page(`/admin/invoices/${trashPaid}`)).includes("Deleted from the Invoices list"));
+  const restored = await submit("/admin/invoices?deleted=1", `value="${trashPaid}"`);
+  check(
+    "Restore puts a deleted invoice back on the list",
+    restored.location?.includes(`/admin/invoices/${trashPaid}?notice=restored`) && (await one("SELECT deleted_at FROM invoices WHERE id = $1", [trashPaid])).deleted_at === null && (await page("/admin/invoices")).includes(`/admin/invoices/${trashPaid}"`),
+    String(restored.location),
+  );
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;

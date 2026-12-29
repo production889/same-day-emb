@@ -9,7 +9,9 @@ import { alertOwnerByText, hi, textCustomer, type TextResult } from "./texting";
 import {
   applyStripeStatus,
   claimFinalize,
+  deleteDraftInvoice,
   getInvoice,
+  hideInvoice,
   invoiceLinkToken,
   markInvoiceOpen,
   markInvoiceSent,
@@ -293,6 +295,35 @@ export async function voidInvoice(id: string): Promise<"ok" | "not-open" | "stri
   }
   await refreshFromStripe(invoice.stripe_invoice_id);
   return (await getInvoice(id))?.status === "void" ? "ok" : "stripe-failed";
+}
+
+export type RemoveResult = "deleted" | "hidden" | "voided-and-hidden" | "not-found" | "stripe-failed";
+
+/**
+ * The trash can on the Invoices list. A draft is deleted for good (with any unused Stripe draft). A
+ * finalized invoice can't be deleted in Stripe, so it is hidden and kept: an unpaid one is voided in
+ * Stripe first, so the customer can't pay it; a paid or void one is only hidden, and its payment stays
+ * recorded in Stripe and here. Hidden invoices can be restored from their own page.
+ */
+export async function removeInvoice(id: string): Promise<RemoveResult> {
+  let invoice = await getInvoice(id);
+  if (invoice === null || invoice.deleted_at !== null) return "not-found";
+  if (invoice.status === "draft") {
+    if (invoice.stripe_invoice_id !== null) await deleteStripeDraft(invoice.stripe_invoice_id).catch(() => {});
+    return (await deleteDraftInvoice(id)) ? "deleted" : "not-found";
+  }
+  let voided = false;
+  if (invoice.status === "open") {
+    // Stripe may know of a payment we haven't heard about yet; voidInvoice only voids if it is still open.
+    if (invoice.stripe_invoice_id !== null) await refreshFromStripe(invoice.stripe_invoice_id).catch(() => {});
+    invoice = (await getInvoice(id)) ?? invoice;
+    if (invoice.status === "open") {
+      if ((await voidInvoice(id)) !== "ok") return "stripe-failed";
+      voided = true;
+    }
+  }
+  if (!(await hideInvoice(id))) return "not-found";
+  return voided ? "voided-and-hidden" : "hidden";
 }
 
 export const PAID_OUTSIDE_METHODS = ["Clover", "Cash", "Zelle", "Check"] as const;
