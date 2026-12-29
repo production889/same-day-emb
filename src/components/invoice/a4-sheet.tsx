@@ -9,10 +9,11 @@ export const A4_HEIGHT = 1123;
 /**
  * The invoice shown as one A4 page, the same page the PDF prints on. A short invoice keeps its size
  * with white space below; a long one is shrunk evenly until it fits. The page itself is scaled to the
- * width it has (up to `largest` times), then by `zoom`. Sizes are set from script, because the site's
- * Content Security Policy allows no style attributes.
+ * width it has (up to `largest` times) and, with `fitScreen`, also to the height left on the screen
+ * above any `[data-screen-bar]` fixed to the bottom, so the whole page shows at once. Then by `zoom`.
+ * Sizes are set from script, because the site's Content Security Policy allows no style attributes.
  */
-export function A4Sheet({ children, zoom = 1, largest = 1.3 }: { children: ReactNode; zoom?: number; largest?: number }) {
+export function A4Sheet({ children, zoom = 1, largest = 1.3, fitScreen = false }: { children: ReactNode; zoom?: number; largest?: number; fitScreen?: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -33,17 +34,24 @@ export function A4Sheet({ children, zoom = 1, largest = 1.3 }: { children: React
         if (Math.abs(next - scale) < 0.005) break;
         scale = next;
       }
-      // Then the whole page to the room it has.
+      // Then the whole page to the room it has: the width, and with fitScreen the screen's height too.
       const room = outer.clientWidth;
-      const toWidth = room > 0 ? Math.min(largest, room / A4_WIDTH) : 1;
-      sheet.style.setProperty("zoom", String(toWidth * zoom));
+      let fitted = room > 0 ? Math.min(largest, room / A4_WIDTH) : 1;
+      if (fitScreen) fitted = Math.min(fitted, heightRoom(outer) / A4_HEIGHT);
+      sheet.style.setProperty("zoom", String(fitted * zoom));
     };
     fit();
     const observer = new ResizeObserver(fit);
     if (frame.current) observer.observe(frame.current);
     if (content.current) observer.observe(content.current);
-    return () => observer.disconnect();
-  }, [zoom, largest]);
+    window.addEventListener("resize", fit);
+    document.addEventListener("fullscreenchange", fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+      document.removeEventListener("fullscreenchange", fit);
+    };
+  }, [zoom, largest, fitScreen]);
 
   return (
     <div ref={frame} className="w-full">
@@ -55,4 +63,15 @@ export function A4Sheet({ children, zoom = 1, largest = 1.3 }: { children: React
       </div>
     </div>
   );
+}
+
+/** The screen height the page may use: from where it starts to the bar fixed at the bottom (or the screen's foot in full screen). */
+function heightRoom(frame: HTMLElement): number {
+  const gap = 16;
+  if (document.fullscreenElement) return Math.max(240, window.innerHeight - 2 * 32);
+  const top = frame.getBoundingClientRect().top + window.scrollY;
+  const bar = document.querySelector<HTMLElement>("[data-screen-bar]");
+  const barHeight = bar && getComputedStyle(bar).position === "fixed" ? bar.getBoundingClientRect().height : 0;
+  // Never below a readable minimum when banners above take most of the screen.
+  return Math.max(240, window.innerHeight - top - barHeight - gap);
 }

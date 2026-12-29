@@ -19,7 +19,7 @@ export function SheetViewer({ children }: { children: ReactNode }) {
   return (
     <div ref={frame} className="relative bg-[#e8ebf3] py-4 fullscreen:overflow-auto fullscreen:p-8">
       <div className="mx-auto w-full px-2 sm:px-16">
-        <A4Sheet zoom={STEPS[step]}>{children}</A4Sheet>
+        <A4Sheet zoom={STEPS[step]} fitScreen largest={1.5}>{children}</A4Sheet>
       </div>
       <div className="sticky bottom-4 ml-2 flex w-10 flex-col overflow-hidden rounded-lg shadow-md sm:ml-4">
         <button type="button" onClick={() => setStep((current) => Math.min(current + 1, STEPS.length - 1))} disabled={step === STEPS.length - 1} aria-label="Zoom in" className={button}>

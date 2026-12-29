@@ -711,7 +711,7 @@ export default async function InvoicePage({
             <>
               {/* Room for the bar fixed at the bottom. */}
               <div className="h-40" aria-hidden />
-              <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-charcoal shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:left-60">
+              <div data-screen-bar="" className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-charcoal shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:left-60">
                 <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 pb-2">
                   <div className="flex items-end justify-between gap-3">
                     <div>
