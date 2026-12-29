@@ -355,7 +355,9 @@ export async function setInvoiceListViewAction(formData: FormData): Promise<void
   const q = formData.get("q");
   if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
   if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
-  redirect(`/admin/invoices${back.size ? `?${back}` : ""}`);
+  // Back with the Filters drop-down still open, so the other switch is one click away.
+  back.set("filters", "open");
+  redirect(`/admin/invoices?${back}`);
 }
 
 /** Checks the mailbox now instead of waiting for the schedule. */
