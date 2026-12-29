@@ -1,8 +1,8 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
-import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, TaxTreatment } from "@/domain/invoice";
+import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, PaymentTerms, TaxTreatment } from "@/domain/invoice";
 import type { Address } from "@/domain/address";
 
 import { PAID_INVOICE_NOT_ON_A_PAID_QUOTE, pool, type QuoteRow } from "./db";
@@ -65,6 +65,7 @@ export interface InvoiceRow {
   tax_treatment: TaxTreatment | null;
   tax_cents: number | null;
   due_days: number | null;
+  payment_terms: PaymentTerms | null;
   total_cents: number | null;
   stripe_invoice_id: string | null;
   stripe_content_hash: string | null;
@@ -107,7 +108,7 @@ export interface InvoiceEmailRow {
 const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.text_phone, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
-         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,
+         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.payment_terms, i.total_cents,
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_attempt, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
@@ -126,6 +127,7 @@ export function toDraft(invoice: InvoiceRow): InvoiceDraft {
     taxTreatment: invoice.tax_treatment,
     taxCents: invoice.tax_cents,
     dueDays: invoice.due_days,
+    paymentTerms: invoice.payment_terms,
     deadline: invoice.deadline,
     needsReview: invoice.needs_review,
     emailKind: invoice.email_kind,
@@ -233,6 +235,24 @@ export async function getInvoice(id: string): Promise<InvoiceRow | null> {
   return result.rows[0] ?? null;
 }
 
+/**
+ * The customer's link token for a finished invoice, made the first time it is asked for. Drafts get none:
+ * nothing reaches a customer before a person finalizes the invoice.
+ */
+export async function invoiceLinkToken(id: string): Promise<string | null> {
+  const result = await (await pool()).query<{ public_token: string }>(
+    `UPDATE invoices SET public_token = COALESCE(public_token, $2) WHERE id = $1 AND status IN ('open', 'paid') RETURNING public_token`,
+    [id, randomBytes(32).toString("hex")],
+  );
+  return result.rows[0]?.public_token ?? null;
+}
+
+/** A finished invoice by its customer link token. Drafts are never found this way. */
+export async function getInvoiceByToken(token: string): Promise<InvoiceRow | null> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.public_token = $1 AND i.status IN ('open', 'paid', 'void')`, [token]);
+  return result.rows[0] ?? null;
+}
+
 export async function getInvoiceByStripeId(stripeInvoiceId: string): Promise<InvoiceRow | null> {
   const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.stripe_invoice_id = $1`, [stripeInvoiceId]);
   return result.rows[0] ?? null;
@@ -320,13 +340,14 @@ export interface DraftFields {
   taxTreatment: TaxTreatment | null;
   taxCents: number | null;
   dueDays: number | null;
+  paymentTerms: PaymentTerms | null;
 }
 
 /** Saves a draft. Returns false when the invoice is no longer a draft, or is being finalized right now. */
 export async function saveDraft(id: string, fields: DraftFields): Promise<boolean> {
   const result = await (await pool()).query(
     `UPDATE invoices SET customer_id = $2, items = $3::jsonb, fulfillment = $4, deadline = $5, decoration = $6, notes = $7,
-            tax_treatment = $8, tax_cents = $9, due_days = $10, updated_at = now()
+            tax_treatment = $8, tax_cents = $9, due_days = $10, payment_terms = $11, updated_at = now()
       WHERE id = $1 AND status = 'draft' AND (finalizing_at IS NULL OR finalizing_at < now() - interval '2 minutes')`,
     [
       id,
@@ -339,6 +360,7 @@ export async function saveDraft(id: string, fields: DraftFields): Promise<boolea
       fields.taxTreatment,
       fields.taxCents,
       fields.dueDays,
+      fields.paymentTerms,
     ],
   );
   return result.rowCount === 1;

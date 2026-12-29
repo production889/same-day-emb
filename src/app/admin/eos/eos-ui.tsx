@@ -84,8 +84,8 @@ export function PersonSelect({ people, value, name = "who", label = "Who" }: { p
   );
 }
 
-/** A person's name from their key. Someone whose login was turned off still shows as "Former integrator". */
-export const nameOf = (people: Person[], key: string): string => people.find((person) => person.key === key)?.name ?? "Former integrator";
+/** A person's name from their key. Someone whose login was turned off still shows as "Former team member". */
+export const nameOf = (people: Person[], key: string): string => people.find((person) => person.key === key)?.name ?? "Former team member";
 
 export function Empty({ children }: { children: React.ReactNode }) {
   return <p className="px-5 py-8 text-center text-sm text-slate">{children}</p>;

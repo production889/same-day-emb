@@ -24,8 +24,15 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
 2. **Finalize and get payment link.** Creates the Stripe customer, a draft Stripe invoice
    (`collection_method=send_invoice`, `auto_advance=false`), its lines, then finalizes it and stores
    `hosted_invoice_url`. Nothing is emailed. The invoice can no longer be edited.
-3. **Customer's copy.** On a finalized invoice: **Print or download PDF** opens Stripe's PDF of the
-   invoice (`invoice_pdf`). **Email invoice to customer** sends an unpaid invoice through Stripe
+3. **Customer's copy.** A finalized invoice opens on the invoice itself, laid out like the Invoice Fly
+   invoices the owner uses (`src/components/invoice/invoice-document-view.tsx`), made from the invoice's
+   own lines and totals (`src/domain/invoice-document.ts`). **Download PDF** gives the same invoice as a
+   PDF made by this site (`src/server/invoice-pdf.ts`, at `/admin/invoices/<id>/pdf`), with a Pay now
+   button to Stripe while it is unpaid. **Customer's link** (`/i/<token>`) opens that invoice and its PDF
+   for the customer without signing in; the token is 64 random hex characters, made the first time a
+   finished invoice is opened, and drafts never get one. **Copy link** copies it, and **Text the invoice
+   link** texts it. **Stripe's invoice PDF** still opens Stripe's own PDF (`invoice_pdf`).
+   **Email invoice to customer** sends an unpaid invoice through Stripe
    (`/v1/invoices/:id/send`), with its pay button. For a paid invoice, **Email a copy to customer** sends
    our own note through Resend with the link to Stripe's page for it, where the customer can download the
    invoice and receipt; Stripe's own invoice email is meant for collecting payment. An address typed
@@ -51,14 +58,17 @@ decoration; notes; paid or not. No prices. The site header and footer are left o
   invoices. There are no owner-approved pricing rules for invoices yet.
 - An invoice made from an approved quote copies the approved lines to the cent and locks them. Its total
   must equal the quote's approved total or no invoice is made. One live invoice per quote.
-- Tax is never worked out. Staff choose "no sales tax" or type the tax amount, which becomes its own
-  line. Stripe Tax is not used.
+- Sales tax on a draft is worked out at the owner's rate (`SALES_TAX_RATE` in `src/config/pricing.ts`)
+  on the items and setup fee, less any discount; shipping is not taxed. Staff untick it for a tax-exempt
+  customer. It becomes its own line. Stripe Tax is not used. (Owner's decision, 2026-12-28.)
+- Staff no longer pick a due date: a draft is due the day after it is finalized. Staff mark it "Paid in
+  full" or "Deposit"; that is a label and does not change the amount charged.
 - Only Stripe marks an invoice paid or void. Recording a cash payment asks Stripe to do it. The webhook checks Stripe's signature, records each event
   id once, and then reads the invoice's state from Stripe itself. Opening an unpaid invoice (or the
   list) also asks Stripe. An email that says "I paid" is attached to the invoice and changes nothing.
 - When an invoice made from a quote is paid, the quote is marked paid too, so the quote's own payment
   link stops working.
-- Duplicates are stopped by the database: one draft per New invoice click (the page supplies the id),
+- Duplicates are stopped by the database: one draft per Create invoice click (the page supplies the id),
   one invoice per quote, one draft per email thread, each email handled once, each Stripe event handled
   once. Finalizing takes a two-minute claim on the invoice, and every Stripe write that creates
   something carries an idempotency key.
