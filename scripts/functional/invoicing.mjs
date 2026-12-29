@@ -810,6 +810,39 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     `${detailsOn} ${remindersOff}`,
   );
 
+  // --- Filters: Status, Group by and Reset -----------------------------------------------------------
+  const filtersPage = await page("/admin/invoices");
+  check("the Filters drop-down has Status, Group by, Reset and both switches", ["Filters", "Reset", "Status", "Group by", ">Overdue<", ">Weekly<", "Text reminders", "Order &amp; due dates"].every((text) => filtersPage.includes(text)));
+  check("by default the list is grouped by month", filtersPage.includes(`aria-label="${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "America/Los_Angeles" }).format(new Date())}"`));
+  const choose = async (setting, value) => {
+    const fields = formOn(filtersPage, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return { cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "", location: response.headers.get("location") ?? "" };
+  };
+  const paidOnly = await choose("status", "paid");
+  const daily = await choose("group", "daily");
+  const asPicked = (await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${paidOnly.cookie}; ${daily.cookie}` } })).text()).replace(/<!-- -->/g, "");
+  // Only the list's status labels, not the Filters chips above it.
+  const listPart = (html) => html.slice(html.indexOf("<section aria-label="), html.indexOf("Deleted invoices"));
+  const statusesListed = (html) => [...listPart(html).matchAll(/>(Draft|Unpaid|Overdue|Paid|Void)(?: · [^<]*)?</g)].map((match) => match[1]);
+  check(
+    "Paid shows only paid invoices, grouped by day, and the drop-down stays open",
+    paidOnly.cookie === "invoice_list_status=paid" && daily.cookie === "invoice_list_group=daily" && paidOnly.location.includes("filters=open") && statusesListed(asPicked).length > 0 && statusesListed(asPicked).every((label) => label === "Paid") && /aria-label="(Sun|Mon|Tue|Wed|Thu|Fri|Sat), /.test(asPicked),
+    JSON.stringify({ paidOnly, daily, listed: statusesListed(asPicked) }),
+  );
+  const unpaidOnly = await choose("status", "unpaid");
+  const unpaidList = statusesListed(await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${unpaidOnly.cookie}` } })).text());
+  check("Unpaid shows unpaid and overdue invoices only", unpaidList.length > 0 && unpaidList.every((label) => label === "Unpaid" || label === "Overdue"), JSON.stringify(unpaidList));
+  const resetFields = formOn(filtersPage, 'name="setting" value="reset"');
+  const reset = await post("/admin/invoices", resetFields);
+  const cleared = reset.headers.getSetCookie?.() ?? [];
+  check(
+    "Reset puts Status back to All and Group by back to Monthly",
+    cleared.some((line) => line.startsWith("invoice_list_status=;") && /Max-Age=0/i.test(line)) && cleared.some((line) => line.startsWith("invoice_list_group=;") && /Max-Age=0/i.test(line)),
+    JSON.stringify(cleared),
+  );
+
   // --- Shirt color and total pieces ------------------------------------------------------------------
   const colored = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
   const coloredPath = `/admin/invoices/${colored}`;

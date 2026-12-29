@@ -9,7 +9,7 @@ import { SALES_TAX_RATE } from "@/config/pricing";
 import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, isShirtColor, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
-import { LIST_VIEW_COOKIES } from "./list-view";
+import { LIST_VIEW_COOKIES, isListGroup, isStatusFilter } from "./list-view";
 import { getQuote } from "@/server/db";
 import { runEmailIntake } from "@/server/email-intake";
 import {
@@ -346,9 +346,16 @@ export async function restoreInvoiceAction(formData: FormData): Promise<void> {
 export async function setInvoiceListViewAction(formData: FormData): Promise<void> {
   await requireAdmin();
   const setting = formData.get("setting");
-  const value = formData.get("value") === "on" ? "on" : "off";
-  if (setting === "reminders" || setting === "details") {
-    (await cookies()).set(LIST_VIEW_COOKIES[setting], value, { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365 });
+  const raw = formData.get("value");
+  const store = await cookies();
+  const remember = (name: string, value: string) =>
+    store.set(name, value, { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365 });
+  if (setting === "reminders" || setting === "details") remember(LIST_VIEW_COOKIES[setting], raw === "on" ? "on" : "off");
+  else if (setting === "status" && isStatusFilter(raw)) remember(LIST_VIEW_COOKIES.status, raw);
+  else if (setting === "group" && isListGroup(raw)) remember(LIST_VIEW_COOKIES.group, raw);
+  else if (setting === "reset") {
+    // Reset puts Status and Group by back to All and Monthly. The two switches keep what was picked.
+    for (const name of [LIST_VIEW_COOKIES.status, LIST_VIEW_COOKIES.group]) store.set(name, "", { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 0 });
   }
   const back = new URLSearchParams();
   const month = formData.get("month");
