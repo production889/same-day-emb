@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { hasAddress, readAddress } from "@/domain/address";
 import { SALES_TAX_RATE } from "@/config/pricing";
-import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
+import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, isShirtColor, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
 import { LIST_VIEW_COOKIES } from "./list-view";
@@ -105,6 +105,8 @@ function readItems(formData: FormData): InvoiceItem[] | "bad-item" {
       size: orNull(text(formData, `size_${index}`, 60).replace(/\s+/g, " ")),
       threadColor: orNull(text(formData, `thread_${index}`, 60).replace(/\s+/g, " ")),
       customerSupplied: formData.get(`csi_${index}`) === "yes",
+      // Only one of the basic colors on the picker; anything else posted is dropped.
+      shirtColor: isShirtColor(formData.get(`color_${index}`)) ? (formData.get(`color_${index}`) as string) : null,
     });
   }
   const extras: Array<[string, ItemKind, string]> = [

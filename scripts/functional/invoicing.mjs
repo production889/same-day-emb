@@ -810,6 +810,43 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     `${detailsOn} ${remindersOff}`,
   );
 
+  // --- Shirt color and total pieces ------------------------------------------------------------------
+  const colored = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
+  const coloredPath = `/admin/invoices/${colored}`;
+  await submit(coloredPath, "Save draft", {
+    customerName: "Jose Colors",
+    customerEmail: "jose.colors@example.test",
+    desc_0: "tees",
+    qty_0: "24",
+    price_0: "10",
+    color_0: "Navy",
+    desc_1: "hoodies",
+    qty_1: "12",
+    price_1: "30",
+    color_1: "Hot pink sparkle",
+    fulfillment: "pickup",
+    paymentTerms: "full",
+    chargeTax: null,
+    setupFee: "25",
+  });
+  const coloredItems = (await one("SELECT items FROM invoices WHERE id = $1", [colored])).items;
+  check(
+    "the picked shirt color is saved on the line, and only a color from the list",
+    coloredItems[0].shirtColor === "Navy" && coloredItems[1].shirtColor === null,
+    JSON.stringify(coloredItems),
+  );
+  const coloredDraft = (await page(coloredPath)).replace(/<!-- -->/g, "");
+  check("each item has a Shirt color button with the basic colors", coloredDraft.includes('name="color_1"') && coloredDraft.includes('value="Navy"') && coloredDraft.includes("Navy shirt") && coloredDraft.includes(">Purple<"));
+  check(
+    "the editor shows the total pieces of the whole order",
+    coloredDraft.includes("Total pieces") && />36</.test(coloredDraft),
+    JSON.stringify({ label: coloredDraft.includes("Total pieces"), n: />36</.test(coloredDraft), around: coloredDraft.slice(coloredDraft.indexOf("Total pieces"), coloredDraft.indexOf("Total pieces") + 200) }),
+  );
+  await submit(coloredPath, "Finalize and get payment link");
+  const coloredSheet = (await page(coloredPath)).replace(/<!-- -->/g, "");
+  check("the finished invoice prints the shirt color and the total pieces", coloredSheet.includes("Shirt color: Navy") && coloredSheet.includes("Total pieces:") && coloredSheet.includes(">36<"));
+  check("the production slip shows the shirt color", (await page(`${coloredPath}/production`)).replace(/<!-- -->/g, "").includes("· Navy"));
+
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
   const ssStart = standIns.ssRequests.length;

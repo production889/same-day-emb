@@ -1,4 +1,4 @@
-import { lineCents, PAYMENT_TERMS_LABELS, totals, type InvoiceDraft, type InvoiceItem, type InvoiceStatus, type PaymentTerms, type TaxTreatment } from "./invoice";
+import { lineCents, PAYMENT_TERMS_LABELS, totalPieces, totals, type InvoiceDraft, type InvoiceItem, type InvoiceStatus, type PaymentTerms, type TaxTreatment } from "./invoice";
 
 /**
  * What a finished invoice shows the customer, worked out once and drawn twice: as the PDF and as the page
@@ -13,6 +13,8 @@ export interface InvoiceDocument {
   status: InvoiceStatus;
   billTo: { name: string; lines: string[] };
   rows: DocumentRow[];
+  /** The number of pieces in the whole order. */
+  pieces: number;
   subtotalCents: number;
   discountCents: number;
   taxCents: number;
@@ -87,6 +89,7 @@ function rowFor(item: InvoiceItem): DocumentRow {
   const line = lineCents(item);
   const details = [
     item.style ? `Style: ${item.style}` : null,
+    item.shirtColor ? `Shirt color: ${item.shirtColor}` : null,
     item.size ? `Sizes: ${item.size}` : null,
     item.threadColor ? `Thread color: ${item.threadColor}` : null,
     item.customerSupplied ? "Customer's own item" : null,
@@ -124,6 +127,7 @@ export function invoiceDocument(source: DocumentSource): InvoiceDocument {
     billTo: { name, lines: [...address, source.customer_phone ? documentPhone(source.customer_phone) : null, source.customer_email].filter((line): line is string => Boolean(line)) },
     rows: source.items.map(rowFor),
     subtotalCents: sum.subtotalCents ?? 0,
+    pieces: totalPieces(source.items),
     discountCents: sum.discountCents,
     taxCents: sum.taxCents,
     totalCents,

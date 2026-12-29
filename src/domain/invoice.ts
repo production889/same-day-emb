@@ -43,6 +43,21 @@ export interface InvoiceItem {
   threadColor?: string | null;
   /** True when the customer brings the item and the shop only decorates it. */
   customerSupplied?: boolean;
+  /** The shirt (garment) color, picked from SHIRT_COLORS. Older lines have none. */
+  shirtColor?: string | null;
+}
+
+/** The basic shirt colors staff pick from while preparing an invoice. */
+export const SHIRT_COLORS = ["White", "Black", "Gray", "Red", "Blue", "Navy", "Yellow", "Green", "Orange", "Purple"] as const;
+export type ShirtColor = (typeof SHIRT_COLORS)[number];
+
+export function isShirtColor(value: unknown): value is ShirtColor {
+  return typeof value === "string" && (SHIRT_COLORS as readonly string[]).includes(value);
+}
+
+/** The number of pieces in the whole order: the quantities of the item lines (not setup, shipping or discount). */
+export function totalPieces(items: readonly Pick<InvoiceItem, "kind" | "quantity">[]): number {
+  return items.reduce((sum, item) => (item.kind === "item" ? sum + item.quantity : sum), 0);
 }
 
 export const TAX_TREATMENTS = ["none", "added", "in-quote"] as const;
@@ -198,7 +213,7 @@ export function formatCents(cents: number): string {
 
 /** The text of one line on the Stripe invoice. */
 export function stripeLineDescription(item: InvoiceItem): string {
-  const details = [item.style, item.size ? `size ${item.size}` : null, item.threadColor ? `${item.threadColor} thread` : null, item.customerSupplied ? "customer supplied" : null].filter(Boolean);
+  const details = [item.style, item.shirtColor ? `color ${item.shirtColor}` : null, item.size ? `size ${item.size}` : null, item.threadColor ? `${item.threadColor} thread` : null, item.customerSupplied ? "customer supplied" : null].filter(Boolean);
   const name = details.length > 0 ? `${item.description} (${details.join(", ")})` : item.description;
   if (item.kind !== "item" || item.unitCents === null) return name.slice(0, 250);
   return `${item.quantity} × ${name} at ${formatCents(item.unitCents)} each`.slice(0, 250);

@@ -155,6 +155,17 @@ export function InvoiceDocumentView({ document, payUrl, look, logoUrl, nonce, cl
             </tr>
           ))}
         </tbody>
+        {document.pieces > 0 ? (
+          <tfoot>
+            <tr className="border-b border-[#d9dbe0]">
+              <th scope="row" className="py-2 pr-2 pl-4 text-right text-[0.85em] font-bold uppercase sm:pr-3 sm:pl-10">
+                Total pieces:
+              </th>
+              <td className="px-2 py-2 text-right font-bold tabular-nums sm:px-3">{document.pieces}</td>
+              <td colSpan={2} />
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
 
       <dl className="ml-auto grid w-full max-w-xs grid-cols-[1fr_auto] gap-x-6 px-6 pt-5 text-[0.9em] sm:px-10">
