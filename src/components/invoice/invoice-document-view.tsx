@@ -3,6 +3,8 @@ import { formatCents } from "@/domain/invoice";
 import type { InvoiceDocument } from "@/domain/invoice-document";
 import { GRADIENT_FADE, lighten, textOn, type FontSize, type InvoiceLook, type LineSpacing, type LogoSize } from "@/domain/invoice-look";
 
+import { SheetColors } from "./sheet-colors";
+
 /*
  * The finished invoice as a sheet of paper, drawn like the PDF (src/server/invoice-pdf.ts) in the look set
  * on the Customize screen. Its colors are the invoice's own, not the page's theme, so it looks the same in
@@ -76,7 +78,13 @@ export function InvoiceDocumentView({ document, payUrl, look, logoUrl, nonce, cl
       aria-label={`Invoice ${document.number}`}
       className={`overflow-hidden bg-white ${INK} ${FONT_CLASSES[look.fontSize]} ${SPACING_CLASSES[look.lineSpacing]} shadow-md [--sde-lime:#0d1117] ${className}`}
     >
-      {nonce !== undefined ? <style nonce={nonce}>{`${SHEET_SELECTOR}{${variables}}`}</style> : null}
+      {nonce !== undefined ? (
+        <>
+          {/* The <style> colors the first page load; SheetColors keeps them after moving between pages. */}
+          <style nonce={nonce}>{`${SHEET_SELECTOR}{${variables}}`}</style>
+          <SheetColors variables={sheetColorVariables(look)} />
+        </>
+      ) : null}
       <header className="flex flex-wrap items-start justify-between gap-4 px-6 pt-8 sm:px-10">
         {logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- next/image sets an inline style, which the CSP blocks.
