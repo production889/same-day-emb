@@ -48,7 +48,7 @@ function baseUrl(): string {
   return `${process.env.STRIPE_BASE_URL ?? "https://api.stripe.com"}/v1`;
 }
 
-async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: URLSearchParams, idempotencyKey?: string): Promise<T> {
+async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: URLSearchParams, idempotencyKey?: string, version?: string): Promise<T> {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error("STRIPE_SECRET_KEY is not set");
   const response = await fetch(`${baseUrl()}${path}`, {
@@ -57,6 +57,7 @@ async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: U
       Authorization: `Bearer ${key}`,
       ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      ...(version ? { "Stripe-Version": version } : {}),
     },
     body,
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -103,8 +104,8 @@ function toInvoice(raw: RawInvoice): StripeInvoice {
       taxCents: [...(raw.total_taxes ?? []), ...(raw.total_tax_amounts ?? [])].reduce((sum, entry) => sum + (entry.amount ?? 0), 0),
       lineCount: raw.lines?.total_count ?? raw.lines?.data?.length ?? null,
     },
-    // A payment recorded as made outside Stripe may report nothing in amount_paid, so use the total.
-    amountPaidCents: raw.amount_paid || (raw.status === "paid" && raw.paid_out_of_band ? (raw.total ?? 0) : 0),
+    // An invoice marked paid outside Stripe may report only the deposits in amount_paid, or nothing, so it is the total.
+    amountPaidCents: raw.status === "paid" && raw.paid_out_of_band ? (raw.total ?? 0) : (raw.amount_paid ?? 0),
   };
 }
 
@@ -228,6 +229,46 @@ export async function sendStripeInvoice(stripeInvoiceId: string): Promise<Stripe
 export async function payStripeInvoiceOutOfBand(stripeInvoiceId: string): Promise<StripeInvoice> {
   if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
   return toInvoice(await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/pay`, new URLSearchParams({ paid_out_of_band: "true" }), `sde-paid-outside-${stripeInvoiceId}`));
+}
+
+/**
+ * The API version for Stripe's payment records, which invoices take as part payments (a deposit). Sent on
+ * those two calls only, so the account's own version still shapes every other answer.
+ */
+const PAYMENT_RECORDS_VERSION = "2026-09-30.endive";
+
+/**
+ * Records part of an invoice as paid outside Stripe (a deposit in cash or by Zelle, say): Stripe is told a
+ * payment of that amount was made, and it is attached to the invoice, which lowers what is left to pay.
+ * No money moves. `key` makes a repeated click record it once.
+ */
+export async function recordStripePartPayment(stripeInvoiceId: string, amountCents: number, method: string, key: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("A payment needs a positive amount");
+  const now = String(Math.floor(Date.now() / 1000));
+  const record = await call<{ id?: string }>(
+    "POST",
+    "/payment_records/report_payment",
+    new URLSearchParams({
+      "amount_requested[value]": String(amountCents),
+      "amount_requested[currency]": "usd",
+      initiated_at: now,
+      outcome: "guaranteed",
+      "guaranteed[guaranteed_at]": now,
+      "payment_method_details[type]": "custom",
+      "payment_method_details[custom][display_name]": method,
+      "processor_details[type]": "custom",
+      "processor_details[custom][payment_reference]": key,
+      description: `${method}, recorded by staff`,
+      "metadata[sde_payment]": key,
+    }),
+    `sde-payment-record-${key}`,
+    PAYMENT_RECORDS_VERSION,
+  );
+  if (!record.id) throw new Error("Stripe response had no payment record id");
+  return toInvoice(
+    await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/attach_payment`, new URLSearchParams({ payment_record: record.id }), `sde-attach-${key}`, PAYMENT_RECORDS_VERSION),
+  );
 }
 
 export async function voidStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {

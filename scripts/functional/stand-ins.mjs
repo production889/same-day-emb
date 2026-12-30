@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Text conversations the site asked to have read for an invoice. */
@@ -41,7 +41,9 @@ export async function startStandIns() {
   const customers = new Map();
   /** Responses by Idempotency-Key, as Stripe keeps them: the same key gives the same answer and makes nothing new. */
   const idempotent = new Map();
-  const counts = { invoiceSends: 0, replays: 0, outOfBandPays: 0 };
+  const counts = { invoiceSends: 0, replays: 0, outOfBandPays: 0, partPayments: 0 };
+  // Stripe payment records reported by the site: amount and the API version it asked for.
+  const paymentRecords = new Map();
   const invoiceJson = (id) => {
     const invoice = invoices.get(id);
     return {
@@ -49,7 +51,9 @@ export async function startStandIns() {
       object: "invoice",
       status: invoice.status,
       total: invoice.lines.reduce((sum, line) => sum + line.amount, 0),
-      amount_paid: invoice.status === "paid" && !invoice.paidOutOfBand ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : 0,
+      // Paid on Stripe's page: the total. Otherwise what attached payment records add up to (a deposit),
+      // which is all Stripe reports even once the rest is marked paid outside Stripe.
+      amount_paid: invoice.status === "paid" && !invoice.paidOutOfBand ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : (invoice.recordedCents ?? 0),
       paid_out_of_band: Boolean(invoice.paidOutOfBand),
       hosted_invoice_url: invoice.status === "draft" ? null : `https://invoice.stand-in.test/${id}`,
       invoice_pdf: invoice.status === "draft" ? null : `https://pay.stand-in.test/${id}/pdf`,
@@ -258,6 +262,41 @@ export async function startStandIns() {
         const answer = JSON.stringify({ id: `ii_test_${invoice.lines.length}` });
         if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
         response.end(answer);
+      } else if (request.method === "POST" && url.endsWith("/v1/payment_records/report_payment")) {
+        const params = new URLSearchParams(body);
+        const amount = Number(params.get("amount_requested[value]"));
+        if (!(amount > 0) || params.get("amount_requested[currency]") !== "usd" || params.get("payment_method_details[type]") !== "custom" || params.get("outcome") !== "guaranteed" || !params.get("initiated_at")) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ error: { code: "parameter_invalid" } }));
+          return;
+        }
+        const id = `pr_test_${paymentRecords.size + 1}`;
+        paymentRecords.set(id, { amount, attached: false, version: request.headers["stripe-version"] ?? null, method: params.get("payment_method_details[custom][display_name]") });
+        const answer = JSON.stringify({ id, object: "payment_record" });
+        if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        response.end(answer);
+      } else if (request.method === "POST" && /\/v1\/invoices\/in_test_\d+\/attach_payment$/.test(url)) {
+        const id = url.match(/(in_test_\d+)/)[1];
+        const invoice = invoices.get(id);
+        const record = paymentRecords.get(new URLSearchParams(body).get("payment_record"));
+        const total = invoice ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : 0;
+        if (!invoice || invoice.status !== "open" || !record || record.attached || (invoice.recordedCents ?? 0) + record.amount > total) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ error: { code: "invoice_payment_invalid" } }));
+          return;
+        }
+        if (settings.stripeRefusesPartPayments) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ error: { code: "feature_not_enabled" } }));
+          return;
+        }
+        record.attached = true;
+        invoice.recordedCents = (invoice.recordedCents ?? 0) + record.amount;
+        counts.partPayments += 1;
+        if (invoice.recordedCents === total) invoice.status = "paid";
+        const answer = JSON.stringify(invoiceJson(id));
+        if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        response.end(answer);
       } else if (/\/v1\/invoices\/in_test_\d+(\/(finalize|send|void|pay))?$/.test(url)) {
         const [, id, action] = url.match(/\/v1\/invoices\/(in_test_\d+)(?:\/(\w+))?$/);
         const invoice = invoices.get(id);
@@ -417,6 +456,7 @@ export async function startStandIns() {
     invoices,
     customers,
     counts,
+    paymentRecords,
     mailbox,
     /** Puts an email in the stand-in mailbox, as if a customer had just sent it. */
     deliver: (message) => {

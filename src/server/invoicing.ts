@@ -1,6 +1,6 @@
 import "server-only";
 
-import { canFinalize, formatCents, totals } from "@/domain/invoice";
+import { canFinalize, formatCents, paidNote, totals } from "@/domain/invoice";
 
 import { getQuote, markQuotePaidByOwner } from "./db";
 import { isCustomerEmailConfigured, sendCustomerPaidInvoiceEmail } from "./notify";
@@ -19,6 +19,8 @@ import {
   saveStripeLinks,
   updateCustomer,
   setPaidNote,
+  addInvoicePayment,
+  listInvoicePayments,
   releaseFinalize,
   setStripeCustomer,
   setStripeDraft,
@@ -36,6 +38,7 @@ import {
   finalizeStripeInvoice,
   getStripeInvoice,
   payStripeInvoiceOutOfBand,
+  recordStripePartPayment,
   sendStripeInvoice,
   StripeInvoiceError,
   updateStripeCustomer,
@@ -326,29 +329,55 @@ export async function removeInvoice(id: string): Promise<RemoveResult> {
   return voided ? "voided-and-hidden" : "hidden";
 }
 
-export const PAID_OUTSIDE_METHODS = ["Clover", "Cash", "Zelle", "Check"] as const;
+export type RecordPaymentResult = "ok" | "paid-in-full" | "not-open" | "amount" | "stripe-failed";
 
 /**
- * Records a payment the customer made outside Stripe, such as cash at the counter. Stripe is told the
- * invoice was paid outside Stripe (no charge is made), and the invoice turns Paid only once Stripe
- * says so, the same as any other payment.
+ * Records a payment the customer made outside Stripe: cash at the counter, Zelle, tap to pay. It can be
+ * the whole balance or part of it (a deposit). Stripe is told, and charges nothing: the whole balance as
+ * paid outside Stripe, a part as a payment attached to the invoice. The invoice turns Paid only when
+ * Stripe says so. `key` is made when the form is shown, so a second click records nothing more.
  */
-export async function recordPaymentOutsideStripe(id: string, method: string, note: string): Promise<"ok" | "not-open" | "stripe-failed"> {
-  const invoice = await getInvoice(id);
-  if (invoice === null || invoice.status !== "open" || invoice.stripe_invoice_id === null) return "not-open";
+export async function recordPayment(
+  id: string,
+  payment: { key: string; amountCents: number; method: string; note: string | null },
+): Promise<RecordPaymentResult> {
+  const first = await getInvoice(id);
+  if (first === null || first.stripe_invoice_id === null) return "not-open";
+  const stripeId = first.stripe_invoice_id;
+  if ((await listInvoicePayments(id)).some((kept) => kept.id === payment.key)) return first.status === "paid" ? "paid-in-full" : "ok";
+  if (first.status !== "open") return "not-open";
+  // What is left, as Stripe has it now: a payment may have come in online since the page was opened.
   try {
-    await payStripeInvoiceOutOfBand(invoice.stripe_invoice_id);
-  } catch (error) {
-    logFailure("recording a payment outside Stripe failed", error);
-  }
-  try {
-    await refreshFromStripe(invoice.stripe_invoice_id, true);
+    await refreshFromStripe(stripeId, true);
   } catch (error) {
     logFailure("invoice status check failed", error);
   }
-  if ((await getInvoice(id))?.status !== "paid") return "stripe-failed";
-  await setPaidNote(id, [method, note].filter(Boolean).join(": ").slice(0, 160));
-  return "ok";
+  const invoice = await getInvoice(id);
+  if (invoice === null || invoice.status !== "open") return "not-open";
+  const paidBefore = invoice.amount_paid_cents ?? 0;
+  const left = (invoice.total_cents ?? 0) - paidBefore;
+  if (!Number.isInteger(payment.amountCents) || payment.amountCents <= 0 || payment.amountCents > left) return "amount";
+  const label = [payment.method, payment.note].filter(Boolean).join(": ").slice(0, 160);
+  try {
+    if (payment.amountCents === left) await payStripeInvoiceOutOfBand(stripeId);
+    else await recordStripePartPayment(stripeId, payment.amountCents, label, payment.key);
+  } catch (error) {
+    logFailure("recording a payment in Stripe failed", error);
+  }
+  try {
+    await refreshFromStripe(stripeId, true);
+  } catch (error) {
+    logFailure("invoice status check failed", error);
+  }
+  const after = await getInvoice(id);
+  const paidInFull = after?.status === "paid";
+  if (!paidInFull && (after?.amount_paid_cents ?? 0) < paidBefore + payment.amountCents) return "stripe-failed";
+  await addInvoicePayment({ id: payment.key, invoiceId: id, amountCents: payment.amountCents, method: payment.method, note: payment.note });
+  if (paidInFull) {
+    const payments = await listInvoicePayments(id);
+    await setPaidNote(id, paidNote(payments.map((kept) => ({ amountCents: kept.amount_cents, method: kept.method, note: kept.note }))));
+  }
+  return paidInFull ? "paid-in-full" : "ok";
 }
 
 /** A paid invoice made from a quote also closes that quote, so its other payment link stops working. */

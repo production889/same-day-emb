@@ -106,7 +106,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     "the preview shows subtotal, discount, tax worked out at 8.75% (items and setup, less discount) and total",
     manualPage.includes("$489.00") && manualPage.includes("$20.00") && manualPage.includes("$39.73") && manualPage.includes("$508.73"),
   );
-  check("a draft with a missing detail says what to confirm", manualPage.includes("Choose paid in full or deposit."));
+  check("a draft with a missing detail says what to confirm", manualPage.includes("Choose the payment terms: pay in full or deposit first."));
   const blocked = await submit(manualPath, "Finalize and get payment link");
   check("finalizing is blocked while a detail is missing", blocked.location?.includes("error=not-ready") && standIns.invoices.size === 0, String(blocked.location));
 
@@ -165,7 +165,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     const created = [...standIns.invoices.values()].at(-1)?.params;
     return !created || (created.get("pending_invoice_items_behavior") === "exclude" && created.get("automatic_tax[enabled]") === "false" && created.get("discounts") === "");
   })());
-  check("a draft has no Record payment button", !(await page(walkInPath)).includes("Paid in person?"));
+  check("a draft has no Record payment button", !(await page(walkInPath)).includes("Record a payment"));
   // Stripe adds something of its own to the first draft (a leftover item, a coupon): the totals differ, so
   // nothing is finalized. The next try builds a fresh draft with new idempotency keys and goes through.
   standIns.settings.stripeExtraOnDraft = 500;
@@ -176,26 +176,50 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const retried = await submit(walkInPath, "Finalize and get payment link");
   check("trying again after a mismatch makes a fresh Stripe draft and finalizes", (await statusOf(walkInId)) === "open", retried.location);
   const walkInStripeId = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [walkInId])).stripe_invoice_id;
-  check("a finalized invoice offers Record payment", (await page(walkInPath)).includes("Paid in person?"));
+  const openPage = await page(walkInPath);
+  check("a finalized invoice has a Payment button under the total, with Record a payment", /popovertarget="paid-sheet"[^>]*>(?:<[^>]+>)*Payment</i.test(openPage) && openPage.includes("Record a payment") && openPage.includes('value="120.00"'), openPage.match(/.{80}paid-sheet.{200}/)?.[0]);
   const noMethod = await submit(walkInPath, "Record payment", { confirm: "yes" });
   const noConfirm = await submit(walkInPath, "Record payment", { method: "Cash" });
+  const badAmount = await submit(walkInPath, "Record payment", { method: "Cash", amount: "lots", confirm: "yes" });
+  const tooMuch = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "500", confirm: "yes" });
   check(
-    "recording a payment needs a method and the box ticked, and changes nothing otherwise",
-    noMethod.location?.includes("error=pay-method") && noConfirm.location?.includes("error=pay-confirm") && (await statusOf(walkInId)) === "open" && standIns.counts.outOfBandPays === 0,
+    "recording a payment needs a method, an amount no more than is left, and the box ticked, and changes nothing otherwise",
+    noMethod.location?.includes("error=pay-method") && noConfirm.location?.includes("error=pay-confirm") && badAmount.location?.includes("error=pay-amount") && tooMuch.location?.includes("error=pay-too-much") && (await statusOf(walkInId)) === "open" && standIns.counts.outOfBandPays === 0 && standIns.counts.partPayments === 0,
   );
+  // A deposit is a part payment in Stripe: reported as a payment record and attached to the invoice.
+  standIns.settings.stripeRefusesPartPayments = true;
+  const refused = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", confirm: "yes" });
+  standIns.settings.stripeRefusesPartPayments = false;
+  check(
+    "when Stripe won't take a deposit, nothing is recorded and the page says so",
+    refused.location?.includes("error=stripe-failed") && (await statusOf(walkInId)) === "open" && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 0,
+  );
+  const deposit = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", note: "conf 881", confirm: "yes" });
+  const afterDeposit = await one("SELECT status, amount_paid_cents, public_token FROM invoices WHERE id = $1", [walkInId]);
+  const depositRecord = [...standIns.paymentRecords.values()].find((record) => record.attached);
+  check(
+    "a $50 Zelle deposit is recorded in Stripe; the invoice stays open with $50 paid",
+    deposit.location?.includes("notice=deposit-recorded") && afterDeposit.status === "open" && afterDeposit.amount_paid_cents === 5000 && depositRecord?.amount === 5000 && depositRecord?.version === "2026-09-30.endive" && depositRecord?.method === "Zelle: conf 881",
+    JSON.stringify(afterDeposit),
+  );
+  const partPage = (await page(walkInPath)).replace(/<!-- -->/g, "");
+  check("the page shows what was paid and what is left, and the deposit", partPage.includes("Paid $50.00") && partPage.includes("$70.00 left") && partPage.includes("conf 881") && partPage.includes('value="70.00"') && partPage.includes("Part paid"));
+  check("the customer's link asks for what is left", afterDeposit.public_token === null || (await (await fetch(`${origin}/i/${afterDeposit.public_token}`)).text()).replace(/<!-- -->/g, "").includes("Pay $70.00"));
+  await post(walkInPath, deposit.fields);
+  check("a second click on the deposit records nothing more", standIns.counts.partPayments === 1 && (await one("SELECT amount_paid_cents FROM invoices WHERE id = $1", [walkInId])).amount_paid_cents === 5000 && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 1);
   const recorded = await submit(walkInPath, "Record payment", { method: "Cash", note: "receipt 12", confirm: "yes" });
   const walkInRow = await one("SELECT status, paid_note, amount_paid_cents FROM invoices WHERE id = $1", [walkInId]);
   check(
-    "a cash payment is recorded in Stripe as paid outside Stripe, and the invoice turns Paid",
-    recorded.location?.includes("notice=payment-recorded") && walkInRow.status === "paid" && walkInRow.paid_note === "Cash: receipt 12" && standIns.invoices.get(walkInStripeId)?.status === "paid" && standIns.invoices.get(walkInStripeId)?.paidOutOfBand === true,
+    "the rest in cash is recorded in Stripe as paid outside Stripe, and the invoice turns Paid",
+    recorded.location?.includes("notice=payment-recorded") && walkInRow.status === "paid" && walkInRow.paid_note === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00" && standIns.invoices.get(walkInStripeId)?.status === "paid" && standIns.invoices.get(walkInStripeId)?.paidOutOfBand === true,
     JSON.stringify(walkInRow),
   );
-  check("the amount paid is the invoice total even when Stripe reports none", walkInRow.amount_paid_cents === 12000, String(walkInRow.amount_paid_cents));
+  check("the amount paid is the invoice total even when Stripe reports only the deposit", walkInRow.amount_paid_cents === 12000, String(walkInRow.amount_paid_cents));
   const pageAfter = await page(walkInPath);
-  check("the receipt says how it was paid", pageAfter.length > 0 && (await page(`${walkInPath}/receipt`)).includes("Cash: receipt 12"));
+  check("the receipt says how it was paid", (await page(`${walkInPath}/receipt`)).includes("Cash: receipt 12"));
   await post(walkInPath, recorded.fields);
   await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
-  check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Cash: receipt 12");
+  check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00");
 
   // --- Order slip for the bag -----------------------------------------------------------------
   const slipPath = `${walkInPath}/slip`;
@@ -1049,7 +1073,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
   const walkIn = orders.data?.orders?.find((order) => order.id === walkInId);
   check("GET /api/orders lists orders with customer, items, total and payment status", orders.status === 200 && walkIn?.paymentStatus === "paid" && walkIn.total === 120 && walkIn.items[0].description === "black tees", JSON.stringify(walkIn ?? null).slice(0, 300));
   const order = await call("GET", `/api/orders/${walkInId}`);
-  check("GET /api/orders/:id returns the full order", order.status === 200 && order.data.order.payment.paidOutsideStripe === "Cash: receipt 12" && order.data.order.payment.amountPaid === 120);
+  check("GET /api/orders/:id returns the full order", order.status === 200 && order.data.order.payment.paidOutsideStripe === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00" && order.data.order.payment.amountPaid === 120);
   check("an unknown order is a JSON 404", (await call("GET", "/api/orders/00000000-0000-4000-8000-000000000000")).data?.error?.code === "not_found");
 
   // --- Image uploads ----------------------------------------------------------------------------

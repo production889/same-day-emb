@@ -65,11 +65,20 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
    (`src/domain/invoice-look.ts`, `src/server/invoice-settings.ts`). It changes no amount. Because the
    color can be any color and the CSP allows no style attributes, the sheet gets it as CSS variables
    from a `<style>` element with the page's nonce.
-4. **Record payment** (for money taken outside Stripe: cash, check, Zelle, a card run on another
-   machine). Asks Stripe to mark the open invoice paid outside Stripe (`/v1/invoices/:id/pay` with
-   `paid_out_of_band=true`; no charge is made). The invoice turns Paid when Stripe reports it paid, like
-   any other payment, and the method is kept in `paid_note`. Staff must pick the method and tick that
-   they have the full amount.
+4. **Payment** (the button under the total, for money taken outside Stripe: cash in person, Zelle,
+   tap to pay, Clover, a check). Staff type the amount, pick how it came in, add a note if they like
+   and tick that they have the money. The amount starts at what is left; less is a deposit.
+   - The whole balance: Stripe is asked to mark the invoice paid outside Stripe
+     (`/v1/invoices/:id/pay` with `paid_out_of_band=true`).
+   - Part of it (a deposit): Stripe is told of a payment made outside Stripe
+     (`/v1/payment_records/report_payment`) and it is attached to the invoice
+     (`/v1/invoices/:id/attach_payment`). Stripe then asks the customer's link for only what is left.
+     These two calls send `Stripe-Version: 2026-09-30.endive`.
+   No charge is made either way. Stripe holds the amounts: the invoice keeps what Stripe says was
+   paid (`amount_paid_cents`, also while it is open) and turns Paid only when Stripe reports it paid.
+   Each recorded payment (amount, method, note) is kept in `invoice_payments`, once per showing of the
+   form, so a double click records it once. The methods go into `paid_note` for the receipt.
+   An amount over what is left is refused.
 
 Finalizing is blocked, with the reason shown, until: there is a customer name; every line has a price;
 every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and
@@ -173,6 +182,6 @@ Nothing below is set. All of it is environment variables in Vercel, Production o
 
 ## Not built
 
-Deposits and partial payments, refunds and credit notes, Stripe Tax, saved pricing rules, copying a
+Refunds and credit notes, taking a deposit through Stripe's own payment page, Stripe Tax, saved pricing rules, copying a
 price from an earlier quote with one click, an alert to the owner when a non-quote invoice is paid,
 and downloading email attachments.

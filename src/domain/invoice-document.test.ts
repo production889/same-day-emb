@@ -41,7 +41,7 @@ describe("the customer's invoice document", () => {
     expect(document.billTo).toEqual({ name: "Joseph Noriega (Noriega Pipeline)", lines: ["Fontana, CA 92335", "909-555-0123", "joseph@example.test"] });
     expect(document.rows.map((row) => row.amountCents)).toEqual([43500, 25000, -500]);
     expect(document.rows[0]?.details).toEqual(["Style: Gildan 5000", "Sizes: M - 30"]);
-    expect(document).toMatchObject({ subtotalCents: 68500, discountCents: 500, taxCents: 5440, totalCents: 73440, paidCents: 0, balanceCents: 73440, terms: "Paid in full" });
+    expect(document).toMatchObject({ subtotalCents: 68500, discountCents: 500, taxCents: 5440, totalCents: 73440, paidCents: 0, balanceCents: 73440, terms: "Pay in full" });
   });
 
   it("owes nothing once paid, and uses Stripe's number when there is one", () => {

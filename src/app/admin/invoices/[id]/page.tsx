@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
+
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Check, ChevronLeft, Download, MoreVertical, Pencil, Printer, Send } from "lucide-react";
+import { Check, ChevronLeft, Download, MoreVertical, Pencil, Printer, Send, Wallet } from "lucide-react";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { z } from "zod";
@@ -10,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import {
   DECORATION_TYPES,
   EMAIL_KIND_LABELS,
+  PAYMENT_METHODS,
   PAYMENT_TERMS,
   PAYMENT_TERMS_LABELS,
   TAX_LABELS,
@@ -32,12 +35,13 @@ import {
   listApprovedQuotesForEmail,
   listCustomers,
   listEmailsForInvoice,
+  listInvoicePayments,
   replacementOf,
   revisionDraftOf,
   toDraft,
   type InvoiceRow,
 } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
+import { ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
 import { listAttachments } from "@/server/attachments";
 import { isSsConfigured } from "@/server/ssactivewear";
@@ -97,6 +101,9 @@ const ERRORS: Record<string, string> = {
   "delete-confirm": "Tick the box to confirm before deleting.",
   "pay-method": "Choose how the customer paid.",
   "pay-confirm": "Tick the box to confirm you have the money before recording the payment.",
+  "pay-amount": "Type the amount the customer paid, like 50 or 120.00.",
+  "pay-too-much": "That is more than is left to pay. Nothing was recorded. Check the amount, or reload: a payment may have come in.",
+  "pay-again": "The payment form was out of date. Open Payment again and record it once more.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -108,7 +115,8 @@ const NOTICES: Record<string, string> = {
   finalized: "Finalized. The payment link is ready below. Nothing has been emailed yet.",
   sent: "Invoice emailed to the customer.",
   voided: "Invoice voided.",
-  "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
+  "payment-recorded": "Payment recorded. Nothing is left to pay, so Stripe shows this invoice as paid.",
+  "deposit-recorded": "Payment recorded in Stripe. The rest is still to pay, and the customer's link asks only for that.",
   revising: "Editing a revision. The customer still sees and can pay the original until you finalize this.",
   "revision-discarded": "Revision deleted. This invoice did not change.",
   restored: "Invoice restored to the Invoices list.",
@@ -125,7 +133,6 @@ const TEXT_NOTICES: Record<string, string> = {
 
 const cardClass = flyCardClass;
 const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
-const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised px-3 text-base text-foreground";
 const smallSelectClass = "h-10 w-full rounded-lg border border-line-strong bg-raised px-3 text-sm text-foreground";
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
 
@@ -180,6 +187,7 @@ export default async function InvoicePage({
   const originalNumber = original ? (original.stripe_number ?? original.number) : null;
   // A finished invoice opens on the customer's copy: the invoice as the PDF shows it, and its link.
   const sheet = isDraft ? null : invoiceDocument(invoice);
+  const payments = isDraft ? [] : await listInvoicePayments(invoice.id);
   const linkToken = invoice.status === "open" || invoice.status === "paid" ? await invoiceLinkToken(invoice.id) : null;
   const customerLink = linkToken ? customerInvoiceUrl(linkToken) : null;
   const [settings, nonce] = await Promise.all([getInvoiceSettings(), headers().then((list) => list.get("x-nonce") ?? "")]);
@@ -360,7 +368,7 @@ export default async function InvoicePage({
                       </label>
                       <DeadlineField saved={invoice.deadline} />
                       <label className={labelClass}>
-                        Paid in full or deposit
+                        Payment terms
                         <select name="paymentTerms" defaultValue={invoice.payment_terms ?? ""} className={smallSelectClass}>
                           <option value="">Choose</option>
                           {PAYMENT_TERMS.map((terms) => (
@@ -670,7 +678,18 @@ export default async function InvoicePage({
                     <div>
                       <p className="text-[0.6875rem] text-slate uppercase">Total</p>
                       <p className="text-xl font-semibold tabular-nums">{formatCents(sheet.totalCents)}</p>
+                      {invoice.status === "open" && sheet.paidCents > 0 ? (
+                        <p className="text-sm tabular-nums">
+                          Paid {formatCents(sheet.paidCents)} · <span className="font-semibold text-danger">{formatCents(sheet.balanceCents)} left</span>
+                        </p>
+                      ) : null}
                       <p className="text-sm text-lime">{sheet.billTo.name}</p>
+                      {invoice.status === "open" || invoice.status === "paid" ? (
+                        <button type="button" popoverTarget="paid-sheet" className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full border border-line-strong px-4 text-sm font-semibold hover:border-lime hover:text-lime">
+                          <Wallet className="size-4" aria-hidden />
+                          {invoice.status === "paid" ? "Payments" : "Payment"}
+                        </button>
+                      ) : null}
                     </div>
                     <div className="text-right">
                       <p className="text-[0.6875rem] text-slate uppercase">Status</p>
@@ -714,7 +733,7 @@ export default async function InvoicePage({
                         <span className="h-4 w-7 rounded-full bg-line-strong p-0.5" aria-hidden>
                           <span className="block size-3 rounded-full bg-white" />
                         </span>
-                        Unpaid
+                        {sheet.paidCents > 0 ? "Part paid" : "Unpaid"}
                       </button>
                     ) : (
                       <span className="flex h-10 items-center justify-center gap-1.5 text-slate">
@@ -777,6 +796,10 @@ export default async function InvoicePage({
                 ) : null}
               </div>
 
+              {invoice.status === "open" || invoice.status === "paid" ? (
+                <PaymentSheet invoice={invoice} totalCents={sheet.totalCents} paidCents={sheet.paidCents} leftCents={sheet.balanceCents} payments={payments} />
+              ) : null}
+
               {invoice.status === "paid" ? (
                 <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
                   <DetailsForm invoice={invoice} heading="details-sheet-heading" />
@@ -785,45 +808,6 @@ export default async function InvoicePage({
 
               {invoice.status === "open" ? (
                 <>
-                  <section id="paid-sheet" popover="auto" aria-labelledby="paid-sheet-heading" className={popoverClass}>
-                    <div className="flex items-center justify-between gap-3">
-                      <h2 id="paid-sheet-heading" className="text-lg font-semibold">
-                        Mark as paid
-                      </h2>
-                      <CloseButton target="paid-sheet" />
-                    </div>
-                  <form action={recordPaymentAction} className="mt-4">
-                    <input type="hidden" name="id" value={invoice.id} />
-                    <p className="text-sm font-semibold">Paid in person?</p>
-                    <p className="mt-1 text-sm text-slate">
-                      For Clover, cash, Zelle or a check. Stripe marks it paid outside Stripe and charges nothing.
-                    </p>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      <label className={labelClass}>
-                        How they paid
-                        <select name="method" defaultValue="" className={selectClass}>
-                          <option value="">Choose</option>
-                          {PAID_OUTSIDE_METHODS.map((method) => (
-                            <option key={method} value={method}>
-                              {method}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className={labelClass}>
-                        Note (optional)
-                        <Input name="note" maxLength={120} placeholder="Check number, who took it" autoComplete="off" className={fieldClass} />
-                      </label>
-                    </div>
-                    <label className="mt-3 flex items-start gap-2 text-sm">
-                      <input type="checkbox" name="confirm" value="yes" className="mt-1" />
-                      <span>We have the full {formatCents(invoice.total_cents ?? 0)} in hand.</span>
-                    </label>
-                    <Button type="submit" size="md" className="mt-3">
-                      Record payment
-                    </Button>
-                  </form>
-                  </section>
                   <section id="void-sheet" popover="auto" aria-labelledby="void-sheet-heading" className={popoverClass}>
                     <div className="flex items-center justify-between gap-3">
                       <h2 id="void-sheet-heading" className="text-lg font-semibold">
@@ -999,5 +983,105 @@ function EarlierQuotes({ quotes }: { quotes: Awaited<ReturnType<typeof listAppro
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * The Payment sheet under the total: what was paid and what is left, each payment staff recorded, and a
+ * form to record another, the whole balance or a deposit. Stripe records it; nothing is charged.
+ */
+function PaymentSheet({
+  invoice,
+  totalCents,
+  paidCents,
+  leftCents,
+  payments,
+}: {
+  invoice: InvoiceRow;
+  totalCents: number;
+  paidCents: number;
+  leftCents: number;
+  payments: Array<{ id: string; created_at: string; amount_cents: number; method: string; note: string | null }>;
+}) {
+  return (
+    <section id="paid-sheet" popover="auto" aria-labelledby="paid-sheet-heading" className={popoverClass}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="paid-sheet-heading" className="text-lg font-semibold">
+          Payment
+        </h2>
+        <CloseButton target="paid-sheet" />
+      </div>
+      <dl className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-raised/60 p-3 text-center text-sm">
+        <div>
+          <dt className="text-slate">Total</dt>
+          <dd className="font-semibold tabular-nums">{formatCents(totalCents)}</dd>
+        </div>
+        <div>
+          <dt className="text-slate">Paid</dt>
+          <dd className="font-semibold tabular-nums">{formatCents(paidCents)}</dd>
+        </div>
+        <div>
+          <dt className="text-slate">Left to pay</dt>
+          <dd className={`font-semibold tabular-nums ${leftCents > 0 ? "text-danger" : ""}`}>{formatCents(leftCents)}</dd>
+        </div>
+      </dl>
+      {payments.length > 0 ? (
+        <ul aria-label="Payments recorded" className="mt-3 flex flex-col divide-y divide-line text-sm">
+          {payments.map((payment) => (
+            <li key={payment.id} className="flex items-baseline justify-between gap-3 py-2">
+              <span className="min-w-0">
+                <span className="font-semibold">{payment.method}</span>
+                {payment.note ? <span className="text-slate"> · {payment.note}</span> : null}
+                <span className="block text-xs text-slate">{timestamp(payment.created_at)}</span>
+              </span>
+              <span className="font-semibold tabular-nums">{formatCents(payment.amount_cents)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {invoice.status === "open" && leftCents > 0 ? (
+        <form action={recordPaymentAction} className="mt-4 flex flex-col gap-3 border-t border-line pt-4">
+          <input type="hidden" name="id" value={invoice.id} />
+          {/* Made once per showing of the form, so a second click records the payment once. */}
+          <input type="hidden" name="paymentKey" value={randomUUID()} />
+          <p className="text-sm font-semibold">Record a payment</p>
+          <label className={labelClass}>
+            Amount paid
+            <Input name="amount" inputMode="decimal" required defaultValue={(leftCents / 100).toFixed(2)} autoComplete="off" className={`${fieldClass} tabular-nums`} />
+            <span className="text-xs">The whole {formatCents(leftCents)} left, or less for a deposit.</span>
+          </label>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm text-slate">How they paid</legend>
+            <div className="flex flex-wrap gap-2">
+              {PAYMENT_METHODS.map((method) => (
+                <label
+                  key={method}
+                  className="cursor-pointer rounded-full border border-line-strong px-3.5 py-1.5 text-sm font-semibold has-[:checked]:border-lime has-[:checked]:bg-lime/15 has-[:checked]:text-lime has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-lime"
+                >
+                  <input type="radio" name="method" value={method} required className="sr-only" />
+                  {method}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className={labelClass}>
+            Note (optional)
+            <Input name="note" maxLength={120} placeholder="Zelle confirmation, check number, who took it" autoComplete="off" className={fieldClass} />
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+            <span>We have this money.</span>
+          </label>
+          <Button type="submit" size="md" className="self-start">
+            Record payment
+          </Button>
+          <p className="text-xs text-slate">
+            Stripe records it as paid outside Stripe and charges nothing. A deposit lowers what the customer&apos;s link asks for; the invoice turns Paid when nothing is left.
+          </p>
+        </form>
+      ) : invoice.status === "paid" ? (
+        <p className="mt-3 text-sm text-slate">Paid in full{invoice.paid_note ? `: ${invoice.paid_note}` : ""}.</p>
+      ) : null}
+    </section>
   );
 }

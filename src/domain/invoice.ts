@@ -74,14 +74,32 @@ export const DUE_DAY_OPTIONS = [1, 7, 14, 30] as const;
 /** Due date used when staff don't pick one: the day after the invoice is finalized. */
 export const DEFAULT_DUE_DAYS = 1;
 
-/** Whether the customer pays the whole invoice or a deposit. A label for staff and the customer; it does not change the amount. */
+/**
+ * Payment terms: whether the customer is to pay the whole invoice up front or a deposit first. A label for
+ * staff and the customer; it does not change the amount, and it never marks anything paid.
+ */
 export const PAYMENT_TERMS = ["full", "deposit"] as const;
 export type PaymentTerms = (typeof PAYMENT_TERMS)[number];
 
 export const PAYMENT_TERMS_LABELS: Record<PaymentTerms, string> = {
-  full: "Paid in full",
-  deposit: "Deposit",
+  full: "Pay in full",
+  deposit: "Deposit first",
 };
+
+/** How a payment recorded by staff came in. The site never takes these payments itself; Stripe records them. */
+export const PAYMENT_METHODS = ["Cash", "Zelle", "Tap to pay", "Clover", "Check", "Other"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/** The words for how an invoice was paid, for the receipt: "Cash: receipt 12" for one payment, each with its amount for several. */
+export function paidNote(payments: Array<{ amountCents: number; method: string; note: string | null }>): string {
+  const one = (payment: { method: string; note: string | null }) => [payment.method, payment.note].filter(Boolean).join(": ");
+  const [only] = payments;
+  if (payments.length === 1 && only) return one(only).slice(0, 160);
+  return payments
+    .map((payment) => `${one(payment)} ${formatCents(payment.amountCents)}`)
+    .join("; ")
+    .slice(0, 160);
+}
 
 /** How the work is decorated. Stored in the invoice's decoration field. */
 export const DECORATION_TYPES = ["DTF", "Embroidery"] as const;
@@ -175,7 +193,7 @@ export function problems(draft: InvoiceDraft): Problem[] {
   if (draft.taxTreatment === null) block("Choose how sales tax is handled on this invoice.");
   if (draft.taxTreatment === "added" && (draft.taxCents === null || draft.taxCents <= 0)) block("Sales tax is worked out once every price is in. Save again, or untick sales tax.");
   if (draft.dueDays === null) block("Choose when payment is due.");
-  if (draft.paymentTerms === null) block("Choose paid in full or deposit.");
+  if (draft.paymentTerms === null) block("Choose the payment terms: pay in full or deposit first.");
   if (draft.needsReview) {
     block(
       draft.source === "text"

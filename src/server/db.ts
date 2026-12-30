@@ -268,6 +268,17 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount_paid_cents INTEGER
 );
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_note TEXT;
+-- Payments staff recorded on an invoice: a deposit, the rest, or the whole amount, and how each came in.
+-- Stripe holds the amounts (see recordPayment in invoicing.ts); these rows say how and when, for staff and the receipt.
+CREATE TABLE IF NOT EXISTS invoice_payments (
+  id UUID PRIMARY KEY,
+  invoice_id UUID NOT NULL REFERENCES invoices (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  method TEXT NOT NULL,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS invoice_payments_invoice ON invoice_payments (invoice_id, created_at);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_pdf_url TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
 -- Counts Stripe drafts thrown away for this invoice, so the next try uses fresh idempotency keys instead

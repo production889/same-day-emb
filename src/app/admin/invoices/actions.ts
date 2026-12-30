@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { hasAddress, readAddress } from "@/domain/address";
 import { SALES_TAX_RATE } from "@/config/pricing";
-import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, isShirtColor, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
+import { DEFAULT_DUE_DAYS, PAYMENT_METHODS, PAYMENT_TERMS, isShirtColor, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
 import { LIST_VIEW_COOKIES, isListGroup, isStatusFilter } from "./list-view";
@@ -27,9 +27,8 @@ import {
   updateCustomerAddress,
 } from "@/server/invoice-db";
 import {
-  PAID_OUTSIDE_METHODS,
   finalizeInvoice,
-  recordPaymentOutsideStripe,
+  recordPayment,
   removeInvoice,
   sendInvoice,
   sendPaymentReminder,
@@ -280,11 +279,18 @@ export async function recordPaymentAction(formData: FormData): Promise<void> {
   const id = uuid.safeParse(formData.get("id"));
   if (!id.success) redirect("/admin/invoices");
   const back = `/admin/invoices/${id.data}`;
-  const method = PAID_OUTSIDE_METHODS.find((option) => option === formData.get("method"));
-  if (!method) redirect(`${back}?error=pay-method`);
-  if (formData.get("confirm") !== "yes") redirect(`${back}?error=pay-confirm`);
-  const result = await recordPaymentOutsideStripe(id.data, method, text(formData, "note", 120).replace(/\s+/g, " "));
-  redirect(`${back}?${result === "ok" ? "notice=payment-recorded" : `error=${result}`}`);
+  const key = uuid.safeParse(formData.get("paymentKey"));
+  if (!key.success) redirect(`${back}?error=pay-again`);
+  const method = PAYMENT_METHODS.find((option) => option === formData.get("method"));
+  if (!method) redirect(`${back}?error=pay-method#payment`);
+  const amountCents = parseDollars(text(formData, "amount", 20));
+  if (amountCents === null || amountCents <= 0) redirect(`${back}?error=pay-amount#payment`);
+  if (formData.get("confirm") !== "yes") redirect(`${back}?error=pay-confirm#payment`);
+  const note = text(formData, "note", 120).replace(/\s+/g, " ") || null;
+  const result = await recordPayment(id.data, { key: key.data, amountCents, method, note });
+  redirect(
+    `${back}?${result === "ok" ? "notice=deposit-recorded" : result === "paid-in-full" ? "notice=payment-recorded" : result === "amount" ? "error=pay-too-much#payment" : `error=${result}`}`,
+  );
 }
 
 export async function voidInvoiceAction(formData: FormData): Promise<void> {

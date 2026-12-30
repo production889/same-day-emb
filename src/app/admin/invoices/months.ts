@@ -114,7 +114,9 @@ export function monthSummaries(invoices: ListedInvoice[], now: Date): MonthSumma
     const sums = byMonth.get(invoiceMonth(invoice));
     if (!sums || invoice.status === "void" || invoice.totalCents === null) continue;
     sums.totalCents += invoice.totalCents;
+    // A deposit on an open invoice counts as paid too.
     if (invoice.status === "paid") sums.paidCents += invoice.amount_paid_cents ?? invoice.totalCents;
+    else if (invoice.status === "open") sums.paidCents += invoice.amount_paid_cents ?? 0;
     sums.balanceCents += balanceCents(invoice);
   }
 
