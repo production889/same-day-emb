@@ -129,8 +129,8 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("finalizing does not email the customer", standIns.counts.invoiceSends === 0 && manualRow.sent_at === null);
   manualPage = await page(manualPath);
   check(
-    "the back office shows the Stripe invoice ID, payment link and status",
-    manualPage.includes(manualRow.stripe_invoice_id) && manualPage.includes(`https://invoice.stand-in.test/${manualRow.stripe_invoice_id}`) && manualPage.includes(">Not sent<"),
+    "the Stripe box is gone from the invoice page, and the invoice still has its Stripe payment link",
+    !manualPage.includes('id="stripe-heading"') && !manualPage.includes("Status in Stripe") && manualRow.stripe_url === `https://invoice.stand-in.test/${manualRow.stripe_invoice_id}` && manualPage.includes(">Not sent<"),
   );
   const again = await post(manualPath, finalizeForm);
   check("a second click on finalize makes no second Stripe invoice", standIns.invoices.size === 1 && again.headers.get("location")?.includes("error=not-ready"));
@@ -192,7 +192,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("the amount paid is the invoice total even when Stripe reports none", walkInRow.amount_paid_cents === 12000, String(walkInRow.amount_paid_cents));
   const pageAfter = await page(walkInPath);
-  check("the page says how it was paid", pageAfter.includes("Paid outside Stripe (Cash: receipt 12)"));
+  check("the receipt says how it was paid", pageAfter.length > 0 && (await page(`${walkInPath}/receipt`)).includes("Cash: receipt 12"));
   await post(walkInPath, recorded.fields);
   await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
   check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Cash: receipt 12");
