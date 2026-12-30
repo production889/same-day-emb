@@ -32,17 +32,20 @@ async function send(url: string, init: RequestInit): Promise<{ id?: string }> {
  *
  * With `customers`, staff pick the customer the files go to, or No customer to keep them in the design
  * library alone (its "Add a design"), and `embroideryOnly` takes only embroidery files, the ones the library lists.
+ * With `baseName`, each file is saved under that name with its own extension, so it joins that library design.
  */
 export function UploadForm({
   ownerType,
   ownerId = "",
   customers,
   embroideryOnly = false,
+  baseName,
 }: {
   ownerType: OwnerType;
   ownerId?: string;
   customers?: Array<{ id: string; label: string }>;
   embroideryOnly?: boolean;
+  baseName?: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -54,7 +57,7 @@ export function UploadForm({
     const { id } = await send("/admin/attachments/uploads", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ownerType: owner === LIBRARY_OWNER_ID ? "library" : ownerType, ownerId: owner, fileName: file.name, size: file.size, customerCanSee }),
+      body: JSON.stringify({ ownerType: owner === LIBRARY_OWNER_ID ? "library" : ownerType, ownerId: owner, fileName: baseName ? `${baseName}${file.name.match(/\.[^.]*$/)?.[0] ?? ""}` : file.name, size: file.size, customerCanSee }),
     });
     const parts = partCount(file.size);
     for (let part = 0; part < parts; part += 1) {

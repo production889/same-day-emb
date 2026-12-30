@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { parseInches } from "@/domain/digitizing";
+import { LIBRARY_OWNER_ID } from "@/domain/files";
 import { requireAdmin, requireDigitizing } from "@/server/auth";
 import {
   addOrderNote,
@@ -11,6 +12,9 @@ import {
   cancelOrder,
   copyArtwork,
   createOrder,
+  moveDesign,
+  removeDesignFile,
+  renameDesign,
   removeArtwork,
   reopenOrder,
   requestChanges,
@@ -150,4 +154,41 @@ export async function reuseDesignAction(formData: FormData): Promise<void> {
   const id = orderId(formData);
   const design = uuid.safeParse(formData.get("attachmentId"));
   back(id, design.success ? await reuseDesign(id, design.data) : "not-found", "reused");
+}
+
+/** The design page a library form came from. A form without one goes back to the library. */
+function designId(formData: FormData): string {
+  const id = uuid.safeParse(formData.get("designId"));
+  if (!id.success) redirect("/admin/digitizing/library");
+  return id.data;
+}
+
+/** Renames every file of a library design, keeping their extensions. */
+export async function renameDesignAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = designId(formData);
+  const name = line(formData, "name", 100);
+  if (name === null) redirect(`/admin/digitizing/library/${id}?error=name`);
+  redirect(`/admin/digitizing/library/${id}?${(await renameDesign(id, name)) ? "notice=renamed" : "error=name"}`);
+}
+
+/** Moves a library design to another customer, or to the library alone. */
+export async function moveDesignAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = designId(formData);
+  const customer = uuid.safeParse(formData.get("customerId"));
+  if (!customer.success) redirect(`/admin/digitizing/library/${id}?error=customer`);
+  const result = await moveDesign(id, customer.data === LIBRARY_OWNER_ID ? null : customer.data);
+  redirect(`/admin/digitizing/library/${id}?${result === "ok" ? "notice=moved" : `error=${result}`}`);
+}
+
+/** Removes one file of a library design, once the box is ticked. */
+export async function removeDesignFileAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = designId(formData);
+  const file = uuid.safeParse(formData.get("fileId"));
+  if (!file.success || formData.get("confirm") !== "yes") redirect(`/admin/digitizing/library/${id}?error=confirm`);
+  const { removed, next } = await removeDesignFile(file.data);
+  if (!removed) redirect(`/admin/digitizing/library/${id}?error=not-found`);
+  redirect(next === null ? "/admin/digitizing/library?notice=removed" : `/admin/digitizing/library/${next}?notice=file-removed`);
 }

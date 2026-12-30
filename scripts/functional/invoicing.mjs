@@ -722,7 +722,20 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   await putPart(libraryId, 0, libraryDst);
   const libraryDone = await finish(libraryId);
   const afterAdd = (await page("/admin/digitizing/library?files=added-1")).replace(/<!-- -->/g, "");
-  check("a design added from the library shows in it, on the chosen customer", libraryDone.status === 200 && afterAdd.includes("Library added.dst") && afterAdd.includes("1 design added"));
+  check("a design added from the library shows in it, on the chosen customer", libraryDone.status === 200 && afterAdd.includes(`href="/admin/digitizing/library/${libraryId}"`) && afterAdd.includes("Library added") && afterAdd.includes("1 design added"));
+  // Adding to that design from its own page: the file takes the design's name and its own extension.
+  const libraryDesignPage = (await page(`/admin/digitizing/library/${libraryId}`)).replace(/<!-- -->/g, "");
+  check("a design's page offers to add files to it, under its name", libraryDesignPage.includes("Add files to this design") && libraryDesignPage.includes("Library added.dst"));
+  const { id: addedEmbId } = await (await startUpload("customer", walkInCustomer.id, "Library added.EMB", 9)).json();
+  await putPart(addedEmbId, 0, Buffer.from("emb bytes"));
+  await finish(addedEmbId);
+  const withEmb = (await page(`/admin/digitizing/library/${libraryId}`)).replace(/<!-- -->/g, "");
+  check("a file added to a design shows with it, as one design", withEmb.includes("Library added.EMB") && withEmb.includes("Library added.dst") && (await page("/admin/digitizing/library?q=library+added")).split(`href="/admin/digitizing/library/`).length === 2);
+  const moveForm = formOn(withEmb, "Save customer");
+  moveForm.set("customerId", "00000000-0000-0000-0000-000000000000");
+  const moved = await post(`/admin/digitizing/library/${libraryId}`, moveForm);
+  const movedRows = (await database.query("SELECT DISTINCT owner_type FROM attachments WHERE id = ANY($1::uuid[])", [[libraryId, addedEmbId]])).rows.map((row) => row.owner_type);
+  check("a customer's design can be moved to No customer, all its files together", moved.headers.get("location")?.endsWith("notice=moved") && movedRows.join() === "library", JSON.stringify(movedRows));
   // No customer: the design is kept in the library alone, and can be removed only there.
   const NO_CUSTOMER = "00000000-0000-0000-0000-000000000000";
   check("No customer is the library form's first choice", libraryPage.includes(`<option value="${NO_CUSTOMER}" selected`) || new RegExp(`<select name="ownerId"[^>]*>\\s*<option value="${NO_CUSTOMER}"`).test(libraryPage));
@@ -733,10 +746,10 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const withLoose = (await page("/admin/digitizing/library?q=loose")).replace(/<!-- -->/g, "");
   check(
     "a design with no customer is kept in the library, says No customer, and has its own Remove",
-    looseDone.status === 200 && (await one("SELECT owner_type FROM attachments WHERE id = $1", [looseId])).owner_type === "library" && withLoose.includes("Loose design.dst") && withLoose.includes("No customer") && withLoose.includes(`name="id" value="${looseId}"`),
+    looseDone.status === 200 && (await one("SELECT owner_type FROM attachments WHERE id = $1", [looseId])).owner_type === "library" && withLoose.includes("Loose design") && withLoose.includes("No customer") && withLoose.includes(`href="/admin/digitizing/library/${looseId}"`),
   );
-  const removedLoose = await submit("/admin/digitizing/library?q=loose", `value="${looseId}"`, { confirm: "yes" });
-  check("removing it there takes it out and comes back to the library", removedLoose.location?.includes("/admin/digitizing/library?files=removed") === true && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [looseId])).n === 0);
+  const removedLoose = await submit(`/admin/digitizing/library/${looseId}`, `name="fileId" value="${looseId}"`, { confirm: "yes" });
+  check("removing it on its page takes it out and comes back to the library", removedLoose.location?.includes("/admin/digitizing/library?notice=removed") === true && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [looseId])).n === 0);
   const removeNoConfirm = await submit(walkInPath, "Remove");
   check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
   const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");
