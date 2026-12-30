@@ -251,17 +251,51 @@ export async function runDigitizingChecks({ as, visitor, jenny, maria, addPerson
 
   // --- Library and reuse --------------------------------------------------------------------------------------
   const library = await text(await maria.get("/admin/digitizing/library?q=sample+bakery"));
-  check("the library finds the design by customer, with its facts", library.includes("Bakery v2.dst") && library.includes("35 stitches · 2 colors") && !(await page("/admin/digitizing/library?q=nobody-by-this-name")).includes("Bakery v2.dst"));
-  // An EMB can't be drawn here; its DST twin (same name, same quote) lends it the drawing.
+  check("the library finds the design by customer, with its facts", library.includes("Bakery v2") && library.includes("35 stitches · 2 colors") && !(await page("/admin/digitizing/library?q=nobody-by-this-name")).includes("Bakery v2"));
+  // A design is the files of one name on one owner: an EMB sits with its DST, which gives the drawing.
   await database.query("INSERT INTO attachments (id, owner_type, owner_id, file_name, kind, content_type, size, bytes) VALUES ($1, 'quote', $2, 'Bakery v2 .EMB', 'embroidery', 'application/octet-stream', 4, '\\x00010203'), ($3, 'quote', $2, 'Lonely.EMB', 'embroidery', 'application/octet-stream', 4, '\\x00010203')", [randomUUID(), quote, randomUUID()]);
+  const cardOf = (html, href) => html.split("<li").find((card) => card.includes(`href="${href}"`)) ?? "";
+  const designPath = `/admin/digitizing/library/${kept[0].id}`;
   const twinned = await text(await maria.get("/admin/digitizing/library?q=sample+bakery"));
-  const embCard = twinned.split("<li").find((card) => card.includes("Bakery v2 .EMB")) ?? "";
-  const lonelyCard = (await text(await maria.get("/admin/digitizing/library?q=lonely"))).split("<li").find((card) => card.includes("Lonely.EMB")) ?? "";
+  const bakeryCard = cardOf(twinned, designPath);
+  const lonelyId = (await one("SELECT id::text FROM attachments WHERE file_name = 'Lonely.EMB'")).id;
+  const lonelyCard = cardOf(await text(await maria.get("/admin/digitizing/library?q=lonely")), `/admin/digitizing/library/${lonelyId}`);
   check(
-    "an EMB shows the drawing of its DST of the same name, and one with no DST says how to get one",
-    embCard.includes(`/admin/digitizing/library/${kept[0].id}/preview`) && embCard.includes("Drawing from Bakery v2.dst") && embCard.includes("35 stitches · 2 colors") && !lonelyCard.includes("/preview") && lonelyCard.includes("upload its DST with the same name"),
+    "an EMB and its DST of the same name are one design card that opens, with the DST's drawing; an EMB alone says to add the DST",
+    bakeryCard.includes(`/admin/digitizing/library/${kept[0].id}/preview`) && bakeryCard.includes(">DST<") && bakeryCard.includes(">EMB<") && bakeryCard.includes("35 stitches · 2 colors") && (twinned.match(/Bakery v2/g) ?? []).length >= 1 && !twinned.includes("Bakery v2 .EMB") && !lonelyCard.includes("/preview") && lonelyCard.includes("No drawing yet"),
   );
-  check("the library's percent sign is just a character", !(await page("/admin/digitizing/library?q=%25")).includes("Bakery v2.dst"));
+  const designHtml = await text(await maria.get(designPath));
+  const lonelyPage = await text(await maria.get(`/admin/digitizing/library/${lonelyId}`));
+  check(
+    "the design page lists its files with downloads, and an EMB alone explains why it has no drawing",
+    designHtml.includes("Bakery v2.dst") && designHtml.includes("Bakery v2 .EMB") && designHtml.includes("Add files to this design") && designHtml.includes("?download=1") && lonelyPage.includes("add the DST below") && (await maria.get(`/admin/digitizing/library/${randomUUID()}`)).status === 404 && (await ana.get(designPath)).status !== 200,
+  );
+  // Filters and sorting, from the DST's facts. The Bakery DST is 35 stitches and 50 mm (about 2 in) wide.
+  const listed = async (query) => text(await maria.get(`/admin/digitizing/library?${query}`));
+  check(
+    "the library filters by stitch count and size, and leaves out designs with no DST",
+    (await listed("stitches=under-5k")).includes(designPath) && !(await listed("stitches=over-10k")).includes(designPath) && (await listed("size=small")).includes(designPath) && !(await listed("size=large")).includes(designPath) && !(await listed("stitches=under-5k&q=lonely")).includes("Lonely"),
+  );
+  const positions = (html) => [html.indexOf(`href="${designPath}"`), html.indexOf(`href="/admin/digitizing/library/${lonelyId}"`)];
+  const [az, za] = [positions(await listed("sort=a-z&q=sample+bakery")), positions(await listed("sort=z-a&q=sample+bakery"))];
+  check("the library sorts A–Z and Z–A", az[0] > -1 && az[1] > -1 && az[0] < az[1] && za[0] > za[1], JSON.stringify([az, za]));
+  check("an unknown sort or filter is the default view", (await maria.get("/admin/digitizing/library?sort=biggest&size=huge")).status === 200);
+  // Editing: a new name goes on every file, keeping each extension; a design on a quote stays with the quote.
+  const renameForm = formOn(designHtml, "Save name");
+  renameForm.set("name", "Bakery round");
+  const renamed = await post(designPath, renameForm);
+  const names = (await database.query("SELECT file_name FROM attachments WHERE owner_id = $1 AND kind = 'embroidery' ORDER BY file_name", [quote])).rows.map((row) => row.file_name);
+  check("renaming a design renames each of its files and keeps their extensions", renamed.headers.get("location")?.endsWith("notice=renamed") && names.includes("Bakery round.dst") && names.includes("Bakery round.EMB") && names.includes("Lonely.EMB"), JSON.stringify(names));
+  check("a design on a quote can't be moved to another customer", !designHtml.includes("Save customer") && designHtml.includes("stays with that job"));
+  const removeForm = formOn(lonelyPage, `name="fileId" value="${lonelyId}"`);
+  const removeNoTick = await post(`/admin/digitizing/library/${lonelyId}`, removeForm);
+  removeForm.set("confirm", "yes");
+  const removedLonely = await post(`/admin/digitizing/library/${lonelyId}`, removeForm);
+  check(
+    "removing a design's file needs Sure ticked; the last file gone, it goes back to the library",
+    removeNoTick.headers.get("location")?.endsWith("error=confirm") && removedLonely.headers.get("location")?.endsWith("/admin/digitizing/library?notice=removed") && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [lonelyId])).n === 0,
+  );
+  check("the library's percent sign is just a character", !(await page("/admin/digitizing/library?q=%25")).includes(designPath));
   check("a library drawing is for the office only", (await maria.get(`/admin/digitizing/library/${kept[0].id}/preview`)).status === 200 && (await ana.get(`/admin/digitizing/library/${kept[0].id}/preview`)).status === 401);
   await database.query("INSERT INTO quotes (id, status, customer_name, company_name, customer_email, product, quantity, decoration_method, requested_date, paid_at) VALUES ($1, 'paid', 'Pat Private', 'Sample Bakery', 'pat.private@example.test', 'caps', 12, 'embroidery', '2099-03-01', now())", [repeat]);
   await page("/admin/digitizing");
