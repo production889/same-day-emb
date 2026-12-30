@@ -711,6 +711,18 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const { id: fakeId } = await (await startUpload("customer", walkInCustomer.id, "fake.pdf", 9)).json();
   await putPart(fakeId, 0, Buffer.from("not a pdf"));
   check("a renamed file sent in parts is refused", (await finish(fakeId)).status === 400 && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [fakeId])).n === 0);
+  // The design library's own "Add a design": pick a customer, send an embroidery file the same way.
+  const libraryPage = (await page("/admin/digitizing/library")).replace(/<!-- -->/g, "");
+  check(
+    "the design library has Add a design, with a customer to pick and embroidery files only",
+    libraryPage.includes("Add a design") && libraryPage.includes('<select name="ownerId"') && libraryPage.includes(`value="${walkInCustomer.id}"`) && /accept="\.dst,[^"]*"/.test(libraryPage) && !/accept="[^"]*\.pdf/.test(libraryPage.slice(libraryPage.indexOf("Add a design"))),
+  );
+  const libraryDst = Buffer.from("LA:Library test     \r");
+  const { id: libraryId } = await (await startUpload("customer", walkInCustomer.id, "Library added.dst", libraryDst.length)).json();
+  await putPart(libraryId, 0, libraryDst);
+  const libraryDone = await finish(libraryId);
+  const afterAdd = (await page("/admin/digitizing/library?files=added-1")).replace(/<!-- -->/g, "");
+  check("a design added from the library shows in it, on the chosen customer", libraryDone.status === 200 && afterAdd.includes("Library added.dst") && afterAdd.includes("1 design added"));
   const removeNoConfirm = await submit(walkInPath, "Remove");
   check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
   const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");
