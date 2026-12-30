@@ -725,7 +725,15 @@ export interface LibraryDesign {
   isDst: boolean;
   /** Null for a file only its own software can read (EMB, PES…), or a damaged DST. */
   facts: { stitches: number; colors: number; widthMm: number; heightMm: number } | null;
+  /**
+   * For a file this site can't draw (an EMB, say), the DST of the same name kept on the same customer,
+   * quote, invoice or library: its drawing and facts stand in. Null when there is none.
+   */
+  drawnFrom: { id: string; fileName: string } | null;
 }
+
+/** A file's name without its extension, for matching an EMB to its DST: "CONFIRE 4 inch wide .EMB" is "confire 4 inch wide". */
+export const designStem = (fileName: string) => fileName.replace(/\.[^.]*$/, "").trim().toLowerCase();
 
 interface LibraryRow {
   id: string;
@@ -777,7 +785,30 @@ async function withFacts(rows: LibraryRow[]): Promise<LibraryDesign[]> {
     ownerId: row.owner_id,
     isDst: row.file_name.toLowerCase().endsWith(".dst"),
     facts: row.stitches !== null && row.colors !== null && row.width_mm !== null && row.height_mm !== null ? { stitches: row.stitches, colors: row.colors, widthMm: row.width_mm, heightMm: row.height_mm } : null,
+    drawnFrom: null,
   }));
+}
+
+/** Gives each design this site can't draw the drawing of its DST twin: same name, same owner. */
+async function withTwins(designs: LibraryDesign[]): Promise<LibraryDesign[]> {
+  const undrawn = designs.filter((design) => !design.isDst);
+  if (undrawn.length === 0) return designs;
+  const result = await (await pool()).query<LibraryRow>(
+    `${LIBRARY_SELECT} AND lower(a.file_name) LIKE '%.dst'
+       AND (a.owner_type, a.owner_id, lower(btrim(regexp_replace(a.file_name, '\\.[^.]*$', ''))))
+         IN (SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[]))
+     ORDER BY a.created_at DESC, a.id`,
+    [undrawn.map((design) => design.ownerType), undrawn.map((design) => design.ownerId), undrawn.map((design) => designStem(design.fileName))],
+  );
+  const twins = new Map<string, LibraryDesign>();
+  for (const twin of await withFacts(result.rows)) {
+    const key = `${twin.ownerType}/${twin.ownerId}/${designStem(twin.fileName)}`;
+    if (!twins.has(key) && twin.facts) twins.set(key, twin);
+  }
+  return designs.map((design) => {
+    const twin = design.isDst ? undefined : twins.get(`${design.ownerType}/${design.ownerId}/${designStem(design.fileName)}`);
+    return twin ? { ...design, facts: twin.facts, drawnFrom: { id: twin.id, fileName: twin.fileName } } : design;
+  });
 }
 
 /** Every embroidery file in Same Day OS, newest first, by file name or customer. */
@@ -788,7 +819,7 @@ export async function searchLibrary(words: string, page: number): Promise<{ desi
       ORDER BY a.created_at DESC, a.id LIMIT $2 OFFSET $3`,
     [likeWords(words), LIBRARY_PAGE + 1, page * LIBRARY_PAGE],
   );
-  return { designs: await withFacts(result.rows.slice(0, LIBRARY_PAGE)), more: result.rows.length > LIBRARY_PAGE };
+  return { designs: await withTwins(await withFacts(result.rows.slice(0, LIBRARY_PAGE))), more: result.rows.length > LIBRARY_PAGE };
 }
 
 /** DSTs already here for the same customer: same email, or the same company name. */
