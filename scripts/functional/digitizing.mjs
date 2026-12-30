@@ -252,6 +252,15 @@ export async function runDigitizingChecks({ as, visitor, jenny, maria, addPerson
   // --- Library and reuse --------------------------------------------------------------------------------------
   const library = await text(await maria.get("/admin/digitizing/library?q=sample+bakery"));
   check("the library finds the design by customer, with its facts", library.includes("Bakery v2.dst") && library.includes("35 stitches · 2 colors") && !(await page("/admin/digitizing/library?q=nobody-by-this-name")).includes("Bakery v2.dst"));
+  // An EMB can't be drawn here; its DST twin (same name, same quote) lends it the drawing.
+  await database.query("INSERT INTO attachments (id, owner_type, owner_id, file_name, kind, content_type, size, bytes) VALUES ($1, 'quote', $2, 'Bakery v2 .EMB', 'embroidery', 'application/octet-stream', 4, '\\x00010203'), ($3, 'quote', $2, 'Lonely.EMB', 'embroidery', 'application/octet-stream', 4, '\\x00010203')", [randomUUID(), quote, randomUUID()]);
+  const twinned = await text(await maria.get("/admin/digitizing/library?q=sample+bakery"));
+  const embCard = twinned.split("<li").find((card) => card.includes("Bakery v2 .EMB")) ?? "";
+  const lonelyCard = (await text(await maria.get("/admin/digitizing/library?q=lonely"))).split("<li").find((card) => card.includes("Lonely.EMB")) ?? "";
+  check(
+    "an EMB shows the drawing of its DST of the same name, and one with no DST says how to get one",
+    embCard.includes(`/admin/digitizing/library/${kept[0].id}/preview`) && embCard.includes("Drawing from Bakery v2.dst") && embCard.includes("35 stitches · 2 colors") && !lonelyCard.includes("/preview") && lonelyCard.includes("upload its DST with the same name"),
+  );
   check("the library's percent sign is just a character", !(await page("/admin/digitizing/library?q=%25")).includes("Bakery v2.dst"));
   check("a library drawing is for the office only", (await maria.get(`/admin/digitizing/library/${kept[0].id}/preview`)).status === 200 && (await ana.get(`/admin/digitizing/library/${kept[0].id}/preview`)).status === 401);
   await database.query("INSERT INTO quotes (id, status, customer_name, company_name, customer_email, product, quantity, decoration_method, requested_date, paid_at) VALUES ($1, 'paid', 'Pat Private', 'Sample Bakery', 'pat.private@example.test', 'caps', 12, 'embroidery', '2099-03-01', now())", [repeat]);

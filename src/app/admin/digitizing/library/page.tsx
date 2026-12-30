@@ -95,14 +95,15 @@ function DesignCard({ design }: { design: LibraryDesign }) {
       {design.facts ? (
         // Drawn by this site from the DST; next/image sets an inline style the CSP blocks.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={`/admin/digitizing/library/${design.id}/preview`} alt={`Stitch drawing of ${design.fileName}`} loading="lazy" className="h-44 w-full bg-white object-contain p-3" />
+        <img src={`/admin/digitizing/library/${design.drawnFrom?.id ?? design.id}/preview`} alt={`Stitch drawing of ${design.drawnFrom?.fileName ?? design.fileName}`} loading="lazy" className="h-44 w-full bg-white object-contain p-3" />
       ) : (
         <span className="flex h-44 items-center justify-center bg-raised text-lg font-semibold uppercase">{design.fileName.split(".").at(-1)}</span>
       )}
       <div className="flex flex-1 flex-col gap-1 p-4">
         <p className="font-semibold break-words">{design.fileName}</p>
         <p className="text-sm text-slate">{design.customer}</p>
-        <p className="text-sm text-slate">{design.facts ? describeDesign(design.facts) : design.isDst ? "This DST can’t be read. It may be damaged." : "No drawing for this file type"}</p>
+        <p className="text-sm text-slate">{design.facts ? describeDesign(design.facts) : design.isDst ? "This DST can’t be read. It may be damaged." : "No drawing: upload its DST with the same name to show one"}</p>
+        {design.drawnFrom ? <p className="text-xs text-slate">Drawing from {design.drawnFrom.fileName}</p> : null}
         <div className="mt-auto flex flex-wrap gap-2 pt-3">
           <a href={`/admin/attachments/${design.id}/${encodeURIComponent(design.fileName)}?download=1`} className={buttonVariants({ size: "md", variant: "outline" })}>
             Download
