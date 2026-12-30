@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ACCEPT_ATTRIBUTE, EMBROIDERY_ACCEPT_ATTRIBUTE, EMBROIDERY_EXTENSIONS, MAX_FILES_PER_UPLOAD, PART_BYTES, checkNameAndSize, partCount } from "@/domain/files";
+import { ACCEPT_ATTRIBUTE, EMBROIDERY_ACCEPT_ATTRIBUTE, EMBROIDERY_EXTENSIONS, LIBRARY_OWNER_ID, MAX_FILES_PER_UPLOAD, PART_BYTES, checkNameAndSize, partCount } from "@/domain/files";
 import type { OwnerType } from "@/server/attachments";
 
 import { MAX_FILE_MB, PROBLEMS, TOO_MANY } from "./messages";
@@ -30,8 +30,8 @@ async function send(url: string, init: RequestInit): Promise<{ id?: string }> {
  * Adds files to an invoice, a quote or a customer. Each file goes in parts, because Vercel refuses
  * requests over 4.5 MB. Without JavaScript the form still posts to /admin/attachments, for small files.
  *
- * With `customers`, staff pick the customer the files go to (the design library's "Add a design"), and
- * `embroideryOnly` takes only embroidery files, the ones the library lists.
+ * With `customers`, staff pick the customer the files go to, or No customer to keep them in the design
+ * library alone (its "Add a design"), and `embroideryOnly` takes only embroidery files, the ones the library lists.
  */
 export function UploadForm({
   ownerType,
@@ -54,7 +54,7 @@ export function UploadForm({
     const { id } = await send("/admin/attachments/uploads", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ownerType, ownerId: owner, fileName: file.name, size: file.size, customerCanSee }),
+      body: JSON.stringify({ ownerType: owner === LIBRARY_OWNER_ID ? "library" : ownerType, ownerId: owner, fileName: file.name, size: file.size, customerCanSee }),
     });
     const parts = partCount(file.size);
     for (let part = 0; part < parts; part += 1) {
@@ -80,8 +80,7 @@ export function UploadForm({
       router.replace(`${pathname}#files`, { scroll: false });
     };
     setProblem(null);
-    const owner = customers ? String(fields.get("ownerId") ?? "") : ownerId;
-    if (owner === "") return refuse("Pick the customer this design belongs to.");
+    const owner = customers ? String(fields.get("ownerId") ?? LIBRARY_OWNER_ID) : ownerId;
     if (files.length === 0) return refuse(PROBLEMS.empty);
     if (files.length > MAX_FILES_PER_UPLOAD) return refuse(TOO_MANY);
     // Checked before sending anything, so one bad file doesn't leave the rest half done.
@@ -118,11 +117,9 @@ export function UploadForm({
       <input type="hidden" name="ownerType" value={ownerType} />
       {customers ? (
         <label className="flex flex-col gap-1.5 text-sm text-slate">
-          Customer
-          <select name="ownerId" required defaultValue="" className="h-11 max-w-xl rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground">
-            <option value="" disabled>
-              Pick a customer
-            </option>
+          Customer (optional)
+          <select name="ownerId" defaultValue={LIBRARY_OWNER_ID} className="h-11 max-w-xl rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground">
+            <option value={LIBRARY_OWNER_ID}>No customer: keep it in the library only</option>
             {customers.map((customer) => (
               <option key={customer.id} value={customer.id}>
                 {customer.label}

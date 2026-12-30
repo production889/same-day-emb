@@ -2,12 +2,13 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import { checkFile, partCount, partSize, type FileKind, type FileProblem } from "@/domain/files";
+import { LIBRARY_OWNER_ID, checkFile, partCount, partSize, type FileKind, type FileProblem } from "@/domain/files";
 
 import { pool } from "./db";
 
-export type OwnerType = "invoice" | "quote" | "customer";
-export const OWNER_TYPES: OwnerType[] = ["invoice", "quote", "customer"];
+/** Where a file is kept. "library" is a design in the digitizing library alone, with no customer; its owner id is LIBRARY_OWNER_ID. */
+export type OwnerType = "invoice" | "quote" | "customer" | "library";
+export const OWNER_TYPES: OwnerType[] = ["invoice", "quote", "customer", "library"];
 
 export interface AttachmentRow {
   id: string;
@@ -25,6 +26,7 @@ const COLUMNS = "id, created_at::text, owner_type, owner_id, file_name, kind, co
 
 /** True when the invoice, quote or customer exists. */
 export async function ownerExists(ownerType: OwnerType, ownerId: string): Promise<boolean> {
+  if (ownerType === "library") return ownerId === LIBRARY_OWNER_ID;
   const table = ownerType === "invoice" ? "invoices" : ownerType === "quote" ? "quotes" : "customers";
   const result = await (await pool()).query(`SELECT 1 FROM ${table} WHERE id = $1`, [ownerId]);
   return (result.rowCount ?? 0) > 0;

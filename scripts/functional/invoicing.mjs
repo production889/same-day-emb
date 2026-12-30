@@ -723,6 +723,20 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const libraryDone = await finish(libraryId);
   const afterAdd = (await page("/admin/digitizing/library?files=added-1")).replace(/<!-- -->/g, "");
   check("a design added from the library shows in it, on the chosen customer", libraryDone.status === 200 && afterAdd.includes("Library added.dst") && afterAdd.includes("1 design added"));
+  // No customer: the design is kept in the library alone, and can be removed only there.
+  const NO_CUSTOMER = "00000000-0000-0000-0000-000000000000";
+  check("No customer is the library form's first choice", libraryPage.includes(`<option value="${NO_CUSTOMER}" selected`) || new RegExp(`<select name="ownerId"[^>]*>\\s*<option value="${NO_CUSTOMER}"`).test(libraryPage));
+  check("a library-only upload must use the library's own id", (await startUpload("library", walkInCustomer.id, "Loose.dst", 5)).status === 404);
+  const { id: looseId } = await (await startUpload("library", NO_CUSTOMER, "Loose design.dst", libraryDst.length)).json();
+  await putPart(looseId, 0, libraryDst);
+  const looseDone = await finish(looseId);
+  const withLoose = (await page("/admin/digitizing/library?q=loose")).replace(/<!-- -->/g, "");
+  check(
+    "a design with no customer is kept in the library, says No customer, and has its own Remove",
+    looseDone.status === 200 && (await one("SELECT owner_type FROM attachments WHERE id = $1", [looseId])).owner_type === "library" && withLoose.includes("Loose design.dst") && withLoose.includes("No customer") && withLoose.includes(`name="id" value="${looseId}"`),
+  );
+  const removedLoose = await submit("/admin/digitizing/library?q=loose", `value="${looseId}"`, { confirm: "yes" });
+  check("removing it there takes it out and comes back to the library", removedLoose.location?.includes("/admin/digitizing/library?files=removed") === true && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [looseId])).n === 0);
   const removeNoConfirm = await submit(walkInPath, "Remove");
   check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
   const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");
