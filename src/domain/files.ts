@@ -32,6 +32,9 @@ const TYPES: Record<string, { kind: FileKind; contentType: string }> = {
 
 export const ACCEPTED_EXTENSIONS = Object.keys(TYPES);
 export const ACCEPT_ATTRIBUTE = ACCEPTED_EXTENSIONS.map((extension) => `.${extension}`).join(",");
+/** Embroidery machine and design files only (DST, EMB, PES and the rest), for the design library. */
+export const EMBROIDERY_EXTENSIONS = ACCEPTED_EXTENSIONS.filter((extension) => TYPES[extension]?.kind === "embroidery");
+export const EMBROIDERY_ACCEPT_ATTRIBUTE = EMBROIDERY_EXTENSIONS.map((extension) => `.${extension}`).join(",");
 
 /** How many parts a file of this size is sent in. */
 export const partCount = (size: number) => Math.ceil(size / PART_BYTES);
