@@ -3,6 +3,8 @@
 
 import { readFile } from "node:fs/promises";
 
+import { runInventoryImportChecks } from "./inventory-import.mjs";
+
 export async function runInventoryChecks({ jenny, maria, check, page, post, formOn, one, database }) {
   await database.query("DELETE FROM inventory_changes; DELETE FROM inventory_items");
   /** The form on `html` that contains every marker, as a browser would post it. */
@@ -126,4 +128,6 @@ export async function runInventoryChecks({ jenny, maria, check, page, post, form
   await jenny.post("/admin/inventory", fill(formOn(empty, "Add row"), row));
   await jenny.post("/admin/inventory", fill(formWith(await page("/admin/inventory"), item.id, 'name="qty"'), { qty: "99" }));
   check("production staff can't add or recount by posting the forms", (await one("SELECT count(*)::int AS n FROM inventory_changes")).n === before && (await one("SELECT qty FROM inventory_items WHERE id = $1", [item.id])).qty === 4);
+
+  await runInventoryImportChecks({ jenny, maria, check, page, post, formOn, one, database });
 }
