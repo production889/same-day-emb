@@ -122,6 +122,13 @@ CREATE TABLE IF NOT EXISTS attachments (
   customer_can_see BOOLEAN NOT NULL DEFAULT false
 );
 CREATE INDEX IF NOT EXISTS attachments_owner ON attachments (owner_type, owner_id, created_at);
+-- A design can be kept in the digitizing library alone, with no customer, so databases made before that need the owner check widened, once.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'attachments'::regclass AND conname = 'attachments_owner_type_check' AND pg_get_constraintdef(oid) LIKE '%library%') THEN
+    ALTER TABLE attachments DROP CONSTRAINT IF EXISTS attachments_owner_type_check;
+    ALTER TABLE attachments ADD CONSTRAINT attachments_owner_type_check CHECK (owner_type IN ('invoice', 'quote', 'customer', 'library'));
+  END IF;
+END $$;
 -- A file on its way in, sent in parts because the host refuses large requests. The rows go once the file is
 -- put together as an attachment with the same id; ones never finished are cleared after a day.
 CREATE TABLE IF NOT EXISTS attachment_uploads (

@@ -32,6 +32,8 @@ const TYPES: Record<string, { kind: FileKind; contentType: string }> = {
 
 export const ACCEPTED_EXTENSIONS = Object.keys(TYPES);
 export const ACCEPT_ATTRIBUTE = ACCEPTED_EXTENSIONS.map((extension) => `.${extension}`).join(",");
+/** The owner id of a design kept in the library alone, with no customer, quote or invoice. */
+export const LIBRARY_OWNER_ID = "00000000-0000-0000-0000-000000000000";
 /** Embroidery machine and design files only (DST, EMB, PES and the rest), for the design library. */
 export const EMBROIDERY_EXTENSIONS = ACCEPTED_EXTENSIONS.filter((extension) => TYPES[extension]?.kind === "embroidery");
 export const EMBROIDERY_ACCEPT_ATTRIBUTE = EMBROIDERY_EXTENSIONS.map((extension) => `.${extension}`).join(",");
