@@ -711,6 +711,32 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const { id: fakeId } = await (await startUpload("customer", walkInCustomer.id, "fake.pdf", 9)).json();
   await putPart(fakeId, 0, Buffer.from("not a pdf"));
   check("a renamed file sent in parts is refused", (await finish(fakeId)).status === 400 && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [fakeId])).n === 0);
+  // The design library's own "Add a design": pick a customer, send an embroidery file the same way.
+  const libraryPage = (await page("/admin/digitizing/library")).replace(/<!-- -->/g, "");
+  check(
+    "the design library has Add a design, with a customer to pick and embroidery files only",
+    libraryPage.includes("Add a design") && libraryPage.includes('<select name="ownerId"') && libraryPage.includes(`value="${walkInCustomer.id}"`) && /accept="\.dst,[^"]*"/.test(libraryPage) && !/accept="[^"]*\.pdf/.test(libraryPage.slice(libraryPage.indexOf("Add a design"))),
+  );
+  const libraryDst = Buffer.from("LA:Library test     \r");
+  const { id: libraryId } = await (await startUpload("customer", walkInCustomer.id, "Library added.dst", libraryDst.length)).json();
+  await putPart(libraryId, 0, libraryDst);
+  const libraryDone = await finish(libraryId);
+  const afterAdd = (await page("/admin/digitizing/library?files=added-1")).replace(/<!-- -->/g, "");
+  check("a design added from the library shows in it, on the chosen customer", libraryDone.status === 200 && afterAdd.includes("Library added.dst") && afterAdd.includes("1 design added"));
+  // No customer: the design is kept in the library alone, and can be removed only there.
+  const NO_CUSTOMER = "00000000-0000-0000-0000-000000000000";
+  check("No customer is the library form's first choice", libraryPage.includes(`<option value="${NO_CUSTOMER}" selected`) || new RegExp(`<select name="ownerId"[^>]*>\\s*<option value="${NO_CUSTOMER}"`).test(libraryPage));
+  check("a library-only upload must use the library's own id", (await startUpload("library", walkInCustomer.id, "Loose.dst", 5)).status === 404);
+  const { id: looseId } = await (await startUpload("library", NO_CUSTOMER, "Loose design.dst", libraryDst.length)).json();
+  await putPart(looseId, 0, libraryDst);
+  const looseDone = await finish(looseId);
+  const withLoose = (await page("/admin/digitizing/library?q=loose")).replace(/<!-- -->/g, "");
+  check(
+    "a design with no customer is kept in the library, says No customer, and has its own Remove",
+    looseDone.status === 200 && (await one("SELECT owner_type FROM attachments WHERE id = $1", [looseId])).owner_type === "library" && withLoose.includes("Loose design.dst") && withLoose.includes("No customer") && withLoose.includes(`name="id" value="${looseId}"`),
+  );
+  const removedLoose = await submit("/admin/digitizing/library?q=loose", `value="${looseId}"`, { confirm: "yes" });
+  check("removing it there takes it out and comes back to the library", removedLoose.location?.includes("/admin/digitizing/library?files=removed") === true && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [looseId])).n === 0);
   const removeNoConfirm = await submit(walkInPath, "Remove");
   check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
   const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");
@@ -727,6 +753,158 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
       customerPage.includes(`/q/${sharedQuote.public_token}/files/${shownFile.id}`) && !customerPage.includes(hiddenFile.id) && (await fetch(`${origin}/q/${sharedQuote.public_token}/files/${shownFile.id}`)).status === 200 && (await fetch(`${origin}/q/${sharedQuote.public_token}/files/${hiddenFile.id}`)).status === 404,
     );
   }
+
+  // --- Trash can on the Invoices list ---------------------------------------------------------------
+  // A draft is deleted for good. A finalized invoice can't be deleted in Stripe, so ours is hidden and
+  // kept: an unpaid one is voided in Stripe first, a paid one keeps its payment. Both can be restored.
+  const trashMarker = (number) => `aria-label="Delete invoice INV${number}"`;
+  const numberOf = async (id) => (await one("SELECT number::text AS n FROM invoices WHERE id = $1", [id])).n;
+  const newFinalized = async (name, price) => {
+    const made = await submit("/admin/invoices", "Create invoice");
+    const id = invoiceIdFrom(made.location);
+    await submit(`/admin/invoices/${id}`, "Save draft", { customerName: name, customerEmail: `${name.split(" ")[0].toLowerCase()}@example.test`, desc_0: "tees", qty_0: "10", price_0: price, fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
+    await submit(`/admin/invoices/${id}`, "Finalize and get payment link");
+    return id;
+  };
+
+  const trashDraft = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
+  const trashDraftNumber = await numberOf(trashDraft);
+  const listPage = await page("/admin/invoices");
+  check("every invoice on the list has a trash can", listPage.includes(trashMarker(trashDraftNumber)));
+  const unconfirmed = await submit("/admin/invoices", trashMarker(trashDraftNumber), { confirm: null });
+  check("without the confirmation nothing is deleted", unconfirmed.location?.includes("notice=delete-confirm") && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [trashDraft])).n === 1, String(unconfirmed.location));
+  const draftGone = await submit("/admin/invoices", trashMarker(trashDraftNumber));
+  check(
+    "the trash can deletes a draft for good and stays on the list",
+    draftGone.location?.startsWith("/admin/invoices?") && draftGone.location.includes("notice=remove-deleted") && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [trashDraft])).n === 0,
+    String(draftGone.location),
+  );
+
+  const trashOpen = await newFinalized("Robin Trash", "11");
+  const trashOpenStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [trashOpen])).stripe_invoice_id;
+  const stripeCountBeforeTrash = standIns.invoices.size;
+  const openGone = await submit("/admin/invoices", trashMarker(await numberOf(trashOpen)));
+  const openRow = await one("SELECT status, deleted_at FROM invoices WHERE id = $1", [trashOpen]);
+  check(
+    "deleting an unpaid invoice voids it in Stripe first, so it can't be paid, and keeps our record",
+    openGone.location?.includes("notice=remove-voided-and-hidden") && openRow.status === "void" && openRow.deleted_at !== null && standIns.invoices.get(trashOpenStripe)?.status === "void" && standIns.invoices.size === stripeCountBeforeTrash,
+    JSON.stringify({ location: openGone.location, openRow }),
+  );
+  check("a deleted invoice is gone from the list", !(await page("/admin/invoices")).includes(`/admin/invoices/${trashOpen}"`));
+
+  const trashPaid = await newFinalized("Sky Paid", "13");
+  const trashPaidStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [trashPaid])).stripe_invoice_id;
+  standIns.payInvoice(trashPaidStripe);
+  await webhook(standIns.signedEvent({ id: "evt_test_paid_trash", type: "invoice.paid", data: { object: { id: trashPaidStripe } } }));
+  check("an invoice to delete is paid", (await statusOf(trashPaid)) === "paid");
+  check("the Paid tab lists it before it is deleted", (await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`));
+  const paidGone = await submit("/admin/invoices", trashMarker(await numberOf(trashPaid)));
+  const trashPaidRow = await one("SELECT status, deleted_at, amount_paid_cents FROM invoices WHERE id = $1", [trashPaid]);
+  check(
+    "a paid invoice can be deleted: it leaves the lists, its payment stays recorded here and in Stripe",
+    paidGone.location?.includes("notice=remove-hidden") && trashPaidRow.status === "paid" && trashPaidRow.deleted_at !== null && trashPaidRow.amount_paid_cents === 13000 && standIns.invoices.get(trashPaidStripe)?.status === "paid" && !(await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`),
+    JSON.stringify({ location: paidGone.location, trashPaidRow }),
+  );
+  const deletedList = await page("/admin/invoices?deleted=1");
+  check("deleted invoices are listed with Restore", deletedList.includes(`/admin/invoices/${trashPaid}`) && deletedList.includes(`/admin/invoices/${trashOpen}`) && deletedList.includes("Restore"));
+  check("a deleted invoice's page says so", (await page(`/admin/invoices/${trashPaid}`)).includes("Deleted from the Invoices list"));
+  const restored = await submit("/admin/invoices?deleted=1", `value="${trashPaid}"`);
+  check(
+    "Restore puts a deleted invoice back on the list",
+    restored.location?.includes(`/admin/invoices/${trashPaid}?notice=restored`) && (await one("SELECT deleted_at FROM invoices WHERE id = $1", [trashPaid])).deleted_at === null && (await page("/admin/invoices")).includes(`/admin/invoices/${trashPaid}"`),
+    String(restored.location),
+  );
+
+  // --- Invoices list switches: Text reminders and Details ------------------------------------------
+  const dueSoon = await newFinalized("Jose Due", "14");
+  const tomorrow = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(Date.now() + 86400000));
+  await database.query("UPDATE invoices SET deadline = $2 WHERE id = $1", [dueSoon, tomorrow]);
+  const compact = await page("/admin/invoices");
+  check("by default the list shows Text reminder buttons and no details", compact.includes("Text reminder") && compact.includes('role="switch"') && !compact.includes("Ordered "));
+  const switchCookie = async (setting, value) => {
+    const fields = formOn(compact, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  };
+  const detailsOn = await switchCookie("details", "on");
+  const remindersOff = await switchCookie("reminders", "off");
+  const switched = await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${detailsOn}; ${remindersOff}` } })).text();
+  check(
+    "Details shows when each order was taken and is due, and Text reminders can be hidden",
+    detailsOn.startsWith("invoice_list_details=on") && remindersOff.startsWith("invoice_list_reminders=off") && switched.includes("Ordered ") && switched.includes("Due tomorrow") && switched.includes("Payment due") && !switched.includes(">Text reminder<"),
+    `${detailsOn} ${remindersOff}`,
+  );
+
+  // --- Filters: Status, Group by and Reset -----------------------------------------------------------
+  const filtersPage = await page("/admin/invoices");
+  check("the Filters drop-down has Status, Group by, Reset and both switches", ["Filters", "Reset", "Status", "Group by", ">Overdue<", ">Weekly<", "Text reminders", "Order &amp; due dates"].every((text) => filtersPage.includes(text)));
+  check("by default the list is grouped by month", filtersPage.includes(`aria-label="${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "America/Los_Angeles" }).format(new Date())}"`));
+  const choose = async (setting, value) => {
+    const fields = formOn(filtersPage, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return { cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "", location: response.headers.get("location") ?? "" };
+  };
+  const paidOnly = await choose("status", "paid");
+  const daily = await choose("group", "daily");
+  const asPicked = (await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${paidOnly.cookie}; ${daily.cookie}` } })).text()).replace(/<!-- -->/g, "");
+  // Only the list's status labels, not the Filters chips above it.
+  const listPart = (html) => html.slice(html.indexOf("<section aria-label="), html.indexOf("Deleted invoices"));
+  const statusesListed = (html) => [...listPart(html).matchAll(/>(Draft|Unpaid|Overdue|Paid|Void)(?: · [^<]*)?</g)].map((match) => match[1]);
+  check(
+    "Paid shows only paid invoices, grouped by day, and the drop-down stays open",
+    paidOnly.cookie === "invoice_list_status=paid" && daily.cookie === "invoice_list_group=daily" && paidOnly.location.includes("filters=open") && statusesListed(asPicked).length > 0 && statusesListed(asPicked).every((label) => label === "Paid") && /aria-label="(Sun|Mon|Tue|Wed|Thu|Fri|Sat), /.test(asPicked),
+    JSON.stringify({ paidOnly, daily, listed: statusesListed(asPicked) }),
+  );
+  const unpaidOnly = await choose("status", "unpaid");
+  const unpaidList = statusesListed(await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${unpaidOnly.cookie}` } })).text());
+  check("Unpaid shows unpaid and overdue invoices only", unpaidList.length > 0 && unpaidList.every((label) => label === "Unpaid" || label === "Overdue"), JSON.stringify(unpaidList));
+  const resetFields = formOn(filtersPage, 'name="setting" value="reset"');
+  const reset = await post("/admin/invoices", resetFields);
+  const cleared = reset.headers.getSetCookie?.() ?? [];
+  check(
+    "Reset puts Status back to All and Group by back to Monthly",
+    cleared.some((line) => line.startsWith("invoice_list_status=;") && /Max-Age=0/i.test(line)) && cleared.some((line) => line.startsWith("invoice_list_group=;") && /Max-Age=0/i.test(line)),
+    JSON.stringify(cleared),
+  );
+
+  // --- Shirt color and total pieces ------------------------------------------------------------------
+  const colored = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
+  const coloredPath = `/admin/invoices/${colored}`;
+  await submit(coloredPath, "Save draft", {
+    customerName: "Jose Colors",
+    customerEmail: "jose.colors@example.test",
+    desc_0: "tees",
+    qty_0: "24",
+    price_0: "10",
+    color_0: "Navy",
+    desc_1: "hoodies",
+    qty_1: "12",
+    price_1: "30",
+    color_1: "Hot pink sparkle",
+    fulfillment: "pickup",
+    paymentTerms: "full",
+    chargeTax: null,
+    setupFee: "25",
+  });
+  const coloredItems = (await one("SELECT items FROM invoices WHERE id = $1", [colored])).items;
+  check(
+    "the picked shirt color is saved on the line, and only a color from the list",
+    coloredItems[0].shirtColor === "Navy" && coloredItems[1].shirtColor === null,
+    JSON.stringify(coloredItems),
+  );
+  const coloredDraft = (await page(coloredPath)).replace(/<!-- -->/g, "");
+  check("each item has a Shirt color button with the basic colors", coloredDraft.includes('name="color_1"') && coloredDraft.includes('value="Navy"') && coloredDraft.includes("Navy shirt") && coloredDraft.includes(">Purple<"));
+  check(
+    "the editor shows the total pieces of the whole order",
+    coloredDraft.includes("Total pieces") && />36</.test(coloredDraft),
+    JSON.stringify({ label: coloredDraft.includes("Total pieces"), n: />36</.test(coloredDraft), around: coloredDraft.slice(coloredDraft.indexOf("Total pieces"), coloredDraft.indexOf("Total pieces") + 200) }),
+  );
+  await submit(coloredPath, "Finalize and get payment link");
+  const coloredSheet = (await page(coloredPath)).replace(/<!-- -->/g, "");
+  check("the finished invoice prints the shirt color and the total pieces", coloredSheet.includes("Shirt color: Navy") && coloredSheet.includes("Total pieces:") && coloredSheet.includes(">36<"));
+  check("the production slip shows the shirt color", (await page(`${coloredPath}/production`)).replace(/<!-- -->/g, "").includes("· Navy"));
 
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);

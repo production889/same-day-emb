@@ -3,6 +3,8 @@ import { formatCents } from "@/domain/invoice";
 import type { InvoiceDocument } from "@/domain/invoice-document";
 import { GRADIENT_FADE, lighten, textOn, type FontSize, type InvoiceLook, type LineSpacing, type LogoSize } from "@/domain/invoice-look";
 
+import { SheetColors } from "./sheet-colors";
+
 /*
  * The finished invoice as a sheet of paper, drawn like the PDF (src/server/invoice-pdf.ts) in the look set
  * on the Customize screen. Its colors are the invoice's own, not the page's theme, so it looks the same in
@@ -42,7 +44,7 @@ interface Props {
   document: InvoiceDocument;
   payUrl: string | null;
   look: InvoiceLook;
-  /** Where the uploaded logo is served; null draws the site's bolt mark. */
+  /** Where the uploaded logo is served; null shows the Same Day Embroidery logo. */
   logoUrl: string | null;
   /** The page's CSP nonce, for the <style> element that colors the sheet. Leave out when a script sets the colors. */
   nonce?: string;
@@ -76,13 +78,19 @@ export function InvoiceDocumentView({ document, payUrl, look, logoUrl, nonce, cl
       aria-label={`Invoice ${document.number}`}
       className={`overflow-hidden bg-white ${INK} ${FONT_CLASSES[look.fontSize]} ${SPACING_CLASSES[look.lineSpacing]} shadow-md [--sde-lime:#0d1117] ${className}`}
     >
-      {nonce !== undefined ? <style nonce={nonce}>{`${SHEET_SELECTOR}{${variables}}`}</style> : null}
+      {nonce !== undefined ? (
+        <>
+          {/* The <style> colors the first page load; SheetColors keeps them after moving between pages. */}
+          <style nonce={nonce}>{`${SHEET_SELECTOR}{${variables}}`}</style>
+          <SheetColors variables={sheetColorVariables(look)} />
+        </>
+      ) : null}
       <header className="flex flex-wrap items-start justify-between gap-4 px-6 pt-8 sm:px-10">
         {logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- next/image sets an inline style, which the CSP blocks.
           <img src={logoUrl} alt={look.businessName} className={`${LOGO_CLASSES[look.logoSize]} w-auto max-w-[60%] object-contain`} />
         ) : (
-          <LogoMark className={LOGO_CLASSES[look.logoSize]} />
+          <LogoMark className={`${LOGO_CLASSES[look.logoSize]} max-w-[60%] object-contain`} alt={look.businessName} />
         )}
         <div className={`text-right text-[0.8em] ${GREY}`}>
           {contact.map((line) => (
@@ -155,6 +163,17 @@ export function InvoiceDocumentView({ document, payUrl, look, logoUrl, nonce, cl
             </tr>
           ))}
         </tbody>
+        {document.pieces > 0 ? (
+          <tfoot>
+            <tr className="border-b border-[#d9dbe0]">
+              <th scope="row" className="py-2 pr-2 pl-4 text-right text-[0.85em] font-bold uppercase sm:pr-3 sm:pl-10">
+                Total pieces:
+              </th>
+              <td className="px-2 py-2 text-right font-bold tabular-nums sm:px-3">{document.pieces}</td>
+              <td colSpan={2} />
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
 
       <dl className="ml-auto grid w-full max-w-xs grid-cols-[1fr_auto] gap-x-6 px-6 pt-5 text-[0.9em] sm:px-10">

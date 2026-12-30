@@ -53,6 +53,11 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
    Voiding comes first so the customer never has two payable invoices for one order. Deleting a revision
    draft leaves the original as it was. A paid invoice can't be revised: Edit then only changes the
    headline and PO number; a wrong amount is refunded or charged in Stripe.
+   **Trash can** (each row of the Invoices list, after the browser asks to confirm): a draft is deleted
+   for good. A finalized invoice can't be deleted in Stripe, so ours is hidden (`deleted_at`) and kept:
+   an unpaid one is voided in Stripe first, so the customer can no longer pay it; a paid or void one is
+   only hidden, and its payment stays recorded here and in Stripe. Hidden invoices leave the list, the
+   month totals and the Paid tab, and are listed under **Deleted invoices**, where Restore puts one back.
    **Customize** (`/admin/invoices/customize`) sets how every invoice looks, the page and the PDF alike:
    the logo (PNG or JPEG up to 1 MB, checked by its bytes, served at `/invoice-logo`) and its size, the
    color (solid or gradient), the business details printed at the top, the terms and conditions printed

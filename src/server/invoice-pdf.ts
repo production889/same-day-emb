@@ -6,13 +6,16 @@ import { formatCents } from "@/domain/invoice";
 import { invoiceDocument, type DocumentSource, type InvoiceDocument } from "@/domain/invoice-document";
 import { FONT_SCALES, GRADIENT_FADE, LOGO_HEIGHTS, SPACING_SCALES, lighten, textOn, type InvoiceLook } from "@/domain/invoice-look";
 
+import { DEFAULT_INVOICE_LOGO_PNG } from "./default-invoice-logo";
 import { fallbackLook, getInvoiceLogo, getInvoiceSettings, type StoredLogo } from "./invoice-settings";
 
-/** US Letter, in points. */
-const WIDTH = 612;
-const HEIGHT = 792;
+/** A4, in points. Every invoice is one A4 page: a long one is shrunk to fit (see invoicePdf). */
+export const WIDTH = 595.28;
+export const HEIGHT = 841.89;
 const MARGIN = 48;
 const RIGHT = WIDTH - MARGIN;
+/** The invoice is first laid out on a page this tall, then fitted onto one A4 page. */
+const TALL = 20000;
 
 const INK = rgb(0x0d / 255, 0x11 / 255, 0x17 / 255);
 const GREY = rgb(0x5b / 255, 0x65 / 255, 0x76 / 255);
@@ -20,9 +23,9 @@ const LINE = rgb(0.85, 0.86, 0.88);
 const WHITE = rgb(1, 1, 1);
 
 /** Columns of the line table: where each right-aligned number ends. */
-const QTY_RIGHT = 372;
-const UNIT_RIGHT = 460;
-const DESCRIPTION_WIDTH = 300;
+const QTY_RIGHT = WIDTH - 240;
+const UNIT_RIGHT = WIDTH - 152;
+const DESCRIPTION_WIDTH = QTY_RIGHT - MARGIN - 50;
 
 function hexColor(hex: string): RGB {
   return rgb(Number.parseInt(hex.slice(1, 3), 16) / 255, Number.parseInt(hex.slice(3, 5), 16) / 255, Number.parseInt(hex.slice(5, 7), 16) / 255);
@@ -82,12 +85,14 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
   pdf.setCreator(look.businessName);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const logo = options.logo ? await (options.logo.type === "image/png" ? pdf.embedPng(options.logo.bytes) : pdf.embedJpg(options.logo.bytes)).catch(() => null) : null;
+  // No logo uploaded (or it can't be read): the Same Day Embroidery logo.
+  const uploaded = options.logo ? await (options.logo.type === "image/png" ? pdf.embedPng(options.logo.bytes) : pdf.embedJpg(options.logo.bytes)).catch(() => null) : null;
+  const logo = uploaded ?? (await pdf.embedPng(DEFAULT_INVOICE_LOGO_PNG));
 
-  const pages: PDFPage[] = [];
-  let page = pdf.addPage([WIDTH, HEIGHT]);
-  pages.push(page);
-  let y = HEIGHT - MARGIN;
+  // Laid out top-down on one tall page; at the end the page is cut to A4 and the drawing fitted onto it.
+  const page = pdf.addPage([WIDTH, TALL]);
+  let y = TALL - MARGIN;
+  let payLink: [number, number, number, number] | null = null;
 
   const text = (value: string, x: number, at: number, size: number, font: PDFFont = regular, color = INK) =>
     page.drawText(pdfSafe(value), { x, y: at, size: size * f, font, color });
@@ -116,25 +121,13 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
     textRight("Amount", RIGHT, at, 8.5, bold, onAccent);
     y -= headerHeight;
   };
-  /** Starts a new page when the next block would run into the footer. */
-  const room = (needed: number, withHeader: boolean) => {
-    if (y - needed > MARGIN + 40) return;
-    page = pdf.addPage([WIDTH, HEIGHT]);
-    pages.push(page);
-    y = HEIGHT - MARGIN;
-    if (withHeader) tableHeader();
-  };
 
   // --- Shop ---------------------------------------------------------------------------------------
   const logoHeight = LOGO_HEIGHTS[look.logoSize];
-  if (logo) {
+  {
     const width = Math.min(220, (logo.width / logo.height) * logoHeight);
     const height = (logo.height / logo.width) * width;
     page.drawImage(logo, { x: MARGIN, y: y - height, width, height });
-  } else {
-    // No logo uploaded: the site's bolt mark, drawn from the same path as the site's logo.
-    const scale = logoHeight / 32;
-    page.drawSvgPath("M16 2 5 13.5h10L7 30", { x: MARGIN, y, scale, borderColor: INK, borderWidth: 3.25 * scale, borderLineCap: 1 });
   }
   const contact = [look.phone, look.email, look.address, look.website].filter((line) => line.trim() !== "");
   let contactY = y - 8;
@@ -193,7 +186,6 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
     const title = wrap(row.title, bold, 9.5, DESCRIPTION_WIDTH);
     const details = row.details.flatMap((detail) => wrap(detail, regular, 8, DESCRIPTION_WIDTH));
     const height = (16 * f + title.length * 12 * f + details.length * 10 * f) * sp + 6;
-    room(height, true);
     let rowY = y - 16 * f * sp;
     textRight(String(row.quantity), QTY_RIGHT, rowY, 9);
     textRight(row.unitCents === null ? "" : formatCents(row.unitCents), UNIT_RIGHT, rowY, 9);
@@ -209,6 +201,14 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
     y -= height;
     rule(y);
   }
+  // The number of pieces in the whole order, under the Quantity column.
+  if (document.pieces > 0) {
+    const at = y - 15 * f * sp;
+    textRight("TOTAL PIECES:", QTY_RIGHT - 40, at, 8.5, bold);
+    textRight(String(document.pieces), QTY_RIGHT, at, 9, bold);
+    y -= 22 * f * sp;
+    rule(y);
+  }
 
   // --- Totals -------------------------------------------------------------------------------------
   const totalsRows: Array<[string, string]> = [
@@ -218,7 +218,6 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
     ["TOTAL:", formatCents(document.totalCents)],
     ["PAID:", formatCents(document.paidCents)],
   ];
-  room(totalsRows.length * 14 * f * sp + 90, false);
   y -= 26 * sp;
   for (const [name, value] of totalsRows) {
     textRight(name, RIGHT - 80, y, 9, bold);
@@ -228,8 +227,9 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
   y -= 10;
   const barTop = y;
   const barHeight = 30 * f;
-  page.drawRectangle({ x: 330, y: barTop - barHeight, width: WIDTH - 330, height: barHeight, color: INK });
-  text("BALANCE DUE", 348, barTop - barHeight + 11 * f, 11, bold, WHITE);
+  const barLeft = WIDTH - 282;
+  page.drawRectangle({ x: barLeft, y: barTop - barHeight, width: WIDTH - barLeft, height: barHeight, color: INK });
+  text("BALANCE DUE", barLeft + 18, barTop - barHeight + 11 * f, 11, bold, WHITE);
   textRight(formatCents(document.balanceCents), RIGHT, barTop - barHeight + 11 * f, 11, bold, WHITE);
 
   if (document.status === "paid") {
@@ -241,17 +241,15 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
     text("Click here to pay online:", MARGIN, barTop - 4, 8, bold);
     band(MARGIN, barTop - 32, 92, 22);
     text("Pay now", MARGIN + 25, barTop - 25, 10, bold, onAccent);
-    linkArea(pdf, page, [MARGIN, barTop - 32, MARGIN + 92, barTop - 10], options.payUrl);
+    payLink = [MARGIN, barTop - 32, MARGIN + 92, barTop - 10];
   }
   y = barTop - barHeight - 30 * sp;
 
   const paragraph = (heading: string, body: string) => {
     const lines = wrap(body, regular, 8.5, RIGHT - MARGIN);
-    room(Math.min(lines.length, 6) * 11 * f * sp + 24, false);
     text(heading, MARGIN, y, 9.5, bold);
     y -= 14 * f * sp;
     for (const line of lines) {
-      room(11 * f * sp, false);
       text(line, MARGIN, y, 8.5, regular, GREY);
       y -= 11 * f * sp;
     }
@@ -260,15 +258,32 @@ export async function invoicePdf(document: InvoiceDocument, options: Options): P
   if (document.notes) paragraph("Notes", document.notes);
   if (look.terms.trim() !== "") paragraph("Terms and conditions", look.terms.trim());
 
-  // --- Footer on every page -----------------------------------------------------------------------
+  // --- Footer, at the foot of the page --------------------------------------------------------------
+  // The drawing's height: at least a full A4 page, so a short invoice keeps its size with room below.
+  const drawn = Math.max(HEIGHT, TALL - y + 8 + MARGIN);
+  const bottom = TALL - drawn;
   const thanks = pdfSafe(look.phone ? `Thank you for your order. Questions? Text us at ${look.phone}.` : "Thank you for your order.");
-  pages.forEach((each, index) => {
-    each.drawText(thanks, { x: (WIDTH - regular.widthOfTextAtSize(thanks, 8)) / 2, y: MARGIN - 8, size: 8, font: regular, color: GREY });
-    const count = `${index + 1}/${pages.length}`;
-    each.drawText(count, { x: (WIDTH - regular.widthOfTextAtSize(count, 8)) / 2, y: MARGIN - 22, size: 8, font: regular, color: GREY });
-  });
+  page.drawText(thanks, { x: (WIDTH - regular.widthOfTextAtSize(thanks, 8)) / 2, y: bottom + MARGIN - 16, size: 8, font: regular, color: GREY });
+
+  // --- One A4 page --------------------------------------------------------------------------------
+  // A longer invoice is shrunk evenly until it fits, and centred across the page.
+  const scale = fitScale(drawn);
+  const shift = (WIDTH - WIDTH * scale) / 2;
+  page.setSize(WIDTH, HEIGHT);
+  page.translateContent(0, -bottom);
+  page.scaleContent(scale, scale);
+  page.translateContent(shift, 0);
+  if (payLink && options.payUrl) {
+    const [x1, y1, x2, y2] = payLink;
+    linkArea(pdf, page, [shift + x1 * scale, (y1 - bottom) * scale, shift + x2 * scale, (y2 - bottom) * scale], options.payUrl);
+  }
 
   return pdf.save();
+}
+
+/** How much an invoice drawn `height` points tall is shrunk to fit one A4 page (1 when it already fits). */
+export function fitScale(height: number): number {
+  return Math.min(1, HEIGHT / height);
 }
 
 /** Makes a rectangle of the page open `url` when clicked. */

@@ -54,3 +54,28 @@ describe("the customer's invoice document", () => {
     expect(invoiceDocument(sampleSource({ due_days: null })).due).toBe("On receipt");
   });
 });
+
+describe("shirt color and total pieces", () => {
+  const item = (quantity: number, shirtColor: string | null = null) => ({ kind: "item" as const, description: "tees", style: null, quantity, unitCents: 1000, priceSource: "staff" as const, fromEmail: false, shirtColor });
+
+  it("adds up the pieces of the item lines only", async () => {
+    const { totalPieces } = await import("./invoice");
+    expect(totalPieces([item(24), item(12), { ...item(1), kind: "setup" as const }, { ...item(1), kind: "shipping" as const }])).toBe(36);
+    expect(totalPieces([])).toBe(0);
+  });
+
+  it("knows the basic shirt colors only", async () => {
+    const { isShirtColor } = await import("./invoice");
+    expect(isShirtColor("Navy")).toBe(true);
+    expect(isShirtColor("navy")).toBe(false);
+    expect(isShirtColor("Heather teal")).toBe(false);
+    expect(isShirtColor(null)).toBe(false);
+  });
+
+  it("prints the shirt color on the line and the pieces on the invoice", () => {
+    const document = invoiceDocument(sampleSource({ items: [item(24, "Navy"), item(6)] }));
+    expect(document.rows[0]?.details).toContain("Shirt color: Navy");
+    expect(document.rows[1]?.details.some((detail) => detail.startsWith("Shirt color"))).toBe(false);
+    expect(document.pieces).toBe(30);
+  });
+});

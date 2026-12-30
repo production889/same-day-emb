@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { MAX_FILES_PER_UPLOAD, checkFile } from "@/domain/files";
+import { LIBRARY_OWNER_ID, MAX_FILES_PER_UPLOAD, checkFile } from "@/domain/files";
 import { OWNER_TYPES, ownerExists, saveAttachment } from "@/server/attachments";
 import { isAdmin } from "@/server/auth";
 
@@ -23,8 +23,9 @@ export async function POST(request: Request): Promise<Response> {
 
   const form = await request.formData().catch(() => null);
   if (form === null) return new NextResponse("Bad upload", { status: 400 });
-  const ownerType = OWNER_TYPES.find((type) => type === form.get("ownerType"));
   const ownerId = z.uuid().safeParse(form.get("ownerId"));
+  // The design library's "No customer" choice keeps the file in the library alone.
+  const ownerType = ownerId.success && ownerId.data === LIBRARY_OWNER_ID ? "library" : OWNER_TYPES.find((type) => type === form.get("ownerType"));
   if (!ownerType || !ownerId.success || !(await ownerExists(ownerType, ownerId.data))) return new NextResponse("Not found", { status: 404 });
   const back = (result: string) => NextResponse.redirect(new URL(`${ownerPage(ownerType, ownerId.data)}?files=${result}#files`, request.url), 303);
 

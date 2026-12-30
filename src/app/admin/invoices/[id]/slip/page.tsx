@@ -98,7 +98,10 @@ export default async function OrderSlipPage({ params }: { params: Promise<{ id: 
               goods.map((item, index) => (
                 <tr key={index} className="border-b border-black/15">
                   <td className="py-2.5 pr-4 text-base font-semibold">{item.quantity}</td>
-                  <td className="py-2.5 pr-4 text-base">{item.description}</td>
+                  <td className="py-2.5 pr-4 text-base">
+                    {item.description}
+                    {item.shirtColor ? <span className="font-semibold"> · {item.shirtColor}</span> : null}
+                  </td>
                   <td className="py-2.5">{item.style ?? ""}</td>
                 </tr>
               ))

@@ -1,28 +1,25 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
+
+import { A4Sheet } from "@/components/invoice/a4-sheet";
 
 const STEPS = [0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5];
 
 /**
- * The invoice as a sheet on a grey page, with zoom buttons and full screen, after Invoice Fly's invoice
- * screen. The zoom is set from script (the CSP allows no style attributes).
+ * The invoice as one A4 page on grey, with zoom buttons and full screen, after Invoice Fly's invoice
+ * screen. The page fills the width it has; the buttons zoom from there.
  */
 export function SheetViewer({ children }: { children: ReactNode }) {
   const [step, setStep] = useState(STEPS.indexOf(1));
   const frame = useRef<HTMLDivElement>(null);
-  const sheet = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    sheet.current?.style.setProperty("zoom", String(STEPS[step]));
-  }, [step]);
 
   const button = "flex size-10 items-center justify-center bg-charcoal text-slate hover:bg-raised hover:text-foreground disabled:opacity-40";
   return (
     <div ref={frame} className="relative bg-[#e8ebf3] py-4 fullscreen:overflow-auto fullscreen:p-8">
-      <div ref={sheet} className="mx-auto w-full max-w-3xl">
-        {children}
+      <div className="mx-auto w-full px-2 sm:px-16">
+        <A4Sheet zoom={STEPS[step]} fitScreen largest={1.5}>{children}</A4Sheet>
       </div>
       <div className="sticky bottom-4 ml-2 flex w-10 flex-col overflow-hidden rounded-lg shadow-md sm:ml-4">
         <button type="button" onClick={() => setStep((current) => Math.min(current + 1, STEPS.length - 1))} disabled={step === STEPS.length - 1} aria-label="Zoom in" className={button}>

@@ -720,7 +720,7 @@ export interface LibraryDesign {
   addedAt: Date;
   customer: string;
   /** The page the file is kept on. */
-  ownerType: "quote" | "customer" | "invoice";
+  ownerType: "quote" | "customer" | "invoice" | "library";
   ownerId: string;
   isDst: boolean;
   /** Null for a file only its own software can read (EMB, PES…), or a damaged DST. */
@@ -732,7 +732,7 @@ interface LibraryRow {
   file_name: string;
   created_at: Date;
   customer: string | null;
-  owner_type: "quote" | "customer" | "invoice";
+  owner_type: "quote" | "customer" | "invoice" | "library";
   owner_id: string;
   known: boolean;
   stitches: number | null;
@@ -772,7 +772,7 @@ async function withFacts(rows: LibraryRow[]): Promise<LibraryDesign[]> {
     id: row.id,
     fileName: row.file_name,
     addedAt: row.created_at,
-    customer: row.customer ?? "No customer name",
+    customer: row.customer ?? (row.owner_type === "library" ? "No customer" : "No customer name"),
     ownerType: row.owner_type,
     ownerId: row.owner_id,
     isDst: row.file_name.toLowerCase().endsWith(".dst"),

@@ -4,12 +4,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ACCEPT_ATTRIBUTE, MAX_FILES_PER_UPLOAD, PART_BYTES, checkNameAndSize, partCount } from "@/domain/files";
+import { ACCEPT_ATTRIBUTE, EMBROIDERY_ACCEPT_ATTRIBUTE, EMBROIDERY_EXTENSIONS, LIBRARY_OWNER_ID, MAX_FILES_PER_UPLOAD, PART_BYTES, checkNameAndSize, partCount } from "@/domain/files";
 import type { OwnerType } from "@/server/attachments";
 
 import { MAX_FILE_MB, PROBLEMS, TOO_MANY } from "./messages";
 
 const TRIES = 3;
+const EMBROIDERY_LIST = EMBROIDERY_EXTENSIONS.map((extension) => extension.toUpperCase()).join(", ");
 
 /** Sends one request, trying again if the connection drops or the site has a passing error. */
 async function send(url: string, init: RequestInit): Promise<{ id?: string }> {
@@ -28,19 +29,32 @@ async function send(url: string, init: RequestInit): Promise<{ id?: string }> {
 /**
  * Adds files to an invoice, a quote or a customer. Each file goes in parts, because Vercel refuses
  * requests over 4.5 MB. Without JavaScript the form still posts to /admin/attachments, for small files.
+ *
+ * With `customers`, staff pick the customer the files go to, or No customer to keep them in the design
+ * library alone (its "Add a design"), and `embroideryOnly` takes only embroidery files, the ones the library lists.
  */
-export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; ownerId: string }) {
+export function UploadForm({
+  ownerType,
+  ownerId = "",
+  customers,
+  embroideryOnly = false,
+}: {
+  ownerType: OwnerType;
+  ownerId?: string;
+  customers?: Array<{ id: string; label: string }>;
+  embroideryOnly?: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [progress, setProgress] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  async function sendFile(file: File, customerCanSee: boolean, label: string) {
+  async function sendFile(file: File, owner: string, customerCanSee: boolean, label: string) {
     setProgress(`Uploading ${label}…`);
     const { id } = await send("/admin/attachments/uploads", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ownerType, ownerId, fileName: file.name, size: file.size, customerCanSee }),
+      body: JSON.stringify({ ownerType: owner === LIBRARY_OWNER_ID ? "library" : ownerType, ownerId: owner, fileName: file.name, size: file.size, customerCanSee }),
     });
     const parts = partCount(file.size);
     for (let part = 0; part < parts; part += 1) {
@@ -66,6 +80,7 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
       router.replace(`${pathname}#files`, { scroll: false });
     };
     setProblem(null);
+    const owner = customers ? String(fields.get("ownerId") ?? LIBRARY_OWNER_ID) : ownerId;
     if (files.length === 0) return refuse(PROBLEMS.empty);
     if (files.length > MAX_FILES_PER_UPLOAD) return refuse(TOO_MANY);
     // Checked before sending anything, so one bad file doesn't leave the rest half done.
@@ -73,12 +88,13 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
       const checked = checkNameAndSize(file.name, file.size);
       if (checked === "empty") return refuse(`${file.name}: the file is empty.`);
       if (typeof checked === "string") return refuse(`${file.name}: ${PROBLEMS[checked]}`);
+      if (embroideryOnly && checked.kind !== "embroidery") return refuse(`${file.name}: only embroidery files go in the library (${EMBROIDERY_LIST}).`);
     }
     let added = 0;
     let failed: string | null = null;
     for (const [index, file] of files.entries()) {
       try {
-        await sendFile(file, fields.get("customerCanSee") === "yes", files.length > 1 ? `${file.name} (${index + 1} of ${files.length})` : file.name);
+        await sendFile(file, owner, fields.get("customerCanSee") === "yes", files.length > 1 ? `${file.name} (${index + 1} of ${files.length})` : file.name);
         added += 1;
       } catch (error) {
         failed = `${file.name}: ${error instanceof Error ? error.message : "Upload failed."}`;
@@ -99,14 +115,30 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
   return (
     <form action="/admin/attachments" method="post" encType="multipart/form-data" onSubmit={upload} className="mt-5 flex flex-col gap-3 border-t border-line pt-4">
       <input type="hidden" name="ownerType" value={ownerType} />
-      <input type="hidden" name="ownerId" value={ownerId} />
+      {customers ? (
+        <label className="flex flex-col gap-1.5 text-sm text-slate">
+          Customer (optional)
+          <select name="ownerId" defaultValue={LIBRARY_OWNER_ID} className="h-11 max-w-xl rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground">
+            <option value={LIBRARY_OWNER_ID}>No customer: keep it in the library only</option>
+            {customers.map((customer) => (
+              <option key={customer.id} value={customer.id}>
+                {customer.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <input type="hidden" name="ownerId" value={ownerId} />
+      )}
       <label className="flex flex-col gap-1.5 text-sm text-slate">
-        Add files (logos, artwork, proofs, DST/EMB/PES, AI/EPS/SVG). Up to {MAX_FILE_MB} MB each.
+        {embroideryOnly
+          ? `Embroidery files (${EMBROIDERY_LIST}). Up to ${MAX_FILE_MB} MB each.`
+          : `Add files (logos, artwork, proofs, DST/EMB/PES, AI/EPS/SVG). Up to ${MAX_FILE_MB} MB each.`}
         <input
           type="file"
           name="files"
           multiple
-          accept={ACCEPT_ATTRIBUTE}
+          accept={embroideryOnly ? EMBROIDERY_ACCEPT_ATTRIBUTE : ACCEPT_ATTRIBUTE}
           className="rounded-lg border border-line-strong bg-raised/60 p-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-line-strong file:px-3 file:py-1.5 file:font-semibold file:text-foreground"
         />
       </label>

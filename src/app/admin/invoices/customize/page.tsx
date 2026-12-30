@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 const RESULTS: Record<string, { text: string; good: boolean }> = {
   saved: { text: "Saved. Every invoice now looks like this, the ones already sent included.", good: true },
   "logo-saved": { text: "Logo saved.", good: true },
-  "logo-removed": { text: "Logo removed. Invoices show the bolt mark instead.", good: true },
+  "logo-removed": { text: "Logo removed. Invoices show the Same Day Embroidery logo instead.", good: true },
   "logo-missing": { text: "Pick a picture file for the logo.", good: false },
   "logo-big": { text: "That picture is over 1 MB. Save a smaller copy and try again.", good: false },
   "logo-type": { text: "The logo has to be a PNG or JPEG picture.", good: false },
@@ -31,6 +31,7 @@ const EXAMPLE: InvoiceDocument = {
   status: "open",
   billTo: { name: "Example customer", lines: [] },
   rows: [{ title: "Example item", details: [], quantity: 1, unitCents: 0, amountCents: 0 }],
+  pieces: 1,
   subtotalCents: 0,
   discountCents: 0,
   taxCents: 0,

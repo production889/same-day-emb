@@ -1,13 +1,15 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { hasAddress, readAddress } from "@/domain/address";
 import { SALES_TAX_RATE } from "@/config/pricing";
-import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
+import { DEFAULT_DUE_DAYS, PAYMENT_TERMS, isShirtColor, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
+import { LIST_VIEW_COOKIES, isListGroup, isStatusFilter } from "./list-view";
 import { getQuote } from "@/server/db";
 import { runEmailIntake } from "@/server/email-intake";
 import {
@@ -19,11 +21,21 @@ import {
   markReviewed,
   saveDraft,
   saveInvoiceDetails,
+  restoreInvoice,
   startRevision,
   updateCustomer,
   updateCustomerAddress,
 } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, sendPaymentReminder, textInvoiceLink, voidInvoice } from "@/server/invoicing";
+import {
+  PAID_OUTSIDE_METHODS,
+  finalizeInvoice,
+  recordPaymentOutsideStripe,
+  removeInvoice,
+  sendInvoice,
+  sendPaymentReminder,
+  textInvoiceLink,
+  voidInvoice,
+} from "@/server/invoicing";
 import { MAX_REMINDER_LENGTH } from "@/domain/payment-reminder";
 import { dialable } from "@/domain/follow-up";
 import { checkoutLineItems } from "@/server/stripe";
@@ -93,6 +105,8 @@ function readItems(formData: FormData): InvoiceItem[] | "bad-item" {
       size: orNull(text(formData, `size_${index}`, 60).replace(/\s+/g, " ")),
       threadColor: orNull(text(formData, `thread_${index}`, 60).replace(/\s+/g, " ")),
       customerSupplied: formData.get(`csi_${index}`) === "yes",
+      // Only one of the basic colors on the picker; anything else posted is dropped.
+      shirtColor: isShirtColor(formData.get(`color_${index}`)) ? (formData.get(`color_${index}`) as string) : null,
     });
   }
   const extras: Array<[string, ItemKind, string]> = [
@@ -296,6 +310,61 @@ export async function deleteInvoiceAction(formData: FormData): Promise<void> {
   // Throwing away a revision goes back to the invoice it was revising, which never changed.
   if (deleted && invoice?.revises_id) redirect(`/admin/invoices/${invoice.revises_id}?notice=revision-discarded`);
   redirect(deleted ? "/admin/invoices?notice=deleted" : `/admin/invoices/${id.data}?error=not-draft`);
+}
+
+/**
+ * The trash can on the Invoices list, after the browser asked "are you sure". See removeInvoice for
+ * what happens to each kind of invoice. Goes back to the same month or search.
+ */
+export async function removeInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const back = new URLSearchParams();
+  const month = formData.get("month");
+  const q = formData.get("q");
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
+  if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success || formData.get("confirm") !== "yes") {
+    back.set("notice", "delete-confirm");
+    redirect(`/admin/invoices?${back}`);
+  }
+  const result = await removeInvoice(id.data);
+  back.set("notice", `remove-${result}`);
+  redirect(`/admin/invoices?${back}`);
+}
+
+/** Puts an invoice deleted from the list back on it. */
+export async function restoreInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const restored = await restoreInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}?${restored ? "notice=restored" : "error=not-deleted"}`);
+}
+
+/** Turns the Text reminder buttons or the details lines on the Invoices list on or off, for a year in this browser. */
+export async function setInvoiceListViewAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const setting = formData.get("setting");
+  const raw = formData.get("value");
+  const store = await cookies();
+  const remember = (name: string, value: string) =>
+    store.set(name, value, { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365 });
+  if (setting === "reminders" || setting === "details") remember(LIST_VIEW_COOKIES[setting], raw === "on" ? "on" : "off");
+  else if (setting === "status" && isStatusFilter(raw)) remember(LIST_VIEW_COOKIES.status, raw);
+  else if (setting === "group" && isListGroup(raw)) remember(LIST_VIEW_COOKIES.group, raw);
+  else if (setting === "reset") {
+    // Reset puts Status and Group by back to All and Monthly. The two switches keep what was picked.
+    for (const name of [LIST_VIEW_COOKIES.status, LIST_VIEW_COOKIES.group]) store.set(name, "", { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 0 });
+  }
+  const back = new URLSearchParams();
+  const month = formData.get("month");
+  const q = formData.get("q");
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
+  if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
+  // Back with the Filters drop-down still open, so the other switch is one click away.
+  back.set("filters", "open");
+  redirect(`/admin/invoices?${back}`);
 }
 
 /** Checks the mailbox now instead of waiting for the schedule. */
