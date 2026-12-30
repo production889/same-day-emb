@@ -39,7 +39,6 @@ import {
 } from "@/server/invoice-db";
 import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
-import { isWebhookConfigured } from "@/server/stripe-invoices";
 import { listAttachments } from "@/server/attachments";
 import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
@@ -657,52 +656,6 @@ export default async function InvoicePage({
                     {invoice.status === "paid" ? "Texts the link where they can download the invoice and receipt." : "Texts the link where they can view and pay it."} A new number here is saved to the customer.
                   </p>
                 </form>
-              ) : null}
-            </section>
-          ) : null}
-
-          {!isDraft ? (
-            <section aria-labelledby="stripe-heading" className={cardClass}>
-              <h2 id="stripe-heading" className="text-lg font-semibold">
-                Stripe
-              </h2>
-              <dl className="mt-4 flex flex-col gap-2 text-sm">
-                <div>
-                  <dt className="text-slate">Stripe invoice ID</dt>
-                  <dd className="font-semibold break-all">{invoice.stripe_invoice_id}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate">Status in Stripe</dt>
-                  <dd className="font-semibold">{invoice.stripe_status ?? "Unknown"}</dd>
-                </div>
-                {invoice.stripe_url ? (
-                  <div>
-                    <dt className="text-slate">Payment link</dt>
-                    <dd>
-                      <a href={invoice.stripe_url} rel="noreferrer" className="font-semibold break-all text-lime hover:underline">
-                        {invoice.stripe_url}
-                      </a>
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-              <p className="mt-3 text-sm text-slate">
-                Finalized {invoice.finalized_at ? timestamp(invoice.finalized_at) : ""}.{" "}
-                {invoice.status === "paid"
-                  ? `${invoice.paid_note ? `Paid outside Stripe (${invoice.paid_note}), recorded in Stripe` : "Stripe confirmed payment"} of ${formatCents(invoice.amount_paid_cents ?? 0)}${invoice.paid_at ? ` on ${timestamp(invoice.paid_at)}` : ""}.`
-                  : invoice.status === "void"
-                    ? `Voided${invoice.voided_at ? ` ${timestamp(invoice.voided_at)}` : ""}.`
-                    : invoice.sent_at
-                      ? `Emailed by Stripe on ${timestamp(invoice.sent_at)}.`
-                      : "Not emailed yet."}
-              </p>
-              {invoice.status === "open" ? (
-                <>
-                  <p className="mt-2 text-sm text-slate">
-                    This moves to Paid when Stripe says it was paid.{" "}
-                    {isWebhookConfigured() ? "" : "Stripe is asked each time this page or the list is opened, because Stripe's notifications are not set up yet."}
-                  </p>
-                </>
               ) : null}
             </section>
           ) : null}
