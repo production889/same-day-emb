@@ -353,3 +353,30 @@ export async function sendOfficeDigitizingEmail(message: { order: OfficeOrder; a
     ],
   });
 }
+
+/**
+ * Sends someone in the shop their private link to choose a password. The link signs its holder in, so it
+ * goes only to the address the owner gave. Returns true when Resend accepted the email.
+ */
+export async function sendStaffLinkEmail(message: { to: string; name: string; username: string; url: string }): Promise<boolean> {
+  const from = process.env.NOTIFY_EMAIL_FROM;
+  if (!process.env.RESEND_API_KEY || !from) return false;
+  return deliver("staff link", {
+    from,
+    to: message.to,
+    replyTo: process.env.QUOTE_REPLY_TO || process.env.NOTIFY_EMAIL_TO,
+    subject: "Choose your password for Same Day Embroidery",
+    lines: [
+      `Hi ${oneLine(message.name, "there").split(" ")[0]},`,
+      "",
+      "Use this link to choose your password for the Same Day Embroidery back office:",
+      message.url,
+      "",
+      `Your username is ${message.username}.`,
+      "",
+      "The link works once and stops working 7 days after it was made. Anyone with it can sign in as you, so don't forward this email.",
+      "",
+      "Same Day Embroidery",
+    ],
+  });
+}

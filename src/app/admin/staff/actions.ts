@@ -6,9 +6,10 @@ import { z } from "zod";
 
 import { MAX_STAFF_PASSWORD, MIN_STAFF_PASSWORD, STAFF_ROLES, landingFor, staffEmail, staffUsername } from "@/domain/staff";
 import { requireOwner, signInStaff } from "@/server/auth";
+import { sendStaffLinkEmail } from "@/server/notify";
 import { LIMITS, isLimited } from "@/server/rate-limit";
 import { siteUrl } from "@/server/site-url";
-import { addStaff, choosePassword, newSetupToken, setStaffActive, setStaffEmail, setStaffRole } from "@/server/staff-db";
+import { addStaff, choosePassword, newSetupToken, setStaffActive, setStaffEmail, setStaffRole, staffForSetupToken } from "@/server/staff-db";
 
 const welcomeUrl = (token: string) => `${siteUrl()}/admin/welcome/${token}`;
 const idFrom = (formData: FormData) => z.uuid().safeParse(formData.get("id"));
@@ -16,7 +17,7 @@ const idFrom = (formData: FormData) => z.uuid().safeParse(formData.get("id"));
 export interface StaffLinkState {
   error: string | null;
   /** Shown once. Only its hash is stored, so it can't be shown again. */
-  link: { name: string; url: string } | null;
+  link: { name: string; url: string; token: string; email: string | null } | null;
 }
 
 export async function addStaffAction(_previous: StaffLinkState, formData: FormData): Promise<StaffLinkState> {
@@ -33,14 +34,34 @@ export async function addStaffAction(_previous: StaffLinkState, formData: FormDa
   if (role.data === "digitizer" && email === null) return { error: "Add the digitizer's email. New work is sent there.", link: null };
   const token = await addStaff({ name, username, role: role.data, email });
   if (token === null) return { error: `The username "${username}" is taken.`, link: null };
-  return { error: null, link: { name, url: welcomeUrl(token) } };
+  return { error: null, link: { name, url: welcomeUrl(token), token, email } };
 }
 
 export async function newLinkAction(_previous: StaffLinkState, formData: FormData): Promise<StaffLinkState> {
   await requireOwner();
   const id = idFrom(formData);
   const created = id.success ? await newSetupToken(id.data) : null;
-  return created ? { error: null, link: { name: created.name, url: welcomeUrl(created.token) } } : { error: "That login is turned off.", link: null };
+  return created ? { error: null, link: { ...created, url: welcomeUrl(created.token) } } : { error: "That login is turned off.", link: null };
+}
+
+export interface EmailLinkState {
+  error: string | null;
+  sentTo: string | null;
+}
+
+/** Emails a link that was just made. The name, username and address of the page come from here, never from the form. */
+export async function emailLinkAction(_previous: EmailLinkState, formData: FormData): Promise<EmailLinkState> {
+  await requireOwner();
+  const to = staffEmail((formData.get("to") ?? "").toString());
+  if (to === null) return { error: "That email address doesn't look right.", sentTo: null };
+  const token = (formData.get("token") ?? "").toString();
+  const person = /^[\w-]{20,100}$/.test(token) ? await staffForSetupToken(token) : null;
+  if (person === null) return { error: "This link no longer works. Reload the page and make a new one.", sentTo: null };
+  const sent = await sendStaffLinkEmail({ to, ...person, url: welcomeUrl(token) }).catch((error: unknown) => {
+    console.error("staff link email failed", error instanceof Error ? error.name : "unknown error");
+    return false;
+  });
+  return sent ? { error: null, sentTo: to } : { error: "The email didn't send. Copy the link and send it yourself.", sentTo: null };
 }
 
 export async function setRoleAction(formData: FormData): Promise<void> {

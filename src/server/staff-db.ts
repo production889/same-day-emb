@@ -61,13 +61,13 @@ export async function addStaff(person: { name: string; username: string; role: S
 }
 
 /** A new link to choose a password, replacing any earlier link. The current password works until it is used. */
-export async function newSetupToken(id: string): Promise<{ token: string; name: string } | null> {
+export async function newSetupToken(id: string): Promise<{ token: string; name: string; email: string | null } | null> {
   const token = randomBytes(32).toString("base64url");
-  const result = await (await pool()).query<{ name: string }>(
-    "UPDATE staff SET setup_token_hash = $2, setup_expires_at = now() + make_interval(days => $3) WHERE id = $1 AND active RETURNING name",
+  const result = await (await pool()).query<{ name: string; email: string | null }>(
+    "UPDATE staff SET setup_token_hash = $2, setup_expires_at = now() + make_interval(days => $3) WHERE id = $1 AND active RETURNING name, email",
     [id, digest(token), SETUP_DAYS],
   );
-  return result.rows[0] ? { token, name: result.rows[0].name } : null;
+  return result.rows[0] ? { token, ...result.rows[0] } : null;
 }
 
 export async function staffForSetupToken(token: string): Promise<{ name: string; username: string } | null> {
