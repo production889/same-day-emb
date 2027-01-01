@@ -103,6 +103,7 @@ const ERRORS: Record<string, string> = {
   "pay-confirm": "Tick the box to confirm you have the money before recording the payment.",
   "pay-amount": "Type the amount the customer paid, like 50 or 120.00.",
   "pay-too-much": "That is more than is left to pay. Nothing was recorded. Check the amount, or reload: a payment may have come in.",
+  "pay-stripe-failed": "Stripe did not record that payment, so nothing was marked paid and the customer was told nothing. The reason is in the site's log.",
   "pay-again": "The payment form was out of date. Open Payment again and record it once more.",
 };
 
