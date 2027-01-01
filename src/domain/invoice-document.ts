@@ -21,7 +21,7 @@ export interface InvoiceDocument {
   totalCents: number;
   paidCents: number;
   balanceCents: number;
-  /** "Paid in full" or "Deposit", when staff chose one. */
+  /** The payment terms, "Pay in full" or "Deposit first", when staff chose one. */
   terms: string | null;
   notes: string | null;
   /** Invoice Details: printed under the title, and with the number. */

@@ -560,11 +560,11 @@ export async function applyStripeStatus(
     );
     changed = result.rowCount ?? 0;
   } else {
-    await database.query("UPDATE invoices SET stripe_status = $2, stripe_url = coalesce($3, stripe_url) WHERE stripe_invoice_id = $1 AND status = 'open'", [
-      stripeInvoiceId,
-      stripe.status,
-      stripe.url,
-    ]);
+    // Still open: what Stripe says was paid so far (a deposit) is kept too, so the balance shows.
+    await database.query(
+      "UPDATE invoices SET stripe_status = $2, stripe_url = coalesce($3, stripe_url), amount_paid_cents = $4 WHERE stripe_invoice_id = $1 AND status = 'open'",
+      [stripeInvoiceId, stripe.status, stripe.url, stripe.amountPaidCents > 0 ? stripe.amountPaidCents : null],
+    );
   }
   return changed === 1 ? getInvoiceByStripeId(stripeInvoiceId) : null;
 }
@@ -721,6 +721,27 @@ export async function recordEmailOnly(email: IncomingEmail, kind: EmailKind): Pr
 }
 
 /** Notes how a payment taken outside Stripe was made. Only on an invoice Stripe has marked paid. */
+export interface InvoicePayment {
+  id: string;
+  created_at: string;
+  amount_cents: number;
+  method: string;
+  note: string | null;
+}
+
+/** Keeps how a payment came in, once Stripe has it. The same id twice (a double click) is kept once. */
+export async function addInvoicePayment(payment: { id: string; invoiceId: string; amountCents: number; method: string; note: string | null }): Promise<void> {
+  await (await pool()).query(
+    "INSERT INTO invoice_payments (id, invoice_id, amount_cents, method, note) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
+    [payment.id, payment.invoiceId, payment.amountCents, payment.method, payment.note],
+  );
+}
+
+export async function listInvoicePayments(invoiceId: string): Promise<InvoicePayment[]> {
+  const result = await (await pool()).query<InvoicePayment>("SELECT id::text, created_at::text, amount_cents, method, note FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at, id", [invoiceId]);
+  return result.rows;
+}
+
 export async function setPaidNote(id: string, note: string): Promise<void> {
   await (await pool()).query("UPDATE invoices SET paid_note = $2, updated_at = now() WHERE id = $1 AND status = 'paid'", [id, note]);
 }
