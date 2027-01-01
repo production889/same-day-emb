@@ -21,7 +21,7 @@ const pictureClass = "max-h-64 w-auto max-w-full rounded-xl bg-white";
 
 function Message({ message, showMoney }: { message: SmsRow; showMoney: boolean }) {
   if (!showMoney && isMoneyMessage(message)) {
-    return <li className="self-center text-xs text-slate">A quote or payment message, handled by the front office · {timestamp(message.created_at)}</li>;
+    return <li className="self-center text-sm text-slate">A quote or payment message, handled by the front office · {timestamp(message.created_at)}</li>;
   }
   return (
     <li className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${message.direction === "out" ? "self-end bg-lime/15" : "self-start bg-raised"}`}>
@@ -46,11 +46,11 @@ function Message({ message, showMoney }: { message: SmsRow; showMoney: boolean }
           ))}
         </div>
       ) : message.media_count > 0 ? (
-        <p className="mt-1 text-xs text-slate">
+        <p className="mt-1 text-sm text-slate">
           {message.media_count} attachment(s) {message.media_saved_at ? `that aren't pictures. ${showMoney ? "Open them in the Twilio console." : "Ask the front office for them."}` : "couldn't be loaded from Twilio yet. Reload in a minute."}
         </p>
       ) : null}
-      <p className="mt-1 text-xs text-slate">
+      <p className="mt-1 text-sm text-slate">
         {timestamp(message.created_at)}
         {message.direction === "out" ? ` · ${KIND_LABELS[message.kind] ?? "Text"}${message.sent_by ? ` · ${message.sent_by}` : ""}${message.status === "failed" ? " · not delivered" : ""}` : ""}
       </p>
@@ -71,9 +71,9 @@ export function Conversation({ messages, notes, showMoney }: { messages: SmsRow[
           <Message key={`text-${message.id}`} message={message} showMoney={showMoney} />
         ) : (
           <li key={`note-${note.id}`} className="rounded-2xl border border-dashed border-notice px-4 py-3 text-sm">
-            <p className="text-xs font-semibold text-notice">Internal note · the customer can&apos;t see this</p>
+            <p className="text-sm font-semibold text-notice">Internal note · the customer can&apos;t see this</p>
             <p className="mt-1 whitespace-pre-wrap break-words">{showMoney ? note.body : hideAmounts(note.body)}</p>
-            <p className="mt-1 text-xs text-slate">
+            <p className="mt-1 text-sm text-slate">
               {timestamp(note.created_at)} · {note.author_name}
             </p>
           </li>

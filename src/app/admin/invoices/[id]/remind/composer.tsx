@@ -49,7 +49,7 @@ export function ReminderComposer({ invoiceId, draft, phone: savedPhone, textingO
           }}
           className={`border py-3 ${fieldClass}`}
         />
-        <span className={`text-xs font-normal ${tooLong ? "text-danger" : "text-slate"}`}>
+        <span className={`text-sm font-normal ${tooLong ? "text-danger" : "text-slate"}`}>
           {body.length} of {MAX_REMINDER_LENGTH} characters
         </span>
       </label>

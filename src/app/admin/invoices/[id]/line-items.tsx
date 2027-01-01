@@ -152,7 +152,7 @@ export function LineItems({
 
   return (
     <>
-      <section aria-labelledby="items-heading" className={flyCardClass}>
+      <section id="items" aria-labelledby="items-heading" className={`${flyCardClass} scroll-mt-6`}>
         <h2 id="items-heading" className="text-slate">
           Items
         </h2>
@@ -177,6 +177,7 @@ export function LineItems({
                     className={`${fieldClass} col-span-2 @4xl:col-span-1`}
                   />
                   <Input
+                    id={`field-style_${index}`}
                     name={`style_${index}`}
                     aria-label={`Item ${index + 1} style`}
                     maxLength={80}
@@ -208,8 +209,9 @@ export function LineItems({
                     className={fieldClass}
                   />
                   <div className="col-span-2 flex gap-2 @4xl:col-span-1 @4xl:contents">
-                    <Input name={`qty_${index}`} aria-label={`Item ${index + 1} quantity`} placeholder="Qty" inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} w-20 @4xl:w-full`} />
+                    <Input id={`field-qty_${index}`} name={`qty_${index}`} aria-label={`Item ${index + 1} quantity`} placeholder="Qty" inputMode="numeric" maxLength={6} value={row.quantity} onChange={(event) => update(row.key, "quantity", event.target.value)} autoComplete="off" className={`${fieldClass} w-20 @4xl:w-full`} />
                     <Input
+                      id={`field-price_${index}`}
                       name={`price_${index}`}
                       aria-label={`Item ${index + 1} price each`}
                       inputMode="decimal"
@@ -314,13 +316,13 @@ export function LineItems({
         </dialog>
       </section>
 
-      <section aria-label="Discount, tax and total" className={flyCardClass}>
+      <section id="total" aria-label="Discount, tax and total" className={`${flyCardClass} scroll-mt-6`}>
         <AmountRow label="Setup fee" name="setupFee" value={amounts.setupFee} onChange={(value) => set("setupFee", value)} cents={setup} />
         <AmountRow label="Shipping" name="shipping" value={amounts.shipping} onChange={(value) => set("shipping", value)} cents={shipping} />
         <AmountRow label="Discount" name="discount" value={amounts.discount} onChange={(value) => set("discount", value)} cents={discount} minus />
         <div className="flex flex-wrap items-center justify-between gap-3 py-2">
           <label className="flex items-center gap-2 font-medium text-lime">
-            <input type="checkbox" name="chargeTax" value="yes" checked={amounts.chargeTax} onChange={(event) => setAmounts((current) => ({ ...current, chargeTax: event.target.checked }))} className="size-5" />
+            <input id="field-chargeTax" type="checkbox" name="chargeTax" value="yes" checked={amounts.chargeTax} onChange={(event) => setAmounts((current) => ({ ...current, chargeTax: event.target.checked }))} className="size-5" />
             <span>Sales tax ({ratePercent}%)</span>
           </label>
           <span className="text-slate tabular-nums">{tax === null ? "—" : formatCents(tax)}</span>

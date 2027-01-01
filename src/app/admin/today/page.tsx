@@ -112,7 +112,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               <div className="overflow-x-auto border-t border-line">
                 <table className="w-full min-w-[44rem] text-left text-sm">
                   <caption className="sr-only">Open jobs, soonest due first</caption>
-                  <thead className="bg-raised/40 text-xs font-semibold tracking-wide text-slate uppercase">
+                  <thead className="bg-raised/40 text-sm font-semibold text-slate">
                     <tr>
                       <th scope="col" className="px-5 py-2.5">Order</th>
                       <th scope="col" className="px-3 py-2.5">Customer</th>
@@ -204,7 +204,7 @@ function NeedCard({ need }: { need: Need }) {
     <section aria-label={NEED_TITLES[need.kind]} className={`${cardClass} p-4`}>
       <p className="flex items-baseline justify-between gap-3 font-semibold">
         {NEED_TITLES[need.kind]}
-        <span className="rounded-full bg-raised px-2 py-0.5 text-xs tabular-nums">{need.jobs.length}</span>
+        <span className="rounded-full bg-raised px-2 py-0.5 text-sm tabular-nums">{need.jobs.length}</span>
       </p>
       <p className="mt-0.5 text-sm text-slate">{NEED_HINTS[need.kind]}</p>
       <ul className="mt-2 flex flex-col">
@@ -224,7 +224,7 @@ function NeedCard({ need }: { need: Need }) {
           Open digitizing
         </Link>
       ) : null}
-      {need.jobs.length > NEED_LIMIT ? <p className="text-xs text-slate">and {need.jobs.length - NEED_LIMIT} more</p> : null}
+      {need.jobs.length > NEED_LIMIT ? <p className="text-sm text-slate">and {need.jobs.length - NEED_LIMIT} more</p> : null}
     </section>
   );
 }

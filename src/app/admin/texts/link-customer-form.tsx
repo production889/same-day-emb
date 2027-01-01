@@ -75,7 +75,7 @@ export function LinkCustomerForm({ phone, customers, suggested }: { phone: strin
         <Button type="submit" size="md" className="self-start" disabled={adding}>
           {adding ? "Saving…" : "Add customer"}
         </Button>
-        <p className="text-xs text-slate">If a customer already has that email, this conversation is linked to them instead.</p>
+        <p className="text-sm text-slate">If a customer already has that email, this conversation is linked to them instead.</p>
       </form>
     </div>
   );

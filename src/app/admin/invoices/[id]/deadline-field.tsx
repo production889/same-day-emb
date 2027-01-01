@@ -16,11 +16,11 @@ export function DeadlineField({ saved }: { saved: string | null }) {
 
   return (
     <div className="flex flex-col gap-1.5 text-sm text-slate">
-      <label htmlFor="deadline-day">Needed by</label>
+      <label htmlFor="field-deadline">Needed by</label>
       {words && day === "" ? <p className="text-foreground">Customer said: &ldquo;{words}&rdquo;. Pick the date you confirmed.</p> : null}
       <div className="flex gap-2">
         <input
-          id="deadline-day"
+          id="field-deadline"
           type="date"
           value={day}
           onChange={(event) => setDay(event.target.value)}

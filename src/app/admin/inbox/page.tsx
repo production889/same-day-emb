@@ -57,20 +57,20 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         </p>
       ) : null}
       {tagged.length === 0 ? (
-        <p className="mt-6 rounded-2xl border border-line bg-charcoal p-6 text-slate">Nothing for you right now. Keep this page open with the sound on, and you&apos;ll hear when someone tags you.</p>
+        <p className="mt-6 rounded-xl border border-line bg-charcoal p-5 md:p-6 text-slate">Nothing for you right now. Keep this page open with the sound on, and you&apos;ll hear when someone tags you.</p>
       ) : (
         <ul className="mt-6 flex flex-col gap-3">
           {tagged.map((row) => (
             <li key={row.phone}>
-              <Link href={`/admin/inbox?phone=${encodeURIComponent(row.phone)}`} className={`block rounded-2xl border bg-charcoal p-5 hover:border-lime ${row.unread ? "border-lime" : "border-line"}`}>
+              <Link href={`/admin/inbox?phone=${encodeURIComponent(row.phone)}`} className={`block rounded-xl border bg-charcoal p-5 hover:border-lime ${row.unread ? "border-lime" : "border-line"}`}>
                 <span className="flex items-center justify-between gap-3">
                   <span className="text-lg font-semibold">{names.get(row.phone) ?? row.phone}</span>
-                  {row.unread ? <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-xs font-semibold text-ink">New</span> : null}
+                  {row.unread ? <span className="inline-flex h-6 items-center rounded-full bg-lime px-2.5 text-sm font-semibold text-ink">New</span> : null}
                 </span>
                 <span className="mt-1 block text-sm break-words">
                   <span className="text-slate">{row.from_name}:</span> {showMoney ? row.note : hideAmounts(row.note)}
                 </span>
-                <span className="mt-1 block text-xs text-slate">{timestamp(row.latest_at.toISOString())}</span>
+                <span className="mt-1 block text-sm text-slate">{timestamp(row.latest_at.toISOString())}</span>
               </Link>
             </li>
           ))}

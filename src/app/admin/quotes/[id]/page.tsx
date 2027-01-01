@@ -96,7 +96,7 @@ function StepHeading({ id, step, children, aside }: { id: string; step?: number;
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 id={id} className="flex items-center gap-2.5 text-base font-semibold">
         {step !== undefined ? (
-          <span aria-hidden="true" className="flex size-6 items-center justify-center rounded-full bg-raised text-xs font-semibold text-slate">
+          <span aria-hidden="true" className="flex size-6 items-center justify-center rounded-full bg-raised text-sm font-semibold text-slate">
             {step}
           </span>
         ) : null}
@@ -184,7 +184,7 @@ export default async function AdminQuotePage({
             </p>
           </div>
           <div className="flex flex-col items-start gap-1 sm:items-end">
-            <span className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${STATUS_BADGE_CLASSES[quote.status]}`}>{STATUS_LABELS[quote.status]}</span>
+            <span className={`inline-flex h-7 items-center rounded-full px-3 text-sm font-semibold ${STATUS_BADGE_CLASSES[quote.status]}`}>{STATUS_LABELS[quote.status]}</span>
             <p className="text-sm">
               <span className="text-slate">Needed by </span>
               <span className="font-medium">{calendarDay(quote.requested_date)}</span>
@@ -291,7 +291,7 @@ export default async function AdminQuotePage({
                 step={2}
                 aside={
                   logo ? (
-                    <a href={fileUrl(logo.file_name)} download className={buttonVariants({ size: "sm", variant: "outline" })}>
+                    <a href={fileUrl(logo.file_name)} download className={buttonVariants({ size: "md", variant: "outline" })}>
                       Download logo
                     </a>
                   ) : null
@@ -587,7 +587,7 @@ export default async function AdminQuotePage({
                 <p className="mt-1 text-sm text-slate">{FOLLOW_UP_STAGE_LABELS[stage]}.</p>
                 {followUp ? (
                   <>
-                    <p className="mt-4 text-xs font-medium text-slate">{written ? "Written from the conversation" : "Standard message"}</p>
+                    <p className="mt-4 text-sm font-medium text-slate">{written ? "Written from the conversation" : "Standard message"}</p>
                     {textingOn && customerPhone ? (
                       <form action={textFollowUpAction} className="mt-2">
                         <input type="hidden" name="id" value={quote.id} />
@@ -659,7 +659,7 @@ export default async function AdminQuotePage({
                       key={index}
                       className={turn.role === "user" ? "ml-6 rounded-lg bg-raised px-3.5 py-2.5" : "mr-6 rounded-lg border border-line px-3.5 py-2.5 text-slate"}
                     >
-                      <span className="block text-xs font-medium">{turn.role === "user" ? "Customer" : "Assistant"}</span>
+                      <span className="block text-sm font-medium">{turn.role === "user" ? "Customer" : "Assistant"}</span>
                       <span className="mt-1 block text-sm leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]">{turn.content}</span>
                     </li>
                   ))}
@@ -676,7 +676,7 @@ export default async function AdminQuotePage({
                   <ol className="mt-3 flex flex-col gap-2.5">
                     {jrTexts.map((sent) => (
                       <li key={sent.id} className="mr-6 rounded-lg border border-line px-3.5 py-2.5 text-slate">
-                        <span className="block text-xs font-medium">
+                        <span className="block text-sm font-medium">
                           Jr, by text to {sent.phone} · {timestamp(sent.created_at)}
                         </span>
                         <span className="mt-1 block text-sm leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]">{sent.body}</span>
@@ -691,7 +691,7 @@ export default async function AdminQuotePage({
               <StepHeading
                 id="order-heading"
                 aside={
-                  <span className="inline-flex h-6 items-center rounded-full bg-raised px-2.5 text-xs font-medium text-slate">
+                  <span className="inline-flex h-6 items-center rounded-full bg-raised px-2.5 text-sm font-medium text-slate">
                     {order ? "Draft, not sent" : ownItems ? "Not needed" : "No draft yet"}
                   </span>
                 }

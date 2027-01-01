@@ -17,6 +17,8 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
 | `@invoice`: finding it and checking the reading, the reader (OpenAI), the draft | `src/domain/text-invoice.ts` (unit tested), `src/server/ai/text-order.ts`, `src/server/text-invoice.ts` |
 | Scheduled mailbox check | `src/app/api/cron/email-intake/route.ts` |
 | Pages and actions | `src/app/admin/invoices/` |
+| Where each thing to confirm is fixed on the draft page | `src/app/admin/invoices/[id]/problem-place.ts` (unit tested); Finalize waiting for unsaved changes: `[id]/unsaved.tsx` |
+| Search, filters and sorting for the Customers list (read only) | `src/server/list-search.ts`; each customer's next step: `src/app/admin/invoices/standing.ts` (unit tested) |
 
 ## The three steps
 

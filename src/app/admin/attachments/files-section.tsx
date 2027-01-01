@@ -38,7 +38,7 @@ export function FilesSection({
   const added = result?.match(/^added-(\d+)$/);
   const message = added ? { text: `${added[1]} file${added[1] === "1" ? "" : "s"} uploaded.`, good: true } : result ? RESULTS[result] : undefined;
   return (
-    <section id="files" aria-labelledby="files-heading" className="rounded-2xl border border-line bg-charcoal p-6">
+    <section id="files" aria-labelledby="files-heading" className="rounded-xl border border-line bg-charcoal p-5 md:p-6">
       <h2 id="files-heading" className="text-lg font-semibold">
         Files
       </h2>
@@ -67,7 +67,7 @@ export function FilesSection({
 }
 
 function FileList({ files, removable }: { files: AttachmentRow[]; removable: boolean }) {
-  if (files.length === 0) return removable ? <p className="mt-3 text-sm text-slate">No files yet.</p> : null;
+  if (files.length === 0) return removable ? <p className="mt-3 text-sm text-slate">No files yet. Add the logo or the DST file so production has it.</p> : null;
   return (
     <ul className="mt-3 flex flex-col divide-y divide-line rounded-xl border border-line">
       {files.map((file) => (
@@ -79,7 +79,7 @@ function FileList({ files, removable }: { files: AttachmentRow[]; removable: boo
               <img src={fileUrl(file)} alt="" className="size-14 rounded-md bg-white object-contain" />
             </a>
           ) : (
-            <span className="flex size-14 shrink-0 items-center justify-center rounded-md bg-raised text-xs font-semibold uppercase">{file.file_name.split(".").at(-1)}</span>
+            <span className="flex size-14 shrink-0 items-center justify-center rounded-md bg-raised text-sm font-semibold uppercase">{file.file_name.split(".").at(-1)}</span>
           )}
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold">{file.file_name}</p>
@@ -94,8 +94,8 @@ function FileList({ files, removable }: { files: AttachmentRow[]; removable: boo
           {removable ? (
             <form action={removeAttachmentAction} className="flex items-center gap-2">
               <input type="hidden" name="id" value={file.id} />
-              <label className="flex items-center gap-1.5 text-xs text-slate">
-                <input type="checkbox" name="confirm" value="yes" required /> Sure
+              <label className="flex items-center gap-1.5 text-sm text-slate">
+                <input type="checkbox" name="confirm" value="yes" required className="size-4" /> Yes, remove it
               </label>
               <Button type="submit" size="md" variant="outline">
                 Remove

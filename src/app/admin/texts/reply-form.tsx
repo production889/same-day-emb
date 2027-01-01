@@ -41,7 +41,7 @@ export function ReplyForm({ phone, people, canInvoice = false }: { phone: string
         </p>
       ) : null}
       {canInvoice ? (
-        <p aria-live="polite" className={`text-xs ${invoice ? "font-semibold text-lime" : "text-slate"}`}>
+        <p aria-live="polite" className={`text-sm ${invoice ? "font-semibold text-lime" : "text-slate"}`}>
           {invoice ? "The customer won't see @invoice. A draft invoice opens next, for you to check." : "Type @invoice to make a draft invoice from this conversation."}
         </p>
       ) : null}

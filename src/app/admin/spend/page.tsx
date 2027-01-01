@@ -19,7 +19,7 @@ const KIND_LABELS: Record<ApiUsageKind, string> = {
   invoice: "Text conversations read for invoices",
 };
 
-const cardClass = "rounded-2xl border border-line bg-charcoal p-6";
+const cardClass = "rounded-xl border border-line bg-charcoal p-5 md:p-6";
 const total = (lines: SpendLine[]) => lines.reduce((sum, line) => sum + line.cost, 0);
 const unpriced = (lines: SpendLine[]) => lines.reduce((sum, line) => sum + line.unpriced, 0);
 const statusLabel = (status: string | null) =>
@@ -35,9 +35,9 @@ export default async function SpendPage() {
 
   return (
     <AdminShell active="spend">
-    <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
-      <h1 className="display-type text-title">API spend</h1>
-      <p className="mt-2 max-w-2xl text-slate">
+    <div className="mx-auto max-w-6xl px-5 py-8 md:px-8 lg:py-10">
+      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">API spend</h1>
+      <p className="mt-1 max-w-2xl text-sm text-slate">
         What the AI behind the chat costs: each chat reply, each logo preview, and each conversation review. These are
         estimates worked out from the usage OpenAI reports and the prices checked on {RATES_CHECKED_ON}. Your actual bill
         is on OpenAI&apos;s usage page.
@@ -113,7 +113,7 @@ export default async function SpendPage() {
         {summary.recent.length === 0 ? (
           <p className="mt-3 text-slate">Nothing recorded yet. Costs appear here from the next chat on the site.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-2xl border border-line">
+          <div className="mt-4 overflow-x-auto rounded-xl border border-line">
             <table className="w-full min-w-[40rem] text-left text-sm">
               <thead className="bg-raised text-slate">
                 <tr>

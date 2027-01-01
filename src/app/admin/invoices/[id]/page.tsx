@@ -69,7 +69,9 @@ import { DeadlineField } from "./deadline-field";
 import { DeleteDraftButton } from "./delete-draft-button";
 import { flyButtonClass, flyCardClass, flyPillClass } from "./fly";
 import { LineItems } from "./line-items";
+import { SECTIONS, problemPlace, type Section } from "./problem-place";
 import { SheetViewer } from "./sheet-viewer";
+import { AfterSaveButton, FieldLink, SavedState, UnsavedChanges } from "./unsaved";
 import { AdminShell } from "../../admin-shell";
 
 export const metadata: Metadata = { title: "Invoice" };
@@ -168,6 +170,8 @@ export default async function InvoicePage({
   const blocking = open.filter((problem) => problem.blocking);
   const isDraft = invoice.status === "draft";
   const fromQuote = invoice.source === "quote";
+  const place = (problem: (typeof open)[number]) => problemPlace(problem, draft.items, fromQuote);
+  const toConfirm = (section: Section) => blocking.filter((problem) => place(problem).section === section).length;
   const stripeOn = isStripeConfigured() && isBillingOn();
   const [emails, customers, earlierQuotes, invoiceFiles, quoteFiles, customerFiles] = await Promise.all([
     listEmailsForInvoice(invoice.id),
@@ -196,6 +200,7 @@ export default async function InvoicePage({
 
   return (
     <AdminShell active="invoices">
+      <UnsavedChanges savedAt={invoice.updated_at}>
       <div className="invoice-fly min-h-dvh">
         <div className="flex w-full flex-col gap-4 px-4 py-6 md:px-8">
           <div className="flex items-center justify-between gap-3">
@@ -298,6 +303,30 @@ export default async function InvoicePage({
             </section>
           ) : null}
 
+          {/* Preview has its own button above. */}
+          {isDraft ? (
+            <nav aria-label="Parts of this draft">
+              <ul className="flex flex-wrap gap-2">
+                {(Object.keys(SECTIONS) as Section[]).filter((section) => section !== "preview").map((section) => {
+                  const count = toConfirm(section);
+                  return (
+                    <li key={section}>
+                      <FieldLink target={section} className="inline-flex h-10 items-center gap-2 rounded-full bg-charcoal px-4 text-sm font-semibold shadow-sm hover:bg-raised">
+                        {SECTIONS[section]}
+                        {count > 0 ? (
+                          <span className="rounded-full bg-notice/15 px-2 text-notice">
+                            {count}
+                            <span className="sr-only"> to confirm</span>
+                          </span>
+                        ) : null}
+                      </FieldLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+          ) : null}
+
           <form id="invoice-form" action={saveInvoiceAction} className="contents">
             <input type="hidden" name="id" value={invoice.id} />
 
@@ -311,7 +340,7 @@ export default async function InvoicePage({
             ) : null}
 
             {isDraft ? (
-              <section aria-labelledby="client-heading" className={flyCardClass}>
+              <section id="client" aria-labelledby="client-heading" className={`${flyCardClass} scroll-mt-6`}>
                 <h2 id="client-heading" className="mb-3 text-slate">
                   Client
                 </h2>
@@ -331,7 +360,7 @@ export default async function InvoicePage({
 
             {/* A finished invoice shows only the invoice itself: its number and status are on the sheet and the bar. */}
             {isDraft ? (
-            <section aria-labelledby="invoice-heading" className={flyCardClass}>
+            <section id="details" aria-labelledby="invoice-heading" className={`${flyCardClass} scroll-mt-6`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 id="invoice-heading" className="text-2xl font-medium">
@@ -360,7 +389,7 @@ export default async function InvoicePage({
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <label className={labelClass}>
                         Pickup or shipping
-                        <select name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={smallSelectClass}>
+                        <select id="field-fulfillment" name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={smallSelectClass}>
                           <option value="">Choose</option>
                           <option value="pickup">Pickup</option>
                           <option value="shipping">Shipping</option>
@@ -369,7 +398,7 @@ export default async function InvoicePage({
                       <DeadlineField saved={invoice.deadline} />
                       <label className={labelClass}>
                         Payment terms
-                        <select name="paymentTerms" defaultValue={invoice.payment_terms ?? ""} className={smallSelectClass}>
+                        <select id="field-paymentTerms" name="paymentTerms" defaultValue={invoice.payment_terms ?? ""} className={smallSelectClass}>
                           <option value="">Choose</option>
                           {PAYMENT_TERMS.map((terms) => (
                             <option key={terms} value={terms}>
@@ -404,14 +433,14 @@ export default async function InvoicePage({
               <>
                 {fromQuote ? (
                   <>
-                    <section aria-labelledby="items-heading" className={flyCardClass}>
+                    <section id="items" aria-labelledby="items-heading" className={`${flyCardClass} scroll-mt-6`}>
                       <h2 id="items-heading" className="mb-3 text-slate">
                         Items
                       </h2>
                       <ItemTable items={invoice.items} />
                       <p className="mt-3 text-sm text-slate">Copied from the approved quote. To change the pricing, change it on the quote, not here.</p>
                     </section>
-                    <section aria-label="Tax and total" className={flyCardClass}>
+                    <section id="total" aria-label="Tax and total" className={`${flyCardClass} scroll-mt-6`}>
                       <div className="flex justify-between gap-4 py-2">
                         <span>Sales tax</span>
                         <span className="text-slate">{TAX_LABELS["in-quote"]}</span>
@@ -515,9 +544,12 @@ export default async function InvoicePage({
 
           {isDraft ? (
           <section aria-labelledby="preview-heading" className={`${cardClass} scroll-mt-6`} id="preview">
-            <h2 id="preview-heading" className="text-lg font-semibold">
-              Preview
-            </h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <h2 id="preview-heading" className="text-lg font-semibold">
+                Preview
+              </h2>
+              <SavedState />
+            </div>
             <dl className="mt-4 flex flex-col gap-2 text-sm">
               <div className="flex justify-between gap-4">
                 <dt className="text-slate">Subtotal</dt>
@@ -555,11 +587,20 @@ export default async function InvoicePage({
                   <div className="mt-5">
                     <p className="text-sm font-semibold">{blocking.length > 0 ? "Confirm before finalizing" : "Worth a look"}</p>
                     <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm">
-                      {open.map((problem) => (
-                        <li key={problem.text} className={problem.blocking ? "text-notice" : "text-slate"}>
-                          {problem.text}
-                        </li>
-                      ))}
+                      {open.map((problem) => {
+                        const { target } = place(problem);
+                        return (
+                          <li key={problem.text} className={problem.blocking ? "text-notice" : "text-slate"}>
+                            {target ? (
+                              <FieldLink target={target} className="underline underline-offset-4 hover:text-foreground">
+                                {problem.text}
+                              </FieldLink>
+                            ) : (
+                              problem.text
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 ) : null}
@@ -567,19 +608,19 @@ export default async function InvoicePage({
                   <form action={markReviewedAction} className="mt-5 rounded-xl border border-line p-4">
                     <input type="hidden" name="id" value={invoice.id} />
                     <label className="flex items-start gap-2 text-sm">
-                      <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+                      <input id="field-review" type="checkbox" name="confirm" value="yes" className="mt-1" />
                       <span>I checked this draft against the {invoice.source === "text" ? "conversation" : "email"}, and the customer has placed this order.</span>
                     </label>
-                    <Button type="submit" size="md" variant="outline" className="mt-3">
+                    <AfterSaveButton variant="outline" className="mt-3">
                       Mark reviewed
-                    </Button>
+                    </AfterSaveButton>
                   </form>
                 ) : null}
                 <form action={finalizeInvoiceAction} className="mt-5">
                   <input type="hidden" name="id" value={invoice.id} />
-                  <Button type="submit" size="md" disabled={!canFinalize(draft) || !stripeOn}>
+                  <AfterSaveButton disabled={!canFinalize(draft) || !stripeOn}>
                     {originalNumber ? `Finalize revision and void ${originalNumber}` : "Finalize and get payment link"}
-                  </Button>
+                  </AfterSaveButton>
                   <p className="mt-2 text-sm text-slate">
                     {stripeOn
                       ? "Finalizing makes the invoice in Stripe and gives you its payment link. It can't be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment below."
@@ -844,6 +885,7 @@ export default async function InvoicePage({
           />
         </div>
       </div>
+      </UnsavedChanges>
     </AdminShell>
   );
 }

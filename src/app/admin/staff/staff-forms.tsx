@@ -4,12 +4,13 @@ import { useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ROLE_HELP, ROLE_LABELS, STAFF_ROLES } from "@/domain/staff";
+import { ROLE_HELP, ROLE_LABELS, STAFF_ROLES, type StaffRole } from "@/domain/staff";
 
-import { addStaffAction, newLinkAction, type StaffLinkState } from "./actions";
+import { addStaffAction, newLinkAction, setActiveAction, setEmailAction, setRoleAction, type StaffLinkState } from "./actions";
 
 const fieldClass = "h-11 rounded-lg border border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
-const labelClass = "flex flex-col gap-1.5 text-sm font-semibold";
+const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
+const smallField = "h-10 rounded-lg border border-line-strong bg-raised/60 px-3 text-sm text-foreground";
 const EMPTY: StaffLinkState = { error: null, link: null };
 
 function LinkToSend({ link }: { link: NonNullable<StaffLinkState["link"]> }) {
@@ -69,13 +70,9 @@ export function AddStaffForm() {
           </label>
         ) : null}
       </div>
-      <ul className="flex flex-col gap-1 text-sm text-slate">
-        {STAFF_ROLES.map((role) => (
-          <li key={role}>
-            <span className="font-semibold text-foreground">{ROLE_LABELS[role]}:</span> {ROLE_HELP[role]}
-          </li>
-        ))}
-      </ul>
+      <p aria-live="polite" className="text-sm text-slate">
+        <span className="font-semibold text-foreground">{ROLE_LABELS[values.role as StaffRole]}:</span> {ROLE_HELP[values.role as StaffRole]}
+      </p>
       {state.error && !saving ? (
         <p role="alert" className="text-sm font-semibold text-notice">
           {state.error}
@@ -102,6 +99,78 @@ export function NewLinkForm({ id, ready }: { id: string; ready: boolean }) {
         </Button>
       )}
       {state.error ? <p className="mt-2 text-sm font-semibold text-notice">{state.error}</p> : null}
+    </form>
+  );
+}
+
+/** The Save button of a one-field form. It appears once the field changes. Without JavaScript it is always there. */
+function SaveIfChanged({ changed, label }: { changed: boolean; label: string }) {
+  const button = (
+    <Button type="submit" size="md">
+      {label}
+    </Button>
+  );
+  return changed ? button : <noscript>{button}</noscript>;
+}
+
+export function RoleForm({ id, name, role }: { id: string; name: string; role: StaffRole }) {
+  const [chosen, setChosen] = useState<string>(role);
+  return (
+    <form action={setRoleAction} className="flex items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      <select name="role" value={chosen} onChange={(event) => setChosen(event.target.value)} aria-label={`Role for ${name}`} className={smallField}>
+        {STAFF_ROLES.map((option) => (
+          <option key={option} value={option}>
+            {ROLE_LABELS[option]}
+          </option>
+        ))}
+      </select>
+      <SaveIfChanged changed={chosen !== role} label="Save role" />
+    </form>
+  );
+}
+
+export function EmailForm({ id, name, email }: { id: string; name: string; email: string }) {
+  const [typed, setTyped] = useState(email);
+  return (
+    <form action={setEmailAction} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      <Input name="email" type="email" maxLength={200} value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Email for new work" aria-label={`Email for ${name}`} className={`${smallField} w-56`} />
+      <SaveIfChanged changed={typed.trim() !== email} label="Save email" />
+    </form>
+  );
+}
+
+/** Asks before turning off a login. The question opens in place, so it also works without JavaScript. */
+export function TurnOffForm({ id, name }: { id: string; name: string }) {
+  return (
+    <form action={setActiveAction} className="has-[details[open]]:basis-full">
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="active" value="no" />
+      <details className="group">
+        <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center rounded-lg px-3 text-sm font-medium text-danger hover:bg-danger/10 group-open:hidden [&::-webkit-details-marker]:hidden">Turn off login</summary>
+        <div className="rounded-xl border border-danger/50 p-4 text-sm">
+          <p className="font-semibold">Turn off {name}&apos;s login?</p>
+          <p className="mt-1 text-slate">They are signed out everywhere at once. You can turn it back on later.</p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Button type="submit" size="md" variant="destructive">
+              Turn off login
+            </Button>
+            <Button
+              type="button"
+              size="md"
+              variant="outline"
+              onClick={(event) => {
+                const details = event.currentTarget.closest("details");
+                details?.removeAttribute("open");
+                details?.querySelector("summary")?.focus();
+              }}
+            >
+              Keep it on
+            </Button>
+          </div>
+        </div>
+      </details>
     </form>
   );
 }

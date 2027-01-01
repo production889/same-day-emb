@@ -546,6 +546,9 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("both emails are attached to the one draft", (await one("SELECT count(*)::int AS n FROM invoice_emails WHERE invoice_id = $1", [hats[0].id])).n === 2);
 
+  const hatsToFix = await page(hatsPath);
+  check("each thing to confirm links to its field", ["price_0", "style_0", "paymentTerms", "review"].every((name) => hatsToFix.includes(`href="#field-${name}"`) && hatsToFix.includes(`id="field-${name}"`)));
+
   const hatFinalizeBlocked = await submit(hatsPath, "Finalize and get payment link");
   check("the email draft can't be finalized before staff confirm style and price", hatFinalizeBlocked.location?.includes("error=not-ready") && standIns.invoices.size === stripeInvoicesBefore);
 
@@ -668,6 +671,10 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     stripeCustomer?.get("address[line1]") === "123 Main St" && stripeCustomer?.get("address[state]") === "CA" && stripeCustomer?.get("address[postal_code]") === "92408" && stripeCustomer?.get("address[country]") === "US",
   );
   check("the invoice shows the address in its box", (await page(walkInPath)).includes("San Bernardino, CA 92408"));
+  // Searching and filtering the customers.
+  check("customers are found by name", (await page("/admin/customers?q=whitfield")).includes("Dana Whitfield") && !(await page("/admin/customers?q=zzzz")).includes("Dana Whitfield"));
+  for (const query of ["view=unpaid", "view=draft", "view=missing", "last=30&sort=name", "last=365&sort=recent", "last=old", "last=none"]) check(`the customer list opens with ${query}`, (await page(`/admin/customers?${query}`)).includes("Search and sort customers"));
+
   const customersTab = (await page("/admin/customers")).replace(/<!-- -->/g, "");
   check("the Customers tab shows where customers are, by state and city", customersTab.includes("California") && customersTab.includes("San Bernardino, CA") && customersTab.includes("123 Main St"));
 
@@ -835,7 +842,10 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   await webhook(standIns.signedEvent({ id: "evt_test_paid_trash", type: "invoice.paid", data: { object: { id: trashPaidStripe } } }));
   check("an invoice to delete is paid", (await statusOf(trashPaid)) === "paid");
   check("the Paid tab lists it before it is deleted", (await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`));
+  const skyRow = async () => (await page("/admin/customers?q=sky+paid&last=30")).includes("Sky Paid");
+  const skyBefore = await skyRow();
   const paidGone = await submit("/admin/invoices", trashMarker(await numberOf(trashPaid)));
+  check("a deleted invoice no longer counts as a customer's last order", skyBefore && !(await skyRow()) && (await page("/admin/customers?q=sky+paid")).includes("Sky Paid"));
   const trashPaidRow = await one("SELECT status, deleted_at, amount_paid_cents FROM invoices WHERE id = $1", [trashPaid]);
   check(
     "a paid invoice can be deleted: it leaves the lists, its payment stays recorded here and in Stripe",
