@@ -192,7 +192,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   standIns.settings.stripeRefusesPartPayments = false;
   check(
     "when Stripe won't take a deposit, nothing is recorded and the page says so",
-    refused.location?.includes("error=stripe-failed") && (await statusOf(walkInId)) === "open" && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 0,
+    refused.location?.includes("error=pay-stripe-failed") && (await statusOf(walkInId)) === "open" && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 0,
   );
   const deposit = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", note: "conf 881", confirm: "yes" });
   const afterDeposit = await one("SELECT status, amount_paid_cents, public_token FROM invoices WHERE id = $1", [walkInId]);

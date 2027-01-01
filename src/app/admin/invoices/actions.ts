@@ -289,7 +289,7 @@ export async function recordPaymentAction(formData: FormData): Promise<void> {
   const note = text(formData, "note", 120).replace(/\s+/g, " ") || null;
   const result = await recordPayment(id.data, { key: key.data, amountCents, method, note });
   redirect(
-    `${back}?${result === "ok" ? "notice=deposit-recorded" : result === "paid-in-full" ? "notice=payment-recorded" : result === "amount" ? "error=pay-too-much#payment" : `error=${result}`}`,
+    `${back}?${result === "ok" ? "notice=deposit-recorded" : result === "paid-in-full" ? "notice=payment-recorded" : result === "amount" ? "error=pay-too-much#payment" : result === "stripe-failed" ? "error=pay-stripe-failed" : `error=${result}`}`,
   );
 }
 

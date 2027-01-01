@@ -36,11 +36,25 @@ export interface StripeInvoice {
 export class StripeInvoiceError extends Error {
   constructor(
     readonly status: number,
-    /** Stripe's short error code, such as "resource_missing". Never the message, which can repeat request details. */
+    /** Stripe's short error code, such as "resource_missing". */
     readonly code: string | null,
+    /** The request field Stripe objected to, such as "amount_requested[value]". */
+    readonly param: string | null = null,
+    /** Stripe's own words, with emails and long numbers masked, for a refusal that has no code or field. */
+    readonly reason: string | null = null,
   ) {
-    super(`Stripe request failed with status ${status}${code ? ` (${code})` : ""}`);
+    super(
+      `Stripe request failed with status ${status}${code ? ` (${code})` : ""}${param ? ` on ${param}` : ""}${reason ? `: ${reason}` : ""}`,
+    );
   }
+}
+
+/** Stripe's error message, safe to log: emails and runs of 4+ digits masked, cut to 200 characters. */
+export function maskedStripeReason(message: string): string {
+  return message
+    .replace(/[^\s@]+@[^\s@]+/g, "[email]")
+    .replace(/\d{4,}/g, "[number]")
+    .slice(0, 200);
 }
 
 function baseUrl(): string {
@@ -63,11 +77,15 @@ async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: U
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok) {
-    const code = await response.json().then(
-      (data: { error?: { code?: unknown } }) => (typeof data.error?.code === "string" ? data.error.code : null),
-      () => null,
+    const error = await response.json().then(
+      (data: { error?: { code?: unknown; param?: unknown; message?: unknown } }) => data.error ?? {},
+      () => ({}) as { code?: unknown; param?: unknown; message?: unknown },
     );
-    throw new StripeInvoiceError(response.status, code);
+    const code = typeof error.code === "string" ? error.code : null;
+    const param = typeof error.param === "string" ? error.param.slice(0, 80) : null;
+    // Only when Stripe gave neither a code nor a field is its message the one clue to what went wrong.
+    const reason = code === null && param === null && typeof error.message === "string" ? maskedStripeReason(error.message) : null;
+    throw new StripeInvoiceError(response.status, code, param, reason);
   }
   return (await response.json()) as T;
 }
@@ -246,7 +264,13 @@ export async function recordStripePartPayment(stripeInvoiceId: string, amountCen
   if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
   if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("A payment needs a positive amount");
   const now = String(Math.floor(Date.now() / 1000));
-  const record = await call<{ id?: string }>(
+  // Says in the log which of the two calls Stripe refused.
+  const step = <T>(name: string, request: Promise<T>): Promise<T> =>
+    request.catch((error: unknown) => {
+      if (error instanceof Error) error.message = `${name}: ${error.message}`;
+      throw error;
+    });
+  const record = await step("report_payment", call<{ id?: string }>(
     "POST",
     "/payment_records/report_payment",
     new URLSearchParams({
@@ -264,10 +288,13 @@ export async function recordStripePartPayment(stripeInvoiceId: string, amountCen
     }),
     `sde-payment-record-${key}`,
     PAYMENT_RECORDS_VERSION,
-  );
+  ));
   if (!record.id) throw new Error("Stripe response had no payment record id");
   return toInvoice(
-    await call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/attach_payment`, new URLSearchParams({ payment_record: record.id }), `sde-attach-${key}`, PAYMENT_RECORDS_VERSION),
+    await step(
+      "attach_payment",
+      call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/attach_payment`, new URLSearchParams({ payment_record: record.id }), `sde-attach-${key}`, PAYMENT_RECORDS_VERSION),
+    ),
   );
 }
 
