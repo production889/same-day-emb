@@ -388,6 +388,12 @@ export default async function AdminQuotePage({
                     ? "The customer was not shown an estimate, because they are bringing their own items. Price the decoration only."
                     : "The customer was not shown an estimate."}
               </p>
+              {quote.source === "form" ? (
+                <div className={`mt-4 ${subCardClass} text-sm`}>
+                  <p className="font-semibold">Sent through the quote request form</p>
+                  <p className="mt-1 text-slate">Their project details are under Conversation, and their files, if any, under Files.</p>
+                </div>
+              ) : null}
               {quote.source === "agent" || quote.agent_notes || quote.proposed_per_piece !== null ? (
                 <div className={`mt-4 ${subCardClass} text-sm`}>
                   <p className="font-semibold">From your assistant (Jr)</p>
@@ -666,7 +672,11 @@ export default async function AdminQuotePage({
                 </ol>
               ) : (
                 <>
-                  <p className="mt-3 text-sm text-slate">This chat was saved before full conversations were recorded, so only the customer&apos;s side is here.</p>
+                  <p className="mt-3 text-sm text-slate">
+                    {quote.source === "form"
+                      ? "Project details the customer wrote in the quote request form:"
+                      : "This chat was saved before full conversations were recorded, so only the customer\u2019s side is here."}
+                  </p>
                   <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate [overflow-wrap:anywhere]">{quote.conversation ?? "Nothing saved."}</p>
                 </>
               )}

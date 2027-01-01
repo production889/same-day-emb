@@ -24,6 +24,7 @@ export const LIMITS = {
   // Separate from the owner's limit, so guesses at staff logins can't lock the owner out. Everyone in the shop shares one address.
   staffSignIn: { bucket: "staff-sign-in", perVisitor: { max: 20, windowSeconds: 900 }, dailyCeiling: 500 },
   pay: { bucket: "pay", perVisitor: { max: 10, windowSeconds: 600 }, dailyCeiling: 1_000 },
+  quoteForm: { bucket: "quote-form", perVisitor: { max: 5, windowSeconds: 3_600 }, dailyCeiling: 300 },
   quoteStatus: { bucket: "quote-status", perVisitor: { max: 20, windowSeconds: 60 }, dailyCeiling: 50_000 },
 } as const satisfies Record<string, Limit>;
 
