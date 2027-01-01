@@ -1,49 +1,78 @@
+import { randomUUID } from "node:crypto";
+
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Check, ChevronLeft, Download, MoreVertical, Pencil, Printer, Send, Wallet } from "lucide-react";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  DUE_DAY_OPTIONS,
+  DECORATION_TYPES,
   EMAIL_KIND_LABELS,
+  PAYMENT_METHODS,
+  PAYMENT_TERMS,
+  PAYMENT_TERMS_LABELS,
   TAX_LABELS,
+  canFinalize,
   formatCents,
   lineCents,
+  problems,
+  totals,
   type InvoiceItem,
 } from "@/domain/invoice";
+import { SALES_TAX_RATE } from "@/config/pricing";
 import { requireAdmin } from "@/server/auth";
-import { getInvoice, listApprovedQuotesForEmail, listCustomers, listEmailsForInvoice, toDraft, type InvoiceRow } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
+import { InvoiceDocumentView } from "@/components/invoice/invoice-document-view";
+import { invoiceDocument } from "@/domain/invoice-document";
+import { customerInvoiceUrl } from "@/server/site-url";
+import { getInvoiceSettings, invoiceLogoUrl } from "@/server/invoice-settings";
+import {
+  getInvoice,
+  invoiceLinkToken,
+  listApprovedQuotesForEmail,
+  listCustomers,
+  listEmailsForInvoice,
+  listInvoicePayments,
+  replacementOf,
+  revisionDraftOf,
+  toDraft,
+  type InvoiceRow,
+} from "@/server/invoice-db";
+import { ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
-import { isWebhookConfigured } from "@/server/stripe-invoices";
 import { listAttachments } from "@/server/attachments";
 import { isSsConfigured } from "@/server/ssactivewear";
 import { isTwilioConfigured } from "@/server/twilio";
 
-import { calendarDay, money, timestamp } from "../../format";
-import { AddressFields } from "../../address-fields";
+import { money, timestamp } from "../../format";
 import { FilesSection } from "../../attachments/files-section";
-import { addressLines } from "@/domain/address";
 import {
   deleteInvoiceAction,
+  restoreInvoiceAction,
+  reviseInvoiceAction,
   finalizeInvoiceAction,
   markReviewedAction,
   recordPaymentAction,
   saveInvoiceAction,
+  saveInvoiceDetailsAction,
   textInvoiceAction,
   sendInvoiceAction,
   voidInvoiceAction,
 } from "../actions";
 import { INVOICE_BADGE_CLASSES, INVOICE_STATUS_LABELS, SOURCE_LABELS } from "../labels";
-import { draftFields, fieldId } from "../draft-form";
+import { ClientPicker } from "./client-picker";
+import { CopyLink } from "./copy-link";
 import { DeadlineField } from "./deadline-field";
-import { Checklist, DraftEditor, DraftForm, Field, FieldNote, FinalizeButton, LivePreview, ReviewButton, SaveButton, SectionNav } from "./draft-editor";
+import { DeleteDraftButton } from "./delete-draft-button";
+import { flyButtonClass, flyCardClass, flyPillClass } from "./fly";
 import { LineItems } from "./line-items";
-import { TotalsList } from "./totals-list";
+import { SECTIONS, problemPlace, type Section } from "./problem-place";
+import { SheetViewer } from "./sheet-viewer";
+import { AfterSaveButton, FieldLink, SavedState, UnsavedChanges } from "./unsaved";
 import { AdminShell } from "../../admin-shell";
-import { PageHeader, badgeClass, cardClass, pageClass } from "../../page-ui";
 
 export const metadata: Metadata = { title: "Invoice" };
 export const dynamic = "force-dynamic";
@@ -63,13 +92,20 @@ const ERRORS: Record<string, string> = {
   "stripe-failed": "Stripe did not accept that. Nothing was sent to the customer. Try again in a minute.",
   "total-mismatch": "Stripe's total did not match this invoice's total, so it was not finalized. Nothing was sent. Try once more. If it happens again, tell whoever looks after the site.",
   "quote-not-approved": "The linked quote is no longer approved and unpaid, so this invoice can't be finalized.",
+  "original-paid": "The customer already paid the invoice this revises, so the revision was not finalized and nothing changed. Delete this draft. If the amount was wrong, refund or charge the difference in Stripe.",
+  "original-not-void": "Stripe did not void the invoice this revises, so the revision was not finalized and the customer can still pay the original. Try again in a minute.",
+  "not-revisable": "Only a finalized invoice that is not paid yet can be edited. A paid or voided invoice stays as it is.",
+  "not-deleted": "This invoice is not deleted, so there was nothing to restore.",
   "not-open": "Only a finalized invoice can be emailed, and only an unpaid one can be voided or marked paid.",
   "no-email": "Type the customer's email address, then send.",
-  "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Print or download PDF instead.",
+  "email-off": "Email isn't set up on this site, so the copy wasn't sent. Use Download PDF instead.",
   "void-confirm": "Tick the box to confirm before voiding.",
   "delete-confirm": "Tick the box to confirm before deleting.",
   "pay-method": "Choose how the customer paid.",
   "pay-confirm": "Tick the box to confirm you have the money before recording the payment.",
+  "pay-amount": "Type the amount the customer paid, like 50 or 120.00.",
+  "pay-too-much": "That is more than is left to pay. Nothing was recorded. Check the amount, or reload: a payment may have come in.",
+  "pay-again": "The payment form was out of date. Open Payment again and record it once more.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -81,7 +117,12 @@ const NOTICES: Record<string, string> = {
   finalized: "Finalized. The payment link is ready below. Nothing has been emailed yet.",
   sent: "Invoice emailed to the customer.",
   voided: "Invoice voided.",
-  "payment-recorded": "Payment recorded. Stripe now shows this invoice as paid outside Stripe.",
+  "payment-recorded": "Payment recorded. Nothing is left to pay, so Stripe shows this invoice as paid.",
+  "deposit-recorded": "Payment recorded in Stripe. The rest is still to pay, and the customer's link asks only for that.",
+  revising: "Editing a revision. The customer still sees and can pay the original until you finalize this.",
+  "revision-discarded": "Revision deleted. This invoice did not change.",
+  restored: "Invoice restored to the Invoices list.",
+  "details-saved": "Invoice details saved.",
 };
 
 const TEXT_NOTICES: Record<string, string> = {
@@ -92,12 +133,10 @@ const TEXT_NOTICES: Record<string, string> = {
   failed: "The text didn't go through. Try again in a minute.",
 };
 
-const fieldClass = "h-11 rounded-lg border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
-const selectClass = "h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground";
-const areaClass = "min-h-20 w-full rounded-lg border border-line-strong bg-raised/60 px-3.5 py-2.5 text-base text-foreground";
+const cardClass = flyCardClass;
+const fieldClass = "h-11 rounded-lg border-line-strong bg-raised px-3.5 text-base text-foreground";
+const smallSelectClass = "h-10 w-full rounded-lg border border-line-strong bg-raised px-3 text-sm text-foreground";
 const labelClass = "flex flex-col gap-1.5 text-sm text-slate";
-/** Empty lines under the ones already there. "Add a line" adds more. */
-const BLANK_ROWS = 1;
 
 const invoiceAddress = (invoice: InvoiceRow) => ({
   line1: invoice.customer_address_line1,
@@ -106,6 +145,8 @@ const invoiceAddress = (invoice: InvoiceRow) => ({
   state: invoice.customer_state,
   postalCode: invoice.customer_postal_code,
 });
+const dollars = (cents: number | null | undefined): string => (cents === null || cents === undefined ? "" : (cents / 100).toFixed(2));
+const extra = (items: InvoiceItem[], kind: InvoiceItem["kind"]) => items.find((item) => item.kind === kind)?.unitCents ?? null;
 
 export default async function InvoicePage({
   params,
@@ -124,9 +165,13 @@ export default async function InvoicePage({
   const textingOn = isTwilioConfigured();
 
   const draft = toDraft(invoice);
-  const fields = draftFields(invoice);
+  const sum = totals(draft);
+  const open = problems(draft);
+  const blocking = open.filter((problem) => problem.blocking);
   const isDraft = invoice.status === "draft";
   const fromQuote = invoice.source === "quote";
+  const place = (problem: (typeof open)[number]) => problemPlace(problem, draft.items, fromQuote);
+  const toConfirm = (section: Section) => blocking.filter((problem) => place(problem).section === section).length;
   const stripeOn = isStripeConfigured() && isBillingOn();
   const [emails, customers, earlierQuotes, invoiceFiles, quoteFiles, customerFiles] = await Promise.all([
     listEmailsForInvoice(invoice.id),
@@ -137,88 +182,327 @@ export default async function InvoicePage({
     invoice.customer_id ? listAttachments("customer", [invoice.customer_id]) : Promise.resolve([]),
   ]);
   const goods = invoice.items.filter((item) => item.kind === "item");
-  const others = customers.filter((customer) => customer.id !== invoice.customer_id);
-  const columns = "mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start";
-  /** A draft's checklist, section links and preview follow the form as it is typed. */
-  const layout = (children: React.ReactNode) =>
-    isDraft ? (
-      <DraftEditor saved={draft} fields={fields} customers={Object.fromEntries(others.map(({ id: key, name, email }) => [key, { name, email }]))} stripeOn={stripeOn}>
-        <SectionNav />
-        <div className={columns}>{children}</div>
-      </DraftEditor>
-    ) : (
-      <div className={columns}>{children}</div>
-    );
-  const rows: Array<InvoiceItem | null> = isDraft && !fromQuote ? [...goods, ...Array.from({ length: BLANK_ROWS }, () => null)] : goods;
+  // Edit on a finalized, unpaid invoice opens a revision; these link the two.
+  const [revisionDraftId, replacement, original] = await Promise.all([
+    invoice.status === "open" ? revisionDraftOf(invoice.id) : Promise.resolve(null),
+    invoice.status === "void" ? replacementOf(invoice.id) : Promise.resolve(null),
+    invoice.revises_id ? getInvoice(invoice.revises_id) : Promise.resolve(null),
+  ]);
+  const originalNumber = original ? (original.stripe_number ?? original.number) : null;
+  // A finished invoice opens on the customer's copy: the invoice as the PDF shows it, and its link.
+  const sheet = isDraft ? null : invoiceDocument(invoice);
+  const payments = isDraft ? [] : await listInvoicePayments(invoice.id);
+  const linkToken = invoice.status === "open" || invoice.status === "paid" ? await invoiceLinkToken(invoice.id) : null;
+  const customerLink = linkToken ? customerInvoiceUrl(linkToken) : null;
+  const [settings, nonce] = await Promise.all([getInvoiceSettings(), headers().then((list) => list.get("x-nonce") ?? "")]);
+
+  const pillClass = `${flyPillClass} text-lime hover:bg-raised`;
 
   return (
     <AdminShell active="invoices">
-    <div className={pageClass}>
-      <PageHeader
-        title={`Invoice ${invoice.number}`}
-        back={{ href: "/admin/invoices", label: "All invoices" }}
-        badges={
-          <>
-            <span className={`${badgeClass} ${INVOICE_BADGE_CLASSES[invoice.status]}`}>{INVOICE_STATUS_LABELS[invoice.status]}</span>
-            {isDraft && invoice.needs_review ? <span className={`${badgeClass} bg-notice/15 text-notice`}>Needs review</span> : null}
-          </>
-        }
-        action={
-          invoice.status !== "void" ? (
-            <div className="flex flex-wrap gap-3">
-              <Link href={`/admin/invoices/${invoice.id}/slip`} className={buttonVariants({ size: "md", variant: "outline" })}>
-                Order slip
-              </Link>
-              <Link href={`/admin/invoices/${invoice.id}/production`} className={buttonVariants({ size: "md", variant: "outline" })}>
-                Production slip
-              </Link>
-            </div>
-          ) : null
-        }
-      >
-        {SOURCE_LABELS[invoice.source]}
-        {invoice.email_kind ? ` · read as: ${EMAIL_KIND_LABELS[invoice.email_kind]}` : ""}
-        {` · created ${timestamp(invoice.created_at)}`}
-        {invoice.quote_id ? (
-          <>
-            {" · "}
-            <Link href={`/admin/quotes/${invoice.quote_id}`} className="font-medium text-foreground underline underline-offset-4">
-              Open the quote
+      <UnsavedChanges savedAt={invoice.updated_at}>
+      <div className="invoice-fly min-h-dvh">
+        <div className="flex w-full flex-col gap-4 px-4 py-6 md:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <Link href="/admin/invoices" aria-label="All invoices" className="flex size-12 items-center justify-center rounded-full bg-charcoal shadow-sm hover:bg-raised">
+              <ChevronLeft className="size-6" aria-hidden />
             </Link>
-          </>
-        ) : null}
-      </PageHeader>
-      {error && ERRORS[error] ? (
-        <p role="alert" className="mt-4 font-semibold text-danger">
-          {ERRORS[error]}
-        </p>
-      ) : null}
-      {notice && NOTICES[notice] ? (
-        <p role="status" className="mt-4 font-semibold text-lime">
-          {NOTICES[notice]}
-        </p>
-      ) : null}
-      {text && TEXT_NOTICES[text] ? (
-        <p role="status" className={`mt-4 font-semibold ${text === "sent" ? "text-lime" : "text-notice"}`}>
-          {TEXT_NOTICES[text]}
-        </p>
-      ) : null}
-      {invoice.email_after_finalize_at ? (
-        <p role="status" className="mt-4 font-semibold text-notice">
-          The customer wrote again on {timestamp(invoice.email_after_finalize_at)}, after this invoice was finalized. Read their email below. The
-          invoice was not changed.
-        </p>
-      ) : null}
+            {sheet ? <p className="text-lg font-medium">{sheet.number}</p> : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              {isDraft ? (
+                <>
+                  <a href="#preview" className={pillClass}>
+                    Preview
+                  </a>
+                  <button type="submit" form="invoice-form" className={pillClass}>
+                    Save
+                  </button>
+                  <DeleteDraftButton id={invoice.id} action={deleteInvoiceAction} className={`${flyPillClass} text-danger hover:bg-danger/10`} />
+                </>
+              ) : (
+                <Link href={`/admin/invoices/customize?invoice=${invoice.id}`} className={pillClass}>
+                  Customize
+                </Link>
+              )}
+            </div>
+          </div>
 
-      {layout(
-        <>
-        <div className="flex min-w-0 flex-col gap-6">
+          {error && ERRORS[error] ? (
+            <p role="alert" className="rounded-xl bg-danger/10 px-4 py-3 font-semibold text-danger">
+              {ERRORS[error]}
+            </p>
+          ) : null}
+          {notice && NOTICES[notice] ? (
+            <p role="status" className="rounded-xl bg-lime/10 px-4 py-3 font-semibold text-lime">
+              {NOTICES[notice]}
+            </p>
+          ) : null}
+          {text && TEXT_NOTICES[text] ? (
+            <p role="status" className={`rounded-xl px-4 py-3 font-semibold ${text === "sent" ? "bg-lime/10 text-lime" : "bg-notice/10 text-notice"}`}>
+              {TEXT_NOTICES[text]}
+            </p>
+          ) : null}
+          {invoice.deleted_at ? (
+            <form action={restoreInvoiceAction} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 px-4 py-3">
+              <p role="status" className="font-semibold text-danger">
+                Deleted from the Invoices list {timestamp(invoice.deleted_at)}. Stripe still has it{invoice.status === "paid" ? ", with its payment" : ""}.
+              </p>
+              <input type="hidden" name="id" value={invoice.id} />
+              <button type="submit" className="h-9 rounded-full bg-charcoal px-4 text-sm font-semibold shadow-sm hover:bg-raised">
+                Restore
+              </button>
+            </form>
+          ) : null}
+          {isDraft && original ? (
+            <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">
+              Revising invoice{" "}
+              <Link href={`/admin/invoices/${original.id}`} className="underline">
+                {originalNumber}
+              </Link>
+              . Change anything below, then finalize. Finalizing voids {originalNumber} in Stripe and makes this the customer&apos;s invoice, with a
+              new Stripe number and pay page; the customer&apos;s link keeps working and opens this one. Until then, {originalNumber} stays as it is and can
+              still be paid. Delete this draft to drop the changes.
+            </p>
+          ) : null}
+          {revisionDraftId ? (
+            <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">
+              A revision of this invoice is being edited.{" "}
+              <Link href={`/admin/invoices/${revisionDraftId}`} className="underline">
+                Open the revision
+              </Link>
+              . This invoice stays payable until the revision is finalized.
+            </p>
+          ) : null}
+          {replacement ? (
+            <p role="status" className="rounded-xl bg-raised px-4 py-3 font-semibold">
+              Replaced by the revised invoice{" "}
+              <Link href={`/admin/invoices/${replacement.id}`} className="text-lime underline">
+                {replacement.number}
+              </Link>
+              . This one is void in Stripe and can no longer be paid.
+            </p>
+          ) : null}
+          {invoice.email_after_finalize_at ? (
+            <p role="status" className="rounded-xl bg-notice/10 px-4 py-3 font-semibold text-notice">
+              The customer wrote again on {timestamp(invoice.email_after_finalize_at)}, after this invoice was finalized. Read their email below. The
+              invoice was not changed.
+            </p>
+          ) : null}
+
+          {sheet ? (
+            <section aria-label="Customer's copy of the invoice" className="-mx-4 md:-mx-8">
+              <SheetViewer>
+                <InvoiceDocumentView
+                  document={sheet}
+                  payUrl={invoice.status === "open" ? invoice.stripe_url : null}
+                  look={settings.look}
+                  logoUrl={invoiceLogoUrl(settings)}
+                  nonce={nonce}
+                />
+              </SheetViewer>
+            </section>
+          ) : null}
+
+          {/* Preview has its own button above. */}
+          {isDraft ? (
+            <nav aria-label="Parts of this draft">
+              <ul className="flex flex-wrap gap-2">
+                {(Object.keys(SECTIONS) as Section[]).filter((section) => section !== "preview").map((section) => {
+                  const count = toConfirm(section);
+                  return (
+                    <li key={section}>
+                      <FieldLink target={section} className="inline-flex h-10 items-center gap-2 rounded-full bg-charcoal px-4 text-sm font-semibold shadow-sm hover:bg-raised">
+                        {SECTIONS[section]}
+                        {count > 0 ? (
+                          <span className="rounded-full bg-notice/15 px-2 text-notice">
+                            {count}
+                            <span className="sr-only"> to confirm</span>
+                          </span>
+                        ) : null}
+                      </FieldLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+          ) : null}
+
+          <form id="invoice-form" action={saveInvoiceAction} className="contents">
+            <input type="hidden" name="id" value={invoice.id} />
+
+            {isDraft ? (
+              <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
+                <DetailsFields invoice={invoice} heading="details-sheet-heading" note="Saved with the draft." />
+                <button type="submit" className={`${flyButtonClass} mt-4 h-10`}>
+                  Save draft
+                </button>
+              </section>
+            ) : null}
+
+            {isDraft ? (
+              <section id="client" aria-labelledby="client-heading" className={`${flyCardClass} scroll-mt-6`}>
+                <h2 id="client-heading" className="mb-3 text-slate">
+                  Client
+                </h2>
+                <ClientPicker
+                  customers={customers.map((customer) => ({ id: customer.id, name: customer.name, company: customer.company, email: customer.email, phone: customer.phone }))}
+                  savedId={invoice.customer_id}
+                  typed={{
+                    name: invoice.customer_name,
+                    company: invoice.customer_company,
+                    email: invoice.customer_email,
+                    phone: invoice.customer_phone,
+                    address: invoiceAddress(invoice),
+                  }}
+                />
+              </section>
+            ) : null}
+
+            {/* A finished invoice shows only the invoice itself: its number and status are on the sheet and the bar. */}
+            {isDraft ? (
+            <section id="details" aria-labelledby="invoice-heading" className={`${flyCardClass} scroll-mt-6`}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 id="invoice-heading" className="text-2xl font-medium">
+                    {invoice.number}
+                  </h1>
+                  <span className={`inline-flex h-7 items-center rounded-full px-3 text-xs font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
+                    {INVOICE_STATUS_LABELS[invoice.status]}
+                  </span>
+                  {isDraft && invoice.needs_review ? (
+                    <span className="inline-flex h-7 items-center rounded-full bg-notice/15 px-3 text-xs font-semibold text-notice">Needs review</span>
+                  ) : null}
+                </div>
+                {invoice.payment_terms ? <span className="rounded-md bg-lime/10 px-3 py-1 text-sm text-lime">{PAYMENT_TERMS_LABELS[invoice.payment_terms]}</span> : null}
+              </div>
+              {isDraft ? (
+                <details className="group mt-3" open={invoice.fulfillment === null || invoice.payment_terms === null}>
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+                    <span className="text-base text-lime">Details</span>
+                    <span className="text-sm text-slate">{createdDay(invoice.created_at)}</span>
+                  </summary>
+                  <button type="button" popoverTarget="details-sheet" className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-lime hover:underline">
+                    <Pencil className="size-3.5" aria-hidden />
+                    Headline and PO number{invoice.headline || invoice.po_number ? `: ${[invoice.headline, invoice.po_number].filter(Boolean).join(" · ")}` : ""}
+                  </button>
+                  <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <label className={labelClass}>
+                        Pickup or shipping
+                        <select id="field-fulfillment" name="fulfillment" defaultValue={invoice.fulfillment ?? ""} className={smallSelectClass}>
+                          <option value="">Choose</option>
+                          <option value="pickup">Pickup</option>
+                          <option value="shipping">Shipping</option>
+                        </select>
+                      </label>
+                      <DeadlineField saved={invoice.deadline} />
+                      <label className={labelClass}>
+                        Payment terms
+                        <select id="field-paymentTerms" name="paymentTerms" defaultValue={invoice.payment_terms ?? ""} className={smallSelectClass}>
+                          <option value="">Choose</option>
+                          {PAYMENT_TERMS.map((terms) => (
+                            <option key={terms} value={terms}>
+                              {PAYMENT_TERMS_LABELS[terms]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className={labelClass}>
+                        Decoration type
+                        <select name="decoration" defaultValue={invoice.decoration ?? ""} className={smallSelectClass}>
+                          <option value="">Choose</option>
+                          {DECORATION_TYPES.map((type) => (
+                            <option key={type} value={type}>
+                              {type === "Embroidery" ? "Embroidery (EMB)" : type}
+                            </option>
+                          ))}
+                          {invoice.decoration && !DECORATION_TYPES.some((type) => type === invoice.decoration) ? (
+                            <option value={invoice.decoration}>{invoice.decoration}</option>
+                          ) : null}
+                        </select>
+                      </label>
+                    </div>
+                    <SourceLine invoice={invoice} />
+                  </div>
+                </details>
+              ) : null}
+            </section>
+            ) : null}
+
+            {isDraft ? (
+              <>
+                {fromQuote ? (
+                  <>
+                    <section id="items" aria-labelledby="items-heading" className={`${flyCardClass} scroll-mt-6`}>
+                      <h2 id="items-heading" className="mb-3 text-slate">
+                        Items
+                      </h2>
+                      <ItemTable items={invoice.items} />
+                      <p className="mt-3 text-sm text-slate">Copied from the approved quote. To change the pricing, change it on the quote, not here.</p>
+                    </section>
+                    <section id="total" aria-label="Tax and total" className={`${flyCardClass} scroll-mt-6`}>
+                      <div className="flex justify-between gap-4 py-2">
+                        <span>Sales tax</span>
+                        <span className="text-slate">{TAX_LABELS["in-quote"]}</span>
+                      </div>
+                      <div className="flex justify-between gap-4 border-t border-line pt-3">
+                        <span className="font-medium">Total</span>
+                        <span className="text-lg font-semibold">{sum.totalCents === null ? "Not known yet" : formatCents(sum.totalCents)}</span>
+                      </div>
+                    </section>
+                  </>
+                ) : (
+                  <LineItems
+                    ssOn={isSsConfigured()}
+                    taxRate={SALES_TAX_RATE}
+                    initial={goods.map((item) => ({
+                      description: item.description,
+                      style: item.style ?? "",
+                      size: item.size ?? "",
+                      threadColor: item.threadColor ?? "",
+                      quantity: String(item.quantity),
+                      price: dollars(item.unitCents),
+                      fromEmail: item.fromEmail,
+                      customerSupplied: item.customerSupplied === true,
+                      shirtColor: item.shirtColor ?? "",
+                    }))}
+                    extras={{
+                      setupFee: dollars(extra(invoice.items, "setup")),
+                      shipping: dollars(extra(invoice.items, "shipping")),
+                      discount: dollars(extra(invoice.items, "discount")),
+                      chargeTax: invoice.tax_treatment !== "none",
+                    }}
+                  />
+                )}
+
+                <section className={flyCardClass}>
+                  <label className="flex flex-col gap-2">
+                    <span className="font-medium">Notes</span>
+                    <textarea
+                      name="notes"
+                      maxLength={500}
+                      defaultValue={invoice.notes ?? ""}
+                      placeholder="Comments will appear at the bottom of your invoice"
+                      className="min-h-36 w-full resize-y bg-transparent text-base outline-none placeholder:text-slate"
+                    />
+                  </label>
+                </section>
+
+                <div className="flex flex-col items-center gap-2">
+                  <button type="submit" className={`${flyButtonClass} h-12 max-w-sm`}>
+                    Save draft
+                  </button>
+                  <p className="text-sm text-slate">Saving sends nothing to the customer.</p>
+                </div>
+              </>
+            ) : null}
+          </form>
+
           {emails.length > 0 ? (
-            <details open={isDraft && invoice.needs_review} className={cardClass}>
-              <summary className="cursor-pointer text-lg font-semibold">
+            <section aria-labelledby="source-heading" className={cardClass}>
+              <h2 id="source-heading" className="text-lg font-semibold">
                 Source email{emails.length > 1 ? "s" : ""}
-                <span className="ml-2 text-sm font-normal text-slate">{emails[0]?.from_email ?? emails[0]?.from_name ?? ""}</span>
-              </summary>
+              </h2>
               <p className="mt-1 text-sm text-slate">
                 Shown as the customer wrote it. A customer saying they paid does not mark anything paid: only Stripe does.
               </p>
@@ -240,7 +524,7 @@ export default async function InvoicePage({
                 ))}
               </ol>
               <EarlierQuotes quotes={earlierQuotes} />
-            </details>
+            </section>
           ) : null}
 
           {invoice.text_phone ? (
@@ -259,231 +543,114 @@ export default async function InvoicePage({
           ) : null}
 
           {isDraft ? (
-            <DraftForm action={saveInvoiceAction}>
-              <input type="hidden" name="id" value={invoice.id} />
-
-              <Part id="order" title="Order details">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field name="fulfillment" label="Pickup or shipping">
-                    <select id={fieldId("fulfillment")} name="fulfillment" defaultValue={fields.fulfillment} className={selectClass}>
-                      <option value="">Choose</option>
-                      <option value="pickup">Pickup</option>
-                      <option value="shipping">Shipping</option>
-                    </select>
-                  </Field>
-                  <DeadlineField saved={invoice.deadline} />
-                  <Field name="decoration" label="Decoration details" className="sm:col-span-2">
-                    <Input id={fieldId("decoration")} name="decoration" maxLength={200} defaultValue={fields.decoration} autoComplete="off" className={fieldClass} />
-                  </Field>
-                </div>
-              </Part>
-
-              <Part id="customer" title="Customer">
-                <Field name="customerId" label="Choose a customer">
-                  <select id={fieldId("customerId")} name="customerId" defaultValue={fields.customerId} className={selectClass}>
-                    <option value={fields.customerId}>{invoice.customer_id ? "Keep the customer below" : "Type a new customer below"}</option>
-                    {invoice.customer_id ? <option value="new">Add a new customer from the details below</option> : null}
-                    {others.map((customer) => (
-                      <option key={customer.id} value={customer.id}>
-                        {[customer.name, customer.company, customer.email].filter(Boolean).join(" · ") || "Unnamed customer"}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field name="customerName" label="Name">
-                    <Input id={fieldId("customerName")} name="customerName" maxLength={80} defaultValue={fields.customerName} autoComplete="off" className={fieldClass} />
-                  </Field>
-                  <Field name="customerCompany" label="Company (optional)">
-                    <Input id={fieldId("customerCompany")} name="customerCompany" maxLength={80} defaultValue={fields.customerCompany} autoComplete="off" className={fieldClass} />
-                  </Field>
-                  <Field name="customerEmail" label="Email">
-                    <Input id={fieldId("customerEmail")} name="customerEmail" type="email" maxLength={120} defaultValue={fields.customerEmail} autoComplete="off" className={fieldClass} />
-                  </Field>
-                  <Field name="customerPhone" label="Phone (optional)">
-                    <Input id={fieldId("customerPhone")} name="customerPhone" maxLength={30} defaultValue={fields.customerPhone} autoComplete="off" className={fieldClass} />
-                  </Field>
-                </div>
-                <AddressFields address={invoiceAddress(invoice)} />
-              </Part>
-
-              <Part
-                id="items"
-                title="Line items"
-                help={
-                  fromQuote
-                    ? "Copied from the approved quote. To change the pricing, change it on the quote, not here."
-                    : "Leave a price blank if it isn't confirmed yet. To remove a line, clear its description, quantity and price."
-                }
-              >
-                {fromQuote ? (
-                  <ItemTable items={invoice.items} />
-                ) : (
-                  <>
-                    <LineItems
-                      ssOn={isSsConfigured()}
-                      initial={rows.map((item, index) => ({
-                        description: fields[`desc_${index}`] ?? "",
-                        style: fields[`style_${index}`] ?? "",
-                        quantity: fields[`qty_${index}`] ?? "",
-                        price: fields[`price_${index}`] ?? "",
-                        fromEmail: item?.fromEmail ?? false,
-                      }))}
-                    />
-                    <div className="grid gap-4 sm:grid-cols-3">
-                      {[
-                        { name: "setupFee", label: "Setup fee" },
-                        { name: "shipping", label: "Shipping charge" },
-                        { name: "discount", label: "Discount (amount off)" },
-                      ].map(({ name, label }) => (
-                        <Field key={name} name={name} label={label}>
-                          <Input id={fieldId(name)} name={name} inputMode="decimal" maxLength={12} defaultValue={fields[name] ?? ""} autoComplete="off" className={fieldClass} />
-                        </Field>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </Part>
-
-              <Part id="terms" title="Tax and payment terms">
-                {fromQuote ? (
-                  <p className="text-sm text-slate">Sales tax: {TAX_LABELS["in-quote"]}.</p>
-                ) : (
-                  <>
-                    <fieldset id={fieldId("taxTreatment")} className="flex flex-col gap-3 text-sm">
-                      <legend className="mb-2 text-slate">Sales tax</legend>
-                      {(["none", "added"] as const).map((treatment) => (
-                        <label key={treatment} className="flex items-center gap-3">
-                          <input type="radio" name="taxTreatment" value={treatment} defaultChecked={invoice.tax_treatment === treatment} className="size-4 accent-lime" /> {TAX_LABELS[treatment]}
-                        </label>
-                      ))}
-                      <FieldNote name="taxTreatment" />
-                    </fieldset>
-                    <Field name="taxAmount" label="Sales tax amount (only if added)" className="max-w-xs">
-                      <Input id={fieldId("taxAmount")} name="taxAmount" inputMode="decimal" maxLength={12} defaultValue={fields.taxAmount} autoComplete="off" className={fieldClass} />
-                    </Field>
-                  </>
-                )}
-                <Field name="dueDays" label="Payment due" className="max-w-xs">
-                  <select id={fieldId("dueDays")} name="dueDays" defaultValue={fields.dueDays} className={selectClass}>
-                    <option value="">Choose</option>
-                    {DUE_DAY_OPTIONS.map((days) => (
-                      <option key={days} value={days}>
-                        {days === 1 ? "The day after it is finalized" : `${days} days after it is finalized`}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field name="notes" label="Notes (the customer sees these on the invoice)">
-                  <textarea id={fieldId("notes")} name="notes" maxLength={500} defaultValue={fields.notes} className={areaClass} />
-                </Field>
-              </Part>
-
-              <div>
-                <Button type="submit" size="md" variant="outline">
-                  Save draft
-                </Button>
-                <p className="mt-2 text-sm text-slate">Saving sends nothing.</p>
-              </div>
-            </DraftForm>
-          ) : (
-            <section aria-labelledby="details-heading" className={cardClass}>
-              <h2 id="details-heading" className="text-lg font-semibold">
-                What was invoiced
+          <section aria-labelledby="preview-heading" className={`${cardClass} scroll-mt-6`} id="preview">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <h2 id="preview-heading" className="text-lg font-semibold">
+                Preview
               </h2>
-              <div className="mt-4 flex flex-col gap-4">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="text-sm">
-                    <p>
-                      <span className="text-slate">Customer: </span>
-                      {[invoice.customer_name, invoice.customer_company, invoice.customer_email, invoice.customer_phone].filter(Boolean).join(" · ") || "No details"}
-                    </p>
-                    <div className="mt-3 rounded-xl border border-line px-4 py-3">
-                      <p className="text-sm font-semibold text-slate">Billing address</p>
-                      {addressLines(invoiceAddress(invoice)).length ? (
-                        addressLines(invoiceAddress(invoice)).map((line) => (
-                          <p key={line} className="mt-1">
-                            {line}
-                          </p>
-                        ))
-                      ) : (
-                        <p className="mt-1 text-slate">Not on file yet</p>
-                      )}
-                    </div>
-                  </div>
-                  {invoice.customer_id ? (
-                    <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={buttonVariants({ size: "md", variant: "outline" })}>
-                      Edit customer
-                    </Link>
-                  ) : null}
-                </div>
-                <ItemTable items={invoice.items} />
-                <p className="text-sm text-slate">
-                  {invoice.fulfillment === "pickup" ? "Pickup" : "Shipping"}
-                  {invoice.deadline ? ` · needed by: ${/^\d{4}-\d{2}-\d{2}$/.test(invoice.deadline) ? calendarDay(invoice.deadline) : invoice.deadline}` : ""}
-                  {invoice.decoration ? ` · ${invoice.decoration}` : ""}
-                </p>
-                {invoice.notes ? <p className="text-sm whitespace-pre-wrap">{invoice.notes}</p> : null}
+              <SavedState />
+            </div>
+            <dl className="mt-4 flex flex-col gap-2 text-sm">
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate">Subtotal</dt>
+                <dd className="font-semibold">{sum.subtotalCents === null ? "A price is missing" : formatCents(sum.subtotalCents)}</dd>
               </div>
-            </section>
-          )}
-
-          <FilesSection
-            ownerType="invoice"
-            ownerId={invoice.id}
-            files={invoiceFiles}
-            result={filesResult}
-            inherited={[
-              ...(invoice.quote_id ? [{ label: "quote", href: `/admin/quotes/${invoice.quote_id}#files`, files: quoteFiles }] : []),
-              ...(invoice.customer_id ? [{ label: "customer", href: `/admin/customers/${invoice.customer_id}#files`, files: customerFiles }] : []),
-            ]}
-          />
-        </div>
-
-        <div className={`flex min-w-0 flex-col gap-6 ${isDraft ? "xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] xl:overflow-y-auto" : ""}`}>
-          {isDraft ? (
-            <>
-              <section aria-labelledby="preview-heading" className={cardClass}>
-                <LivePreview />
-                <div className="mt-5">
-                  <SaveButton />
+              {sum.discountCents > 0 ? (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-slate">Discount</dt>
+                  <dd className="font-semibold">−{formatCents(sum.discountCents)}</dd>
                 </div>
-                <form action={finalizeInvoiceAction} className="mt-3">
-                  <input type="hidden" name="id" value={invoice.id} />
-                  <FinalizeButton>
-                    Finalizing makes the invoice in Stripe and gives you its payment link. It can&apos;t be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment.
-                    {isStripeTestMode() ? " Stripe is in test mode: no real money moves." : ""}
-                  </FinalizeButton>
-                </form>
-              </section>
-              <section aria-labelledby="checklist-heading" className={cardClass}>
-                <Checklist />
+              ) : null}
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate">Sales tax</dt>
+                <dd className="text-right font-semibold">
+                  {invoice.tax_treatment === null
+                    ? "Not chosen"
+                    : invoice.tax_treatment === "added"
+                      ? formatCents(sum.taxCents)
+                      : invoice.tax_treatment === "none"
+                        ? "None on this invoice"
+                        : "As approved on the quote"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 border-t border-line pt-2 text-base">
+                <dt className="font-semibold">Total</dt>
+                <dd className="font-semibold">
+                  {invoice.total_cents !== null ? formatCents(invoice.total_cents) : sum.totalCents === null ? "Not known yet" : formatCents(sum.totalCents)}
+                </dd>
+              </div>
+            </dl>
+
+            {isDraft ? (
+              <>
+                {open.length > 0 ? (
+                  <div className="mt-5">
+                    <p className="text-sm font-semibold">{blocking.length > 0 ? "Confirm before finalizing" : "Worth a look"}</p>
+                    <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm">
+                      {open.map((problem) => {
+                        const { target } = place(problem);
+                        return (
+                          <li key={problem.text} className={problem.blocking ? "text-notice" : "text-slate"}>
+                            {target ? (
+                              <FieldLink target={target} className="underline underline-offset-4 hover:text-foreground">
+                                {problem.text}
+                              </FieldLink>
+                            ) : (
+                              problem.text
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
                 {invoice.needs_review ? (
-                  <form action={markReviewedAction} className="mt-3 border-t border-line pt-4">
+                  <form action={markReviewedAction} className="mt-5 rounded-xl border border-line p-4">
                     <input type="hidden" name="id" value={invoice.id} />
-                    <label className="flex items-start gap-3 text-sm">
-                      <input id={fieldId("review")} type="checkbox" name="confirm" value="yes" className="mt-0.5 size-4 shrink-0 accent-lime" />
+                    <label className="flex items-start gap-2 text-sm">
+                      <input id="field-review" type="checkbox" name="confirm" value="yes" className="mt-1" />
                       <span>I checked this draft against the {invoice.source === "text" ? "conversation" : "email"}, and the customer has placed this order.</span>
                     </label>
-                    <ReviewButton />
+                    <AfterSaveButton variant="outline" className="mt-3">
+                      Mark reviewed
+                    </AfterSaveButton>
                   </form>
                 ) : null}
-              </section>
-            </>
-          ) : (
-            <section aria-labelledby="preview-heading" className={cardClass}>
-              <h2 id="preview-heading" className="text-lg font-semibold">
-                Total
-              </h2>
-              <TotalsList draft={draft} finalCents={invoice.total_cents} />
-            </section>
-          )}
+                <form action={finalizeInvoiceAction} className="mt-5">
+                  <input type="hidden" name="id" value={invoice.id} />
+                  <AfterSaveButton disabled={!canFinalize(draft) || !stripeOn}>
+                    {originalNumber ? `Finalize revision and void ${originalNumber}` : "Finalize and get payment link"}
+                  </AfterSaveButton>
+                  <p className="mt-2 text-sm text-slate">
+                    {stripeOn
+                      ? "Finalizing makes the invoice in Stripe and gives you its payment link. It can't be edited afterwards. Nothing is emailed until you send it. For a walk-in paying in person, finalize first, then record the payment below."
+                      : "Billing is not switched on for this site yet, so invoices can be drafted but not finalized."}
+                    {stripeOn && isStripeTestMode() ? " Stripe is in test mode: no real money moves." : ""}
+                  </p>
+                </form>
+              </>
+            ) : null}
+          </section>
+          ) : null}
 
           {invoice.status === "open" || invoice.status === "paid" ? (
-            <section aria-labelledby="copy-heading" className={cardClass}>
-              <h2 id="copy-heading" className="text-lg font-semibold">
-                Customer&apos;s copy
-              </h2>
+            <section id="send-sheet" popover="auto" aria-labelledby="copy-heading" className={popoverClass}>
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="copy-heading" className="text-lg font-semibold">
+                  Send invoice
+                </h2>
+                <CloseButton target="send-sheet" />
+              </div>
+              {customerLink ? (
+                <div className="mt-4 flex flex-col gap-2">
+                  <p className="text-sm font-semibold">Customer&apos;s link</p>
+                  <p className="text-sm text-slate">
+                    Opens this invoice with its PDF{invoice.status === "open" ? " and a button to pay" : ""}. Anyone with the link can see it, so send it only to the customer.
+                  </p>
+                  <p className="rounded-lg bg-raised px-3 py-2 text-sm break-all">{customerLink}</p>
+                  <CopyLink url={customerLink} className={`${flyPillClass} h-10 gap-2 self-start text-sm text-lime hover:bg-raised`} />
+                </div>
+              ) : null}
               {invoice.status === "paid" ? (
                 <>
                   <Link href={`/admin/invoices/${invoice.id}/receipt`} className={`${buttonVariants({ size: "md" })} mt-4`}>
@@ -499,7 +666,7 @@ export default async function InvoicePage({
                   rel="noreferrer"
                   className={`${buttonVariants({ size: "md", variant: "outline" })} mt-4`}
                 >
-                  {invoice.status === "paid" ? "Stripe's invoice PDF" : "Print or download PDF"}
+                  Stripe&apos;s invoice PDF
                 </a>
               ) : (
                 <p className="mt-3 text-sm text-slate">Stripe&apos;s PDF of this invoice isn&apos;t available right now. Reload the page in a minute.</p>
@@ -514,7 +681,7 @@ export default async function InvoicePage({
                   Customer&apos;s email
                   <Input name="email" type="email" maxLength={120} defaultValue={invoice.customer_email ?? ""} placeholder="name@example.com" autoComplete="off" className={fieldClass} />
                 </label>
-                <Button type="submit" size="md" variant={invoice.sent_at || invoice.status === "paid" ? "outline" : "default"} className="mt-3">
+                <Button type="submit" size="md" variant={invoice.sent_at ? "outline" : "default"} className="mt-3">
                   {invoice.status === "paid" ? "Email a copy to customer" : invoice.sent_at ? "Email it again" : "Email invoice to customer"}
                 </Button>
                 <p className="mt-2 text-sm text-slate">
@@ -542,79 +709,155 @@ export default async function InvoicePage({
             </section>
           ) : null}
 
-          {!isDraft ? (
-            <section aria-labelledby="stripe-heading" className={cardClass}>
-              <h2 id="stripe-heading" className="text-lg font-semibold">
-                Stripe
-              </h2>
-              <dl className="mt-4 flex flex-col gap-2 text-sm">
-                <div>
-                  <dt className="text-slate">Stripe invoice ID</dt>
-                  <dd className="font-semibold break-all">{invoice.stripe_invoice_id}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate">Status in Stripe</dt>
-                  <dd className="font-semibold">{invoice.stripe_status ?? "Unknown"}</dd>
-                </div>
-                {invoice.stripe_url ? (
-                  <div>
-                    <dt className="text-slate">Payment link</dt>
-                    <dd>
-                      <a href={invoice.stripe_url} rel="noreferrer" className="font-semibold break-all text-lime hover:underline">
-                        {invoice.stripe_url}
-                      </a>
-                    </dd>
+          {sheet ? (
+            <>
+              {/* Room for the bar fixed at the bottom. */}
+              <div className="h-40" aria-hidden />
+              <div data-screen-bar="" className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-charcoal shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:left-60">
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 pb-2">
+                  <div className="flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-[0.6875rem] text-slate uppercase">Total</p>
+                      <p className="text-xl font-semibold tabular-nums">{formatCents(sheet.totalCents)}</p>
+                      {invoice.status === "open" && sheet.paidCents > 0 ? (
+                        <p className="text-sm tabular-nums">
+                          Paid {formatCents(sheet.paidCents)} · <span className="font-semibold text-danger">{formatCents(sheet.balanceCents)} left</span>
+                        </p>
+                      ) : null}
+                      <p className="text-sm text-lime">{sheet.billTo.name}</p>
+                      {invoice.status === "open" || invoice.status === "paid" ? (
+                        <button type="button" popoverTarget="paid-sheet" className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full border border-line-strong px-4 text-sm font-semibold hover:border-lime hover:text-lime">
+                          <Wallet className="size-4" aria-hidden />
+                          {invoice.status === "paid" ? "Payments" : "Payment"}
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[0.6875rem] text-slate uppercase">Status</p>
+                      <span className={`mt-1 inline-flex h-7 items-center rounded-md px-3 text-sm font-semibold ${INVOICE_BADGE_CLASSES[invoice.status]}`}>
+                        {invoice.status === "open" ? (invoice.sent_at ? "Sent" : "Not sent") : INVOICE_STATUS_LABELS[invoice.status]}
+                      </span>
+                    </div>
                   </div>
+                  {invoice.status === "open" || invoice.status === "paid" ? (
+                    <button type="button" popoverTarget="send-sheet" className={`${flyButtonClass} h-11`}>
+                      <Send className="size-5" aria-hidden />
+                      Send invoice
+                    </button>
+                  ) : null}
+                  <div className="grid grid-cols-3 divide-x divide-line text-sm">
+                    {invoice.status === "open" ? (
+                      revisionDraftId ? (
+                        <Link href={`/admin/invoices/${revisionDraftId}`} className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                          <Pencil className="size-4" aria-hidden />
+                          Edit
+                        </Link>
+                      ) : (
+                        <form action={reviseInvoiceAction} className="contents">
+                          <input type="hidden" name="id" value={invoice.id} />
+                          <button type="submit" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                            <Pencil className="size-4" aria-hidden />
+                            Edit
+                          </button>
+                        </form>
+                      )
+                    ) : invoice.status === "paid" ? (
+                      <button type="button" popoverTarget="details-sheet" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                        <Pencil className="size-4" aria-hidden />
+                        Edit
+                      </button>
+                    ) : (
+                      <span className="flex h-10 items-center justify-center gap-1.5 text-slate">Void</span>
+                    )}
+                    {invoice.status === "open" ? (
+                      <button type="button" popoverTarget="paid-sheet" className="flex h-10 items-center justify-center gap-2 hover:bg-raised">
+                        <span className="h-4 w-7 rounded-full bg-line-strong p-0.5" aria-hidden>
+                          <span className="block size-3 rounded-full bg-white" />
+                        </span>
+                        {sheet.paidCents > 0 ? "Part paid" : "Unpaid"}
+                      </button>
+                    ) : (
+                      <span className="flex h-10 items-center justify-center gap-1.5 text-slate">
+                        {invoice.status === "paid" ? <Check className="size-4 text-emerald-700" aria-hidden /> : null}
+                        {INVOICE_STATUS_LABELS[invoice.status]}
+                      </span>
+                    )}
+                    <button type="button" popoverTarget="more-menu" className="flex h-10 items-center justify-center gap-1.5 hover:bg-raised">
+                      <MoreVertical className="size-4" aria-hidden />
+                      More
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="more-menu" popover="auto" className={menuClass}>
+                <a href={`/admin/invoices/${invoice.id}/pdf`} download className={menuItemClass}>
+                  <Download className="size-4" aria-hidden />
+                  Download PDF
+                </a>
+                <a href={`/admin/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer" className={menuItemClass}>
+                  <Printer className="size-4" aria-hidden />
+                  Print
+                </a>
+                {customerLink ? <CopyLink url={customerLink} className={menuItemClass} /> : null}
+                {invoice.quote_id ? (
+                  <Link href={`/admin/quotes/${invoice.quote_id}`} className={menuItemClass}>
+                    Open the quote
+                  </Link>
                 ) : null}
-              </dl>
-              <p className="mt-3 text-sm text-slate">
-                Finalized {invoice.finalized_at ? timestamp(invoice.finalized_at) : ""}.{" "}
-                {invoice.status === "paid"
-                  ? `${invoice.paid_note ? `Paid outside Stripe (${invoice.paid_note}), recorded in Stripe` : "Stripe confirmed payment"} of ${formatCents(invoice.amount_paid_cents ?? 0)}${invoice.paid_at ? ` on ${timestamp(invoice.paid_at)}` : ""}.`
-                  : invoice.status === "void"
-                    ? `Voided${invoice.voided_at ? ` ${timestamp(invoice.voided_at)}` : ""}.`
-                    : invoice.sent_at
-                      ? `Emailed by Stripe on ${timestamp(invoice.sent_at)}.`
-                      : "Not emailed yet."}
-              </p>
+                {invoice.customer_id ? (
+                  <Link href={`/admin/customers/${invoice.customer_id}?invoice=${invoice.id}`} className={menuItemClass}>
+                    Edit customer and billing address
+                  </Link>
+                ) : null}
+                {invoice.status !== "void" ? (
+                  <>
+                    <Link href={`/admin/invoices/${invoice.id}/slip`} className={menuItemClass}>
+                      Order slip
+                    </Link>
+                    <Link href={`/admin/invoices/${invoice.id}/production`} className={menuItemClass}>
+                      Production slip
+                    </Link>
+                  </>
+                ) : null}
+                {invoice.status === "paid" ? (
+                  <Link href={`/admin/invoices/${invoice.id}/receipt`} className={menuItemClass}>
+                    Print receipt
+                  </Link>
+                ) : null}
+                {invoice.stripe_pdf_url ? (
+                  <a href={invoice.stripe_pdf_url} target="_blank" rel="noreferrer" className={menuItemClass}>
+                    Stripe&apos;s invoice PDF
+                  </a>
+                ) : null}
+                {invoice.status === "open" ? (
+                  <button type="button" popoverTarget="void-sheet" className={`${menuItemClass} text-danger`}>
+                    Void invoice
+                  </button>
+                ) : null}
+              </div>
+
+              {invoice.status === "open" || invoice.status === "paid" ? (
+                <PaymentSheet invoice={invoice} totalCents={sheet.totalCents} paidCents={sheet.paidCents} leftCents={sheet.balanceCents} payments={payments} />
+              ) : null}
+
+              {invoice.status === "paid" ? (
+                <section id="details-sheet" popover="auto" aria-labelledby="details-sheet-heading" className={popoverClass}>
+                  <DetailsForm invoice={invoice} heading="details-sheet-heading" />
+                </section>
+              ) : null}
+
               {invoice.status === "open" ? (
                 <>
-                  <p className="mt-2 text-sm text-slate">
-                    This moves to Paid when Stripe says it was paid.{" "}
-                    {isWebhookConfigured() ? "" : "Stripe is asked each time this page or the list is opened, because Stripe's notifications are not set up yet."}
-                  </p>
-                  <form action={recordPaymentAction} className="mt-5 border-t border-line pt-4">
-                    <input type="hidden" name="id" value={invoice.id} />
-                    <p className="text-sm font-semibold">Paid in person?</p>
-                    <p className="mt-1 text-sm text-slate">
-                      For cash, a check, Zelle, or a card run on another machine. Stripe marks it paid outside Stripe and charges nothing.
-                    </p>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      <label className={labelClass}>
-                        How they paid
-                        <select name="method" defaultValue="" className={selectClass}>
-                          <option value="">Choose</option>
-                          {PAID_OUTSIDE_METHODS.map((method) => (
-                            <option key={method} value={method}>
-                              {method}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className={labelClass}>
-                        Note (optional)
-                        <Input name="note" maxLength={120} placeholder="Check number, who took it" autoComplete="off" className={fieldClass} />
-                      </label>
+                  <section id="void-sheet" popover="auto" aria-labelledby="void-sheet-heading" className={popoverClass}>
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 id="void-sheet-heading" className="text-lg font-semibold">
+                        Void invoice
+                      </h2>
+                      <CloseButton target="void-sheet" />
                     </div>
-                    <label className="mt-3 flex items-start gap-2 text-sm">
-                      <input type="checkbox" name="confirm" value="yes" className="mt-1" />
-                      <span>We have the full {formatCents(invoice.total_cents ?? 0)} in hand.</span>
-                    </label>
-                    <Button type="submit" size="md" variant="outline" className="mt-3">
-                      Record payment
-                    </Button>
-                  </form>
-                  <form action={voidInvoiceAction} className="mt-5 border-t border-line pt-4">
+                    <p className="mt-1 text-sm text-slate">Only Stripe cancels a finished invoice, so it is voided there, not deleted.</p>
+                  <form action={voidInvoiceAction} className="mt-4">
                     <input type="hidden" name="id" value={invoice.id} />
                     <label className="flex items-start gap-2 text-sm">
                       <input type="checkbox" name="confirm" value="yes" className="mt-1" />
@@ -624,44 +867,119 @@ export default async function InvoicePage({
                       Void invoice
                     </Button>
                   </form>
+                  </section>
                 </>
               ) : null}
-            </section>
-          ) : (
-            <details className={cardClass}>
-              <summary className="cursor-pointer text-sm font-medium text-slate hover:text-foreground">Delete this draft</summary>
-              <form action={deleteInvoiceAction} className="mt-4">
-                <input type="hidden" name="id" value={invoice.id} />
-                <label className="flex items-start gap-3 text-sm">
-                  <input type="checkbox" name="confirm" value="yes" className="mt-0.5 size-4 shrink-0" />
-                  <span>Delete this unsent draft for good.</span>
-                </label>
-                <Button type="submit" size="md" variant="destructive" className="mt-3">
-                  Delete draft
-                </Button>
-              </form>
-            </details>
-          )}
+            </>
+          ) : null}
+
+          <FilesSection
+            ownerType="invoice"
+            ownerId={invoice.id}
+            files={invoiceFiles}
+            result={filesResult}
+            inherited={[
+              ...(invoice.quote_id ? [{ label: "quote", href: `/admin/quotes/${invoice.quote_id}#files`, files: quoteFiles }] : []),
+              ...(invoice.customer_id ? [{ label: "customer", href: `/admin/customers/${invoice.customer_id}#files`, files: customerFiles }] : []),
+            ]}
+          />
         </div>
-        </>,
-      )}
-    </div>
+      </div>
+      </UnsavedChanges>
     </AdminShell>
   );
 }
 
-/** One part of the draft form, with the id the section links go to. */
-function Part({ id, title, help, children }: { id: string; title: string; help?: string; children: React.ReactNode }) {
+const popoverClass =
+  "fixed inset-x-0 top-auto bottom-0 m-0 mx-auto max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-charcoal p-5 text-foreground shadow-2xl backdrop:bg-black/40 sm:bottom-auto sm:top-[10dvh] sm:rounded-2xl";
+const menuClass =
+  "fixed inset-x-0 top-auto bottom-28 m-0 mx-auto w-[min(22rem,calc(100%-2rem))] rounded-xl bg-charcoal py-1.5 text-foreground shadow-2xl backdrop:bg-black/30";
+const menuItemClass = "flex h-11 w-full items-center gap-3 px-4 text-left text-sm hover:bg-raised";
+
+function CloseButton({ target }: { target: string }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className={`${cardClass} scroll-mt-32 lg:scroll-mt-16`}>
-      <h2 id={`${id}-title`} className="text-lg font-semibold">
-        {title}
-      </h2>
-      {help ? <p className="mt-1 text-sm text-slate">{help}</p> : null}
-      <div className="mt-4 flex flex-col gap-4">{children}</div>
-    </section>
+    <button type="button" popoverTarget={target} popoverTargetAction="hide" className="h-9 rounded-full px-3 text-sm font-semibold text-slate hover:bg-raised">
+      Close
+    </button>
   );
 }
+
+/** Invoice Fly's Invoice Details: number and dates for reference, and the headline and PO number to edit. */
+function DetailsFields({ invoice, heading, note, form }: { invoice: InvoiceRow; heading: string; note: string; form?: string }) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={heading} className="text-lg font-semibold">
+          Invoice details
+        </h2>
+        <CloseButton target="details-sheet" />
+      </div>
+      <dl className="mt-4 flex flex-col divide-y divide-line text-sm">
+        <div className="flex justify-between gap-3 py-2">
+          <dt className="text-slate">Invoice number</dt>
+          <dd className="font-semibold">{invoice.stripe_number ?? invoice.number}</dd>
+        </div>
+        <div className="flex justify-between gap-3 py-2">
+          <dt className="text-slate">Creation date</dt>
+          <dd className="text-lime">{createdDay(invoice.created_at)}</dd>
+        </div>
+      </dl>
+      <div className="mt-3 flex flex-col gap-3">
+        <label className={labelClass}>
+          Custom headline
+          <Input name="headline" form={form} maxLength={120} defaultValue={invoice.headline ?? ""} placeholder="Like the job name or event" autoComplete="off" className={fieldClass} />
+        </label>
+        <label className={labelClass}>
+          PO number
+          <Input name="poNumber" form={form} maxLength={40} defaultValue={invoice.po_number ?? ""} autoComplete="off" className={fieldClass} />
+        </label>
+      </div>
+      <p className="mt-2 text-sm text-slate">{note}</p>
+    </>
+  );
+}
+
+function DetailsForm({ invoice, heading }: { invoice: InvoiceRow; heading: string }) {
+  return (
+    <form action={saveInvoiceDetailsAction}>
+      <input type="hidden" name="id" value={invoice.id} />
+      <DetailsFields
+        invoice={invoice}
+        heading={heading}
+        note="This invoice is paid, so Stripe keeps its items and amounts as they are. The headline and PO number are printed on our copy only and can still change. To correct an amount, refund or charge the difference in Stripe."
+      />
+      <button type="submit" className={`${flyButtonClass} mt-4 h-10`}>
+        Save details
+      </button>
+    </form>
+  );
+}
+
+/** Where the invoice came from, with a link to its quote. */
+function SourceLine({ invoice }: { invoice: InvoiceRow }) {
+  return (
+    <p className="text-sm text-slate">
+      {SOURCE_LABELS[invoice.source]}
+      {invoice.email_kind ? ` · read as: ${EMAIL_KIND_LABELS[invoice.email_kind]}` : ""}
+      {invoice.quote_id ? (
+        <>
+          {" · "}
+          <Link href={`/admin/quotes/${invoice.quote_id}`} className="font-semibold text-lime hover:underline">
+            Open the quote
+          </Link>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+/** The day the invoice was started, as "12/28/2026", in the shop's time zone. */
+function createdDay(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", { month: "2-digit", day: "2-digit", year: "numeric", timeZone: "America/Los_Angeles" }).format(date);
+}
+
 
 function ItemTable({ items }: { items: InvoiceItem[] }) {
   return (
@@ -674,6 +992,9 @@ function ItemTable({ items }: { items: InvoiceItem[] }) {
               {item.kind === "item" ? `${item.quantity} × ` : ""}
               {item.description}
               {item.style ? ` (${item.style})` : ""}
+              {item.size ? <span className="text-slate"> · size {item.size}</span> : null}
+              {item.threadColor ? <span className="text-slate"> · {item.threadColor} thread</span> : null}
+              {item.customerSupplied ? <span className="text-slate"> · customer supplied</span> : null}
               {item.kind === "item" && item.unitCents !== null ? <span className="text-slate"> at {formatCents(item.unitCents)} each</span> : null}
             </span>
             <span className="font-semibold">{line === null ? "Not set" : `${item.kind === "discount" ? "−" : ""}${formatCents(line)}`}</span>
@@ -704,5 +1025,105 @@ function EarlierQuotes({ quotes }: { quotes: Awaited<ReturnType<typeof listAppro
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * The Payment sheet under the total: what was paid and what is left, each payment staff recorded, and a
+ * form to record another, the whole balance or a deposit. Stripe records it; nothing is charged.
+ */
+function PaymentSheet({
+  invoice,
+  totalCents,
+  paidCents,
+  leftCents,
+  payments,
+}: {
+  invoice: InvoiceRow;
+  totalCents: number;
+  paidCents: number;
+  leftCents: number;
+  payments: Array<{ id: string; created_at: string; amount_cents: number; method: string; note: string | null }>;
+}) {
+  return (
+    <section id="paid-sheet" popover="auto" aria-labelledby="paid-sheet-heading" className={popoverClass}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="paid-sheet-heading" className="text-lg font-semibold">
+          Payment
+        </h2>
+        <CloseButton target="paid-sheet" />
+      </div>
+      <dl className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-raised/60 p-3 text-center text-sm">
+        <div>
+          <dt className="text-slate">Total</dt>
+          <dd className="font-semibold tabular-nums">{formatCents(totalCents)}</dd>
+        </div>
+        <div>
+          <dt className="text-slate">Paid</dt>
+          <dd className="font-semibold tabular-nums">{formatCents(paidCents)}</dd>
+        </div>
+        <div>
+          <dt className="text-slate">Left to pay</dt>
+          <dd className={`font-semibold tabular-nums ${leftCents > 0 ? "text-danger" : ""}`}>{formatCents(leftCents)}</dd>
+        </div>
+      </dl>
+      {payments.length > 0 ? (
+        <ul aria-label="Payments recorded" className="mt-3 flex flex-col divide-y divide-line text-sm">
+          {payments.map((payment) => (
+            <li key={payment.id} className="flex items-baseline justify-between gap-3 py-2">
+              <span className="min-w-0">
+                <span className="font-semibold">{payment.method}</span>
+                {payment.note ? <span className="text-slate"> · {payment.note}</span> : null}
+                <span className="block text-xs text-slate">{timestamp(payment.created_at)}</span>
+              </span>
+              <span className="font-semibold tabular-nums">{formatCents(payment.amount_cents)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {invoice.status === "open" && leftCents > 0 ? (
+        <form action={recordPaymentAction} className="mt-4 flex flex-col gap-3 border-t border-line pt-4">
+          <input type="hidden" name="id" value={invoice.id} />
+          {/* Made once per showing of the form, so a second click records the payment once. */}
+          <input type="hidden" name="paymentKey" value={randomUUID()} />
+          <p className="text-sm font-semibold">Record a payment</p>
+          <label className={labelClass}>
+            Amount paid
+            <Input name="amount" inputMode="decimal" required defaultValue={(leftCents / 100).toFixed(2)} autoComplete="off" className={`${fieldClass} tabular-nums`} />
+            <span className="text-xs">The whole {formatCents(leftCents)} left, or less for a deposit.</span>
+          </label>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm text-slate">How they paid</legend>
+            <div className="flex flex-wrap gap-2">
+              {PAYMENT_METHODS.map((method) => (
+                <label
+                  key={method}
+                  className="cursor-pointer rounded-full border border-line-strong px-3.5 py-1.5 text-sm font-semibold has-[:checked]:border-lime has-[:checked]:bg-lime/15 has-[:checked]:text-lime has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-lime"
+                >
+                  <input type="radio" name="method" value={method} required className="sr-only" />
+                  {method}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className={labelClass}>
+            Note (optional)
+            <Input name="note" maxLength={120} placeholder="Zelle confirmation, check number, who took it" autoComplete="off" className={fieldClass} />
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+            <span>We have this money.</span>
+          </label>
+          <Button type="submit" size="md" className="self-start">
+            Record payment
+          </Button>
+          <p className="text-xs text-slate">
+            Stripe records it as paid outside Stripe and charges nothing. A deposit lowers what the customer&apos;s link asks for; the invoice turns Paid when nothing is left.
+          </p>
+        </form>
+      ) : invoice.status === "paid" ? (
+        <p className="mt-3 text-sm text-slate">Paid in full{invoice.paid_note ? `: ${invoice.paid_note}` : ""}.</p>
+      ) : null}
+    </section>
   );
 }

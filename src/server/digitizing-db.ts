@@ -6,7 +6,9 @@ import type { PoolClient } from "pg";
 
 import { autoTitle, digitizerCanSee, mayDo, missingToSend, versionedName, type OrderAction, type OrderStatus } from "@/domain/digitizing";
 import { readDst } from "@/domain/dst";
-import type { FileKind } from "@/domain/files";
+import { checkOrderFile, checkOrderFileName, checkUploadTotals, MAX_FILES_PER_UPLOAD, type UploadPurpose } from "@/domain/artwork-files";
+import { designName, extensionOf, SIZE_BOUNDS, STITCH_BOUNDS, type LibrarySort, type LibraryView } from "@/domain/design-library";
+import { LIBRARY_OWNER_ID, partCount, partSize, safeFileName, type FileKind, type FileProblem } from "@/domain/files";
 import { jobRef } from "@/domain/production";
 import { isOfficeRole } from "@/domain/staff";
 
@@ -116,6 +118,7 @@ export interface OrderFile {
   version: number | null;
   file_name: string;
   kind: FileKind;
+  content_type: string;
   size: number;
   created_at: Date;
 }
@@ -148,7 +151,7 @@ export async function getOrder(id: string): Promise<{ order: DigitizerOrder; off
   if (row === null) return null;
   const database = await pool();
   const [files, events] = await Promise.all([
-    database.query<OrderFile>("SELECT id::text, version, file_name, kind, size, created_at FROM digitizing_files WHERE order_id = $1 ORDER BY version NULLS FIRST, created_at, file_name", [id]),
+    database.query<OrderFile>("SELECT id::text, version, file_name, kind, content_type, size, created_at FROM digitizing_files WHERE order_id = $1 ORDER BY version NULLS FIRST, created_at, file_name", [id]),
     database.query<OrderEvent>("SELECT id::text, created_at, kind, version, author_name, body FROM digitizing_events WHERE order_id = $1 ORDER BY id", [id]),
   ]);
   return { order: forDigitizer(row), office: isOfficeRole(user.role) ? forOffice(row) : null, files: files.rows, events: events.rows };
@@ -309,12 +312,17 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise
  * Locks the order, checks the person may do this to it now, then does it. The lock means two people pressing
  * buttons at once are handled one after the other, each against what the order really is by then.
  */
-async function change(user: CurrentUser, id: string, action: OrderAction, work: (client: PoolClient, order: OrderRow) => Promise<OrderResult>): Promise<{ result: OrderResult; order: OrderRow | null }> {
+async function change<R extends string = OrderResult>(
+  user: CurrentUser,
+  id: string,
+  action: OrderAction,
+  work: (client: PoolClient, order: OrderRow) => Promise<R>,
+): Promise<{ result: R | "not-found" | "not-allowed"; order: OrderRow | null }> {
   return transaction(async (client) => {
     await client.query("SELECT 1 FROM digitizing_orders WHERE id = $1 FOR UPDATE", [id]);
     const order = (await client.query<OrderRow>(`${ORDER_SELECT} WHERE d.id = $1`, [id])).rows[0];
-    if (!order || !canSee(user, order)) return { result: "not-found", order: null };
-    if (!mayDo(user.role, action, order.status)) return { result: "not-allowed", order };
+    if (!order || !canSee(user, order)) return { result: "not-found" as const, order: null };
+    if (!mayDo(user.role, action, order.status)) return { result: "not-allowed" as const, order };
     return { result: await work(client, order), order };
   });
 }
@@ -463,6 +471,138 @@ export async function submitVersion(id: string, files: NewFile[], note: string |
   return emailOffice(id, "submitted", note);
 }
 
+// ---------------------------------------------------------------------------
+// Files sent in parts
+// ---------------------------------------------------------------------------
+
+/*
+ * Vercel refuses a request over about 4.5 MB, so the page sends each file in parts: start it, send its
+ * parts, then finish all the files of one upload together. Finishing is what adds them, all or none, under
+ * the same checks as any change to the order. Each step checks who is asking and that the order is theirs.
+ */
+
+/** Why an upload in parts was refused. FileProblem names the file in `fileName`. */
+export type UploadResult = OrderResult | FileProblem | "gone" | "incomplete" | "none" | "too-many" | "too-big";
+
+const actionFor = (purpose: UploadPurpose): OrderAction => (purpose === "design" ? "submit" : "edit");
+const starter = (user: CurrentUser) => user.staffId ?? "owner";
+
+/** Starts one file of an upload. Its name, size and the order are checked before any of it is sent. */
+export async function startOrderUpload(id: string, purpose: UploadPurpose, name: string, size: number): Promise<{ uploadId: string } | { result: UploadResult }> {
+  const user = await requireDigitizing();
+  const order = await openOrder(user, id);
+  if (order === null) return { result: "not-found" };
+  if (!mayDo(user.role, actionFor(purpose), order.status)) return { result: "not-allowed" };
+  const checked = checkOrderFileName(name, size, purpose);
+  if (typeof checked === "string") return { result: checked };
+  const database = await pool();
+  await database.query("DELETE FROM digitizing_uploads WHERE created_at < now() - interval '1 day'");
+  const uploadId = randomUUID();
+  await database.query("INSERT INTO digitizing_uploads (id, order_id, purpose, started_by, file_name, size) VALUES ($1, $2, $3, $4, $5, $6)", [uploadId, id, purpose, starter(user), checked.fileName, size]);
+  return { uploadId };
+}
+
+/** Keeps one part of a file. Sending the same part again replaces it, so a retry is safe. */
+export async function saveOrderUploadPart(id: string, uploadId: string, part: number, bytes: Uint8Array): Promise<"saved" | "wrong-size" | UploadResult> {
+  const user = await requireDigitizing();
+  if ((await openOrder(user, id)) === null) return "not-found";
+  const database = await pool();
+  const upload = (await database.query<{ size: number }>("SELECT size FROM digitizing_uploads WHERE id = $1 AND order_id = $2 AND started_by = $3", [uploadId, id, starter(user)])).rows[0];
+  if (!upload) return "gone";
+  if (part >= partCount(upload.size) || bytes.byteLength !== partSize(upload.size, part)) return "wrong-size";
+  await database.query("INSERT INTO digitizing_upload_parts (upload_id, part, bytes) VALUES ($1, $2, $3) ON CONFLICT (upload_id, part) DO UPDATE SET bytes = EXCLUDED.bytes", [uploadId, part, Buffer.from(bytes)]);
+  return "saved";
+}
+
+interface UploadRow {
+  id: string;
+  purpose: UploadPurpose;
+  started_by: string;
+  file_name: string;
+  size: number;
+  parts: number;
+  received: number;
+  head: Buffer | null;
+}
+
+/**
+ * Adds every file of one upload: artwork, or one new version of the design. The files take their uploads'
+ * ids, so finishing again after a lost answer adds nothing twice. A refused upload is cleared, so nothing
+ * of it is kept.
+ */
+export async function finishOrderUpload(id: string, purpose: UploadPurpose, uploadIds: string[], note: string | null): Promise<{ result: UploadResult; fileName?: string }> {
+  const user = await requireDigitizing();
+  const ids = [...new Set(uploadIds)];
+  if (ids.length === 0) return { result: "none" };
+  if (ids.length > MAX_FILES_PER_UPLOAD) return { result: "too-many" };
+  let fileName: string | undefined;
+  let added = false;
+  const { result } = await change<UploadResult>(user, id, actionFor(purpose), async (client, order) => {
+    const uploads = (
+      await client.query<UploadRow>(
+        `SELECT u.id::text, u.purpose, u.started_by, u.file_name, u.size, count(p.part)::int AS parts, coalesce(sum(length(p.bytes)), 0)::int AS received,
+           (SELECT substring(bytes FROM 1 FOR 16) FROM digitizing_upload_parts WHERE upload_id = u.id AND part = 0) AS head
+         FROM digitizing_uploads u LEFT JOIN digitizing_upload_parts p ON p.upload_id = u.id
+         WHERE u.id = ANY($1::uuid[]) AND u.order_id = $2 GROUP BY u.id ORDER BY array_position($1::uuid[], u.id)`,
+        [ids, id],
+      )
+    ).rows;
+    if (uploads.length === 0) {
+      const done = await client.query("SELECT 1 FROM digitizing_files WHERE id = ANY($1::uuid[]) AND order_id = $2", [ids, id]);
+      return done.rowCount === ids.length ? "ok" : "gone";
+    }
+    if (uploads.length !== ids.length || uploads.some((upload) => upload.purpose !== purpose || upload.started_by !== starter(user))) return "gone";
+    /** Refuses the whole upload and clears it, so nothing of it is kept. */
+    const refuseAll = async <P extends UploadResult>(problem: P, name?: string): Promise<P> => {
+      fileName = name;
+      await client.query("DELETE FROM digitizing_uploads WHERE id = ANY($1::uuid[])", [ids]);
+      return problem;
+    };
+    const totals = checkUploadTotals(uploads.map((upload) => upload.size));
+    if (totals !== null) return refuseAll(totals);
+    // Kept, so the page could send the missing part again.
+    const missing = uploads.find((upload) => upload.head === null || upload.parts !== partCount(upload.size) || upload.received !== upload.size);
+    if (missing) {
+      fileName = missing.file_name;
+      return "incomplete";
+    }
+    const checked = [];
+    for (const upload of uploads) {
+      const file = checkOrderFile(upload.file_name, new Uint8Array(upload.head ?? []), upload.size, purpose);
+      if (typeof file === "string") return refuseAll(file, upload.file_name);
+      checked.push({ upload, file });
+    }
+    const whole = async (uploadId: string) =>
+      (await client.query<{ bytes: Buffer }>("SELECT string_agg(bytes, ''::bytea ORDER BY part) AS bytes FROM digitizing_upload_parts WHERE upload_id = $1", [uploadId])).rows[0]?.bytes ?? Buffer.alloc(0);
+    let version: number | null = null;
+    if (purpose === "design") {
+      const designs = checked.filter(({ file }) => file.fileName.toLowerCase().endsWith(".dst"));
+      if (designs.length === 0) return refuseAll("no-dst");
+      for (const { upload } of designs) if (readDst(new Uint8Array(await whole(upload.id))) === null) return refuseAll("no-dst", upload.file_name);
+      version = (order.version ?? 0) + 1;
+    }
+    for (const { upload, file } of checked) {
+      await client.query(
+        `INSERT INTO digitizing_files (id, order_id, version, file_name, kind, content_type, size, bytes)
+         SELECT u.id, u.order_id, $2, $3, $4, $5, u.size, (SELECT string_agg(p.bytes, ''::bytea ORDER BY p.part) FROM digitizing_upload_parts p WHERE p.upload_id = u.id)
+         FROM digitizing_uploads u WHERE u.id = $1`,
+        [upload.id, version, file.fileName, file.kind, file.contentType],
+      );
+    }
+    await client.query("DELETE FROM digitizing_uploads WHERE id = ANY($1::uuid[])", [ids]);
+    if (version === null) {
+      await touch(client, id);
+    } else {
+      await setStatus(client, id, "review");
+      await record(client, id, user, "submitted", version, note);
+    }
+    added = true;
+    return "ok";
+  });
+  if (!added || purpose !== "design" || isOfficeRole(user.role)) return { result, fileName };
+  return { result: await emailOffice(id, "submitted", note) };
+}
+
 /** A message on the order. The other side is emailed. */
 export async function addOrderNote(id: string, body: string): Promise<OrderResult> {
   const user = await requireDigitizing();
@@ -581,7 +721,7 @@ export interface LibraryDesign {
   addedAt: Date;
   customer: string;
   /** The page the file is kept on. */
-  ownerType: "quote" | "customer" | "invoice";
+  ownerType: "quote" | "customer" | "invoice" | "library";
   ownerId: string;
   isDst: boolean;
   /** Null for a file only its own software can read (EMB, PES…), or a damaged DST. */
@@ -593,7 +733,7 @@ interface LibraryRow {
   file_name: string;
   created_at: Date;
   customer: string | null;
-  owner_type: "quote" | "customer" | "invoice";
+  owner_type: "quote" | "customer" | "invoice" | "library";
   owner_id: string;
   known: boolean;
   stitches: number | null;
@@ -633,7 +773,7 @@ async function withFacts(rows: LibraryRow[]): Promise<LibraryDesign[]> {
     id: row.id,
     fileName: row.file_name,
     addedAt: row.created_at,
-    customer: row.customer ?? "No customer name",
+    customer: row.customer ?? (row.owner_type === "library" ? "No customer" : "No customer name"),
     ownerType: row.owner_type,
     ownerId: row.owner_id,
     isDst: row.file_name.toLowerCase().endsWith(".dst"),
@@ -641,15 +781,177 @@ async function withFacts(rows: LibraryRow[]): Promise<LibraryDesign[]> {
   }));
 }
 
-/** Every embroidery file in Same Day OS, newest first, by file name or customer. */
-export async function searchLibrary(words: string, page: number): Promise<{ designs: LibraryDesign[]; more: boolean }> {
-  await requireAdmin();
-  const result = await (await pool()).query<LibraryRow>(
-    `${LIBRARY_SELECT} AND concat_ws(' ', a.file_name, c.name, c.company, c.email, q.customer_name, q.company_name, q.customer_email) ILIKE $1
-      ORDER BY a.created_at DESC, a.id LIMIT $2 OFFSET $3`,
-    [likeWords(words), LIBRARY_PAGE + 1, page * LIBRARY_PAGE],
+/**
+ * One design in the library: the embroidery files with the same name kept on the same customer, quote,
+ * invoice or library, such as an EMB and its DST. A DST that can be read gives the drawing and the facts.
+ */
+export interface LibraryItem {
+  /** The design's first file: its DST when it has one. Any of its files' ids opens the same design. */
+  id: string;
+  name: string;
+  customer: string;
+  ownerType: "quote" | "customer" | "invoice" | "library";
+  ownerId: string;
+  addedAt: Date;
+  files: Array<{ id: string; fileName: string; isDst: boolean; size: number; addedAt: string }>;
+  /** The DST the drawing comes from, or null when no DST here can be read. */
+  drawingId: string | null;
+  facts: { stitches: number; colors: number; widthMm: number; heightMm: number } | null;
+}
+
+interface ItemRow {
+  lead_id: string;
+  lead_name: string;
+  owner_type: LibraryItem["ownerType"];
+  owner_id: string;
+  added_at: Date;
+  customer: string | null;
+  files: LibraryItem["files"];
+  drawing_id: string | null;
+  stitches: number | null;
+  colors: number | null;
+  width_mm: number | null;
+  height_mm: number | null;
+}
+
+const STEM_SQL = String.raw`lower(btrim(regexp_replace(a.file_name, '\.[^.]*$', '')))`;
+
+/**
+ * The designs, as one row each. `having` filters the groups ($1 is always the search words); `order` sorts them.
+ * Files are grouped by owner and by name without extension, the way an EMB sits next to its DST.
+ */
+const ITEMS_SQL = (having: string, order: string, tail = "") => `
+  WITH f AS (
+    SELECT a.id, a.file_name, a.created_at, a.size, a.owner_type, a.owner_id, ${STEM_SQL} AS stem,
+      lower(a.file_name) LIKE '%.dst' AS is_dst, d.stitches, d.colors, d.width_mm, d.height_mm,
+      nullif(concat_ws(' · ', nullif(coalesce(c.company, q.company_name), ''), nullif(coalesce(c.name, q.customer_name), '')), '') AS customer,
+      concat_ws(' ', a.file_name, c.name, c.company, c.email, q.customer_name, q.company_name, q.customer_email) AS haystack
+    FROM attachments a
+    LEFT JOIN quotes q ON a.owner_type = 'quote' AND q.id = a.owner_id
+    LEFT JOIN invoices i ON a.owner_type = 'invoice' AND i.id = a.owner_id
+    LEFT JOIN customers c ON c.id = CASE WHEN a.owner_type = 'customer' THEN a.owner_id ELSE i.customer_id END
+    LEFT JOIN design_facts d ON d.attachment_id = a.id
+    WHERE a.kind = 'embroidery'
+  ), g AS (
+    SELECT owner_type, owner_id, stem, max(created_at) AS added_at, max(customer) AS customer,
+      (array_agg(id ORDER BY is_dst DESC, (stitches IS NOT NULL) DESC, created_at DESC, id))[1] AS lead_id,
+      (array_agg(id ORDER BY created_at DESC, id) FILTER (WHERE is_dst AND stitches IS NOT NULL))[1] AS drawing_id,
+      json_agg(json_build_object('id', id::text, 'fileName', file_name, 'isDst', is_dst, 'size', size, 'addedAt', created_at) ORDER BY is_dst DESC, created_at, file_name) AS files,
+      bool_or(haystack ILIKE $1) AS hit
+    FROM f GROUP BY owner_type, owner_id, stem
+  )
+  SELECT g.lead_id::text, l.file_name AS lead_name, g.owner_type, g.owner_id::text, g.added_at, g.customer, g.files, g.drawing_id::text,
+    d.stitches, d.colors, d.width_mm, d.height_mm
+  FROM g JOIN f l ON l.id = g.lead_id LEFT JOIN f d ON d.id = g.drawing_id
+  WHERE ${having}
+  ORDER BY ${order}, g.lead_id ${tail}`;
+
+const SORT_SQL: Record<LibrarySort, string> = {
+  newest: "g.added_at DESC",
+  "most-stitches": "d.stitches DESC NULLS LAST",
+  "fewest-stitches": "d.stitches ASC NULLS LAST",
+  largest: "d.width_mm DESC NULLS LAST",
+  smallest: "d.width_mm ASC NULLS LAST",
+  "a-z": "lower(btrim(l.file_name)) ASC",
+  "z-a": "lower(btrim(l.file_name)) DESC",
+};
+
+const toItem = (row: ItemRow): LibraryItem => ({
+  id: row.lead_id,
+  name: designName(row.lead_name),
+  customer: row.customer ?? (row.owner_type === "library" ? "No customer" : "No customer name"),
+  ownerType: row.owner_type,
+  ownerId: row.owner_id,
+  addedAt: row.added_at,
+  files: row.files,
+  drawingId: row.drawing_id,
+  facts: row.stitches !== null && row.colors !== null && row.width_mm !== null && row.height_mm !== null ? { stitches: row.stitches, colors: row.colors, widthMm: row.width_mm, heightMm: row.height_mm } : null,
+});
+
+/** Reads the DSTs nobody has read yet, so stitch counts and sizes can be sorted and filtered on. A few hundred at a time. */
+async function readNewDsts(): Promise<void> {
+  const database = await pool();
+  const unread = await database.query<{ id: string; bytes: Buffer }>(
+    `SELECT a.id::text, a.bytes FROM attachments a LEFT JOIN design_facts f ON f.attachment_id = a.id
+      WHERE a.kind = 'embroidery' AND lower(a.file_name) LIKE '%.dst' AND f.attachment_id IS NULL ORDER BY a.created_at DESC LIMIT 300`,
   );
-  return { designs: await withFacts(result.rows.slice(0, LIBRARY_PAGE)), more: result.rows.length > LIBRARY_PAGE };
+  for (const row of unread.rows) {
+    const design = readDst(row.bytes);
+    await database.query(
+      `INSERT INTO design_facts (attachment_id, stitches, colors, width_mm, height_mm) VALUES ($1, $2::int, $3::int, $4::float8, $5::float8) ON CONFLICT (attachment_id) DO NOTHING`,
+      [row.id, design?.stitches ?? null, design?.colors ?? null, design?.widthMm ?? null, design?.heightMm ?? null],
+    );
+  }
+}
+
+/** The library's designs by file name or customer, sorted and filtered as asked, a page at a time. */
+export async function searchLibrary(words: string, view: LibraryView, page: number): Promise<{ designs: LibraryItem[]; more: boolean }> {
+  await requireAdmin();
+  await readNewDsts();
+  const params: unknown[] = [likeWords(words)];
+  const having = ["g.hit"];
+  const bound = (column: string, [from, below]: [number | null, number | null], fromOp: string, belowOp: string) => {
+    if (from !== null) having.push(`${column} ${fromOp} $${params.push(from)}`);
+    if (below !== null) having.push(`${column} ${belowOp} $${params.push(below)}`);
+  };
+  bound("d.stitches", STITCH_BOUNDS[view.stitches], ">=", "<");
+  bound("d.width_mm", SIZE_BOUNDS[view.size], ">", "<=");
+  const limit = params.push(LIBRARY_PAGE + 1);
+  const offset = params.push(page * LIBRARY_PAGE);
+  const result = await (await pool()).query<ItemRow>(ITEMS_SQL(having.join(" AND "), SORT_SQL[view.sort], `LIMIT $${limit} OFFSET $${offset}`), params);
+  return { designs: result.rows.slice(0, LIBRARY_PAGE).map(toItem), more: result.rows.length > LIBRARY_PAGE };
+}
+
+/** The design one of its files belongs to, or null when that file isn't an embroidery file here. */
+export async function getLibraryItem(attachmentId: string): Promise<LibraryItem | null> {
+  await requireAdmin();
+  await readNewDsts();
+  const database = await pool();
+  const key = (
+    await database.query<{ owner_type: string; owner_id: string; stem: string }>(
+      `SELECT a.owner_type, a.owner_id::text, ${STEM_SQL} AS stem FROM attachments a WHERE a.id = $1 AND a.kind = 'embroidery'`,
+      [attachmentId],
+    )
+  ).rows[0];
+  if (!key) return null;
+  const result = await database.query<ItemRow>(ITEMS_SQL("g.owner_type = $2 AND g.owner_id = $3::uuid AND g.stem = $4", "g.added_at"), ["%", key.owner_type, key.owner_id, key.stem]);
+  return result.rows[0] ? toItem(result.rows[0]) : null;
+}
+
+/** Renames every file of a design, keeping each one's extension. Returns false when there is no such design. */
+export async function renameDesign(attachmentId: string, name: string): Promise<boolean> {
+  const item = await getLibraryItem(attachmentId);
+  const clean = designName(safeFileName(name));
+  if (item === null || clean === "" || clean === "file") return false;
+  const database = await pool();
+  for (const file of item.files) await database.query("UPDATE attachments SET file_name = $2 WHERE id = $1", [file.id, `${clean}${extensionOf(file.fileName)}`]);
+  return true;
+}
+
+/**
+ * Moves a design to another customer, or to the library alone (customerId null). Only a design kept on a
+ * customer or in the library moves: one on a quote or an invoice belongs to that job.
+ */
+export async function moveDesign(attachmentId: string, customerId: string | null): Promise<"ok" | "not-found" | "on-a-job"> {
+  const item = await getLibraryItem(attachmentId);
+  if (item === null) return "not-found";
+  if (item.ownerType !== "customer" && item.ownerType !== "library") return "on-a-job";
+  const database = await pool();
+  if (customerId !== null && (await database.query("SELECT 1 FROM customers WHERE id = $1", [customerId])).rowCount === 0) return "not-found";
+  await database.query("UPDATE attachments SET owner_type = $2, owner_id = $3 WHERE id = ANY($1::uuid[])", [
+    item.files.map((file) => file.id),
+    customerId === null ? "library" : "customer",
+    customerId ?? LIBRARY_OWNER_ID,
+  ]);
+  return "ok";
+}
+
+/** Removes one file of a design. Returns the design's next file to show, or null when none is left. */
+export async function removeDesignFile(attachmentId: string): Promise<{ removed: boolean; next: string | null }> {
+  const item = await getLibraryItem(attachmentId);
+  if (item === null) return { removed: false, next: null };
+  await (await pool()).query("DELETE FROM attachments WHERE id = $1", [attachmentId]);
+  return { removed: true, next: item.files.find((file) => file.id !== attachmentId)?.id ?? null };
 }
 
 /** DSTs already here for the same customer: same email, or the same company name. */

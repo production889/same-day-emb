@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ListedInvoice } from "@/server/list-search";
 
-import { isFiltered, neededBy, paymentDue, readInvoiceQuery, readLimit, standing } from "./invoice-list";
+import { paymentDue, readLimit, standing } from "./standing";
 
 vi.mock("server-only", () => ({}));
 
@@ -33,13 +33,7 @@ function invoice(overrides: Partial<ListedInvoice> = {}): ListedInvoice {
   } as ListedInvoice;
 }
 
-describe("readInvoiceQuery", () => {
-  it("falls back to the default view for anything it doesn't know", () => {
-    expect(readInvoiceQuery({})).toEqual({ q: "", status: "all", date: "any", sort: "action" });
-    expect(readInvoiceQuery({ q: " ortiz ", status: "nope", date: "late", sort: "value" })).toEqual({ q: "ortiz", status: "all", date: "late", sort: "value" });
-    expect(isFiltered(readInvoiceQuery({ status: "paid" }))).toBe(false);
-    expect(isFiltered(readInvoiceQuery({ date: "late" }))).toBe(true);
-  });
+describe("readLimit", () => {
   it("shows one page unless more is asked for, up to ten pages", () => {
     expect([readLimit(undefined, 200), readLimit("400", 200), readLimit("5", 200), readLimit("x", 200), readLimit("999999", 200)]).toEqual([200, 400, 200, 200, 2000]);
   });
@@ -71,11 +65,5 @@ describe("standing", () => {
   it("leaves paid and void invoices alone", () => {
     expect(standing(invoice({ status: "paid", paid_at: "2025-12-19T20:00:00Z" }), TODAY)).toMatchObject({ when: "Paid Dec 19, 2025", step: "Nothing to do", needsStaff: false });
     expect(standing(invoice({ status: "void", voided_at: "2026-12-04T20:00:00Z" }), TODAY)).toMatchObject({ when: "Voided Dec 4", needsStaff: false });
-  });
-});
-
-describe("neededBy", () => {
-  it("keeps the customer's own words", () => {
-    expect([neededBy("2026-12-24"), neededBy("next Friday"), neededBy(null)]).toEqual(["Thu, Dec 24", "next Friday", "Not given"]);
   });
 });

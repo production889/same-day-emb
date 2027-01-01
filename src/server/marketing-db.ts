@@ -72,7 +72,7 @@ export async function assignableNames(): Promise<string[]> {
   await requireMarketing();
   const rows = (
     await (await pool()).query<{ name: string }>(
-      `SELECT name FROM staff WHERE active AND role IN ('front-office', 'production', 'marketing')
+      `SELECT name FROM staff WHERE active AND role IN ('integrator', 'front-office', 'production', 'marketing')
        UNION SELECT assigned_to FROM marketing_videos WHERE assigned_to IS NOT NULL ORDER BY name`,
     )
   ).rows;

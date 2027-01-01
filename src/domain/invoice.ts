@@ -37,6 +37,27 @@ export interface InvoiceItem {
   priceSource: "staff" | "quote" | null;
   /** True for a line read from a customer's email, which must have its style confirmed by staff. */
   fromEmail: boolean;
+  /** The garment size or sizes, as staff typed them. Older lines have none. */
+  size?: string | null;
+  /** The thread color for the decoration, as staff typed it. Older lines have none. */
+  threadColor?: string | null;
+  /** True when the customer brings the item and the shop only decorates it. */
+  customerSupplied?: boolean;
+  /** The shirt (garment) color, picked from SHIRT_COLORS. Older lines have none. */
+  shirtColor?: string | null;
+}
+
+/** The basic shirt colors staff pick from while preparing an invoice. */
+export const SHIRT_COLORS = ["White", "Black", "Gray", "Red", "Blue", "Navy", "Yellow", "Green", "Orange", "Purple"] as const;
+export type ShirtColor = (typeof SHIRT_COLORS)[number];
+
+export function isShirtColor(value: unknown): value is ShirtColor {
+  return typeof value === "string" && (SHIRT_COLORS as readonly string[]).includes(value);
+}
+
+/** The number of pieces in the whole order: the quantities of the item lines (not setup, shipping or discount). */
+export function totalPieces(items: readonly Pick<InvoiceItem, "kind" | "quantity">[]): number {
+  return items.reduce((sum, item) => (item.kind === "item" ? sum + item.quantity : sum), 0);
 }
 
 export const TAX_TREATMENTS = ["none", "added", "in-quote"] as const;
@@ -44,11 +65,60 @@ export type TaxTreatment = (typeof TAX_TREATMENTS)[number];
 
 export const TAX_LABELS: Record<TaxTreatment, string> = {
   none: "No sales tax on this invoice",
-  added: "Sales tax added as its own line",
+  added: "Sales tax added",
   "in-quote": "As approved on the quote (any tax is inside the quote's other charges)",
 };
 
 export const DUE_DAY_OPTIONS = [1, 7, 14, 30] as const;
+
+/** Due date used when staff don't pick one: the day after the invoice is finalized. */
+export const DEFAULT_DUE_DAYS = 1;
+
+/**
+ * Payment terms: whether the customer is to pay the whole invoice up front or a deposit first. A label for
+ * staff and the customer; it does not change the amount, and it never marks anything paid.
+ */
+export const PAYMENT_TERMS = ["full", "deposit"] as const;
+export type PaymentTerms = (typeof PAYMENT_TERMS)[number];
+
+export const PAYMENT_TERMS_LABELS: Record<PaymentTerms, string> = {
+  full: "Pay in full",
+  deposit: "Deposit first",
+};
+
+/** How a payment recorded by staff came in. The site never takes these payments itself; Stripe records them. */
+export const PAYMENT_METHODS = ["Cash", "Zelle", "Tap to pay", "Clover", "Check", "Other"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/** The words for how an invoice was paid, for the receipt: "Cash: receipt 12" for one payment, each with its amount for several. */
+export function paidNote(payments: Array<{ amountCents: number; method: string; note: string | null }>): string {
+  const one = (payment: { method: string; note: string | null }) => [payment.method, payment.note].filter(Boolean).join(": ");
+  const [only] = payments;
+  if (payments.length === 1 && only) return one(only).slice(0, 160);
+  return payments
+    .map((payment) => `${one(payment)} ${formatCents(payment.amountCents)}`)
+    .join("; ")
+    .slice(0, 160);
+}
+
+/** How the work is decorated. Stored in the invoice's decoration field. */
+export const DECORATION_TYPES = ["DTF", "Embroidery"] as const;
+
+/**
+ * Sales tax on the goods and the setup fee, less any discount, at the given rate. Shipping is not
+ * taxed. Whole-number arithmetic, so a half cent rounds up, the same as on quotes.
+ * Null when a price is missing.
+ */
+export function salesTaxCents(items: InvoiceItem[], rate: number): number | null {
+  let taxable = 0;
+  for (const item of items) {
+    if (item.kind === "shipping") continue;
+    const line = lineCents(item);
+    if (line === null) return null;
+    taxable += item.kind === "discount" ? -line : line;
+  }
+  return Math.round((Math.max(0, taxable) * Math.round(rate * 100_000)) / 100_000);
+}
 
 export interface InvoiceDraft {
   status: InvoiceStatus;
@@ -60,6 +130,8 @@ export interface InvoiceDraft {
   taxTreatment: TaxTreatment | null;
   taxCents: number | null;
   dueDays: number | null;
+  /** Paid in full or a deposit. Null on drafts saved before this was asked. */
+  paymentTerms?: PaymentTerms | null;
   /** The customer's own words for when they need it. Shown to staff; never turned into a promise. */
   deadline: string | null;
   /** True until a person has checked an email draft against the email. */
@@ -93,7 +165,7 @@ export function totals(draft: Pick<InvoiceDraft, "items" | "taxTreatment" | "tax
 }
 
 /** What on the draft a problem is about, so the page can link to it. */
-export type ProblemField = "customerName" | "customerEmail" | "items" | "quantity" | "price" | "style" | "fulfillment" | "deadline" | "tax" | "taxAmount" | "dueDays" | "review";
+export type ProblemField = "customerName" | "customerEmail" | "items" | "quantity" | "price" | "style" | "fulfillment" | "deadline" | "tax" | "dueDays" | "paymentTerms" | "review";
 
 export interface Problem {
   /** Blocking problems stop finalization. Notes are for staff to read. */
@@ -125,8 +197,9 @@ export function problems(draft: InvoiceDraft): Problem[] {
   }
   if (draft.fulfillment === null) block("fulfillment", "Choose pickup or shipping.");
   if (draft.taxTreatment === null) block("tax", "Choose how sales tax is handled on this invoice.");
-  if (draft.taxTreatment === "added" && (draft.taxCents === null || draft.taxCents <= 0)) block("taxAmount", "Enter the sales tax amount, or choose no sales tax.");
+  if (draft.taxTreatment === "added" && (draft.taxCents === null || draft.taxCents <= 0)) block("tax", "Sales tax is worked out once every price is in. Save again, or untick sales tax.");
   if (draft.dueDays === null) block("dueDays", "Choose when payment is due.");
+  if (draft.paymentTerms === null) block("paymentTerms", "Choose the payment terms: pay in full or deposit first.");
   if (draft.needsReview) {
     block(
       "review",
@@ -141,7 +214,7 @@ export function problems(draft: InvoiceDraft): Problem[] {
   if (sum.totalCents !== null && sum.totalCents <= 0) block("items", "The total must be above zero.");
   if (draft.source === "text") {
     for (const [index, item] of draft.items.entries()) {
-      if (item.kind === "item" && !item.style) note("style", `No style was given for ${itemName(item)}. Add it if we are supplying the garment.`, index);
+      if (item.kind === "item" && !item.style && !item.customerSupplied) note("style", `No style was given for ${itemName(item)}. Add it if we are supplying the garment.`, index);
     }
     if (!draft.deadline) note("deadline", "The conversation gave no deadline. Confirm one with the customer if it matters.");
   }
@@ -167,7 +240,8 @@ export function formatCents(cents: number): string {
 
 /** The text of one line on the Stripe invoice. */
 export function stripeLineDescription(item: InvoiceItem): string {
-  const name = item.style ? `${item.description} (${item.style})` : item.description;
+  const details = [item.style, item.shirtColor ? `color ${item.shirtColor}` : null, item.size ? `size ${item.size}` : null, item.threadColor ? `${item.threadColor} thread` : null, item.customerSupplied ? "customer supplied" : null].filter(Boolean);
+  const name = details.length > 0 ? `${item.description} (${details.join(", ")})` : item.description;
   if (item.kind !== "item" || item.unitCents === null) return name.slice(0, 250);
   return `${item.quantity} × ${name} at ${formatCents(item.unitCents)} each`.slice(0, 250);
 }

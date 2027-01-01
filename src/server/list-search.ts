@@ -1,17 +1,17 @@
 import "server-only";
 
 import { BUSINESS_TIME_ZONE } from "@/config/pricing";
-import type { InvoiceItem, InvoiceStatus } from "@/domain/invoice";
+import type { InvoiceItem } from "@/domain/invoice";
 
 import { pool } from "./db";
 import { CUSTOMER_COLUMNS, INVOICE_SELECT, type CustomerRow, type InvoiceRow } from "./invoice-db";
 
 /**
- * Search, filters and sorting for the Invoices and Customers lists. Read only. This runs in the database,
- * so an old invoice or customer is found however many newer ones there are.
+ * Search, filters and sorting for the Customers list. Read only. This runs in the database, so an old
+ * customer is found however many newer ones there are. Invoices deleted from the Invoices list don't count.
  */
 
-/** Rows per page of either list. "Show more" asks for one more page. */
+/** Rows per page. "Show more" asks for one more page. */
 export const LIST_PAGE = 200;
 
 /** Collects query values and hands back their $n places. */
@@ -33,16 +33,7 @@ function matches(q: string, text: string, phone: string, add: (value: unknown) =
 // Pieces of SQL over "invoices i". Nothing typed by a person goes in these; typed values are always $n.
 /** Payment is due this many days after the day it was finalized, on the shop's calendar. */
 const PAYMENT_DUE = `((i.finalized_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date + i.due_days)`;
-/** The needed-by date when it is a real date. The customer's own words ("next Friday") have none. */
-const NEEDED_BY = `(CASE WHEN i.deadline ~ '^\\d{4}-\\d{2}-\\d{2}$' THEN i.deadline COLLATE "C" END)`;
 const LINK_TEXTED = `i.id IN (SELECT invoice_id FROM sms_messages WHERE invoice_id IS NOT NULL AND direction = 'out' AND kind IN ('invoice-link', 'payment-reminder') AND status IS DISTINCT FROM 'failed')`;
-const ORDERED_ITEMS = `(SELECT string_agg(concat_ws(' ', item->>'quantity', item->>'description', item->>'style'), ' ') FROM jsonb_array_elements(i.items) AS item WHERE item->>'kind' = 'item')`;
-/** As totals() in domain/invoice.ts: nothing while a price is missing. */
-const TOTAL = `coalesce(i.total_cents, (
-  SELECT CASE WHEN bool_or(item->>'unitCents' IS NULL AND item->>'kind' <> 'discount') THEN NULL
-              ELSE sum((CASE WHEN item->>'kind' = 'discount' THEN -1 ELSE 1 END) * coalesce((item->>'unitCents')::numeric, 0) * (item->>'quantity')::numeric)
-                   + CASE WHEN i.tax_treatment = 'added' THEN coalesce(i.tax_cents, 0) ELSE 0 END END
-    FROM jsonb_array_elements(i.items) AS item))`;
 /** 0 payment late, 1 draft to finish, 2 finalized but not sent, 3 waiting for payment, 4 paid, 5 void. Up to 2 needs staff. */
 const priority = (today: string) => `(CASE
   WHEN i.status = 'draft' THEN 1
@@ -52,82 +43,13 @@ const priority = (today: string) => `(CASE
   WHEN i.status = 'paid' THEN 4
   ELSE 5 END)`;
 
-function addDays(day: string, days: number): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-}
-
-// ---------------------------------------------------------------------------
-// Invoices
-// ---------------------------------------------------------------------------
-
-export interface InvoiceSearch {
-  q: string;
-  status: InvoiceStatus | "all";
-  date: "any" | "late" | "week" | "overdue" | "month";
-  sort: "action" | "needed" | "newest" | "value";
-  /** How many rows to return at most. */
-  limit: number;
-  /** YYYY-MM-DD, the shop's day. */
-  today: string;
-}
-
 /** An invoice as the lists show it. */
 export interface ListedInvoice extends InvoiceRow {
   /** Its link was texted to the customer, so it has been sent even if it was never emailed. */
   link_texted: boolean;
 }
 
-export interface InvoiceResults {
-  invoices: ListedInvoice[];
-  /** How many match, which can be more than are returned. */
-  total: number;
-  /** How many of those wait on staff. */
-  needStaff: number;
-  /** Every invoice by status, whatever the search. */
-  counts: Record<InvoiceStatus, number>;
-}
-
 const listed = INVOICE_SELECT.replace("SELECT", `SELECT ${LINK_TEXTED} AS link_texted,`);
-
-export async function searchInvoices(search: InvoiceSearch): Promise<InvoiceResults> {
-  const database = await pool();
-  const { values, add } = placeholders();
-  const today = `${add(search.today)}::text`;
-  // "#1045" is one invoice; "1045" could also be part of a phone number.
-  const number = /^#(\d{1,15})$/.exec(search.q)?.[1];
-  const where = [
-    number ? `i.number = ${add(number)}::bigint` : matches(search.q, `concat_ws(' ', i.number, c.name, c.company, c.email, c.phone, i.decoration, ${ORDERED_ITEMS})`, "c.phone", add),
-    search.status === "all" ? "true" : `i.status = ${add(search.status)}`,
-  ];
-  if (search.date === "late") where.push(`i.status = 'open' AND ${PAYMENT_DUE} < ${today}::date`);
-  if (search.date === "week") where.push(`i.status <> 'void' AND ${NEEDED_BY} BETWEEN ${today} AND ${add(addDays(search.today, 7))}`);
-  if (search.date === "overdue") where.push(`i.status IN ('draft', 'open') AND ${NEEDED_BY} < ${today}`);
-  if (search.date === "month") where.push(`date_trunc('month', i.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}') = date_trunc('month', ${today}::date)`);
-  const matching = where.join(" AND ");
-  const neededFirst = `CASE WHEN i.status IN ('draft', 'open') THEN ${NEEDED_BY} END ASC NULLS LAST, i.updated_at DESC`;
-  const order = {
-    action: `${priority(today)}, ${neededFirst}`,
-    needed: neededFirst,
-    newest: "i.created_at DESC, i.number DESC",
-    value: `${TOTAL} DESC NULLS LAST, i.updated_at DESC`,
-  }[search.sort];
-
-  const [rows, summary, counts] = await Promise.all([
-    database.query<ListedInvoice>(`${listed} WHERE ${today}::date IS NOT NULL AND ${matching} ORDER BY ${order} LIMIT ${Math.floor(search.limit)}`, values),
-    database.query<{ total: number; need_staff: number }>(
-      `SELECT count(*)::int AS total, count(*) FILTER (WHERE ${priority(today)} <= 2)::int AS need_staff FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id WHERE ${matching}`,
-      values,
-    ),
-    database.query<{ status: InvoiceStatus; total: number }>("SELECT status, count(*)::int AS total FROM invoices GROUP BY status"),
-  ]);
-  const byStatus: Record<InvoiceStatus, number> = { draft: 0, open: 0, paid: 0, void: 0 };
-  for (const row of counts.rows) byStatus[row.status] = row.total;
-  return { invoices: rows.rows, total: summary.rows[0]?.total ?? 0, needStaff: summary.rows[0]?.need_staff ?? 0, counts: byStatus };
-}
-
-// ---------------------------------------------------------------------------
-// Customers
-// ---------------------------------------------------------------------------
 
 export const CUSTOMER_VIEWS = ["all", "unpaid", "draft", "missing"] as const;
 export type CustomerView = (typeof CUSTOMER_VIEWS)[number];
@@ -165,7 +87,7 @@ export async function searchCustomers(search: CustomerSearch): Promise<CustomerR
   const today = `${add(search.today)}::text`;
   const lastDay = `(l.created_at AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date`;
   const from = `
-    WITH inv AS (SELECT i.id, i.customer_id, i.status, i.items, i.created_at, ${priority(today)} AS priority FROM invoices i WHERE i.customer_id IS NOT NULL AND i.status <> 'void'),
+    WITH inv AS (SELECT i.id, i.customer_id, i.status, i.items, i.created_at, ${priority(today)} AS priority FROM invoices i WHERE i.customer_id IS NOT NULL AND i.status <> 'void' AND i.deleted_at IS NULL),
          l AS (SELECT DISTINCT ON (customer_id) customer_id, created_at, items FROM inv ORDER BY customer_id, created_at DESC),
          w AS (SELECT DISTINCT ON (customer_id) customer_id, id, priority FROM inv WHERE status IN ('draft', 'open') ORDER BY customer_id, priority, created_at DESC),
          f AS (SELECT customer_id, bool_or(status = 'open') AS unpaid, bool_or(status = 'draft') AS draft FROM inv GROUP BY customer_id)`;
@@ -190,7 +112,7 @@ export async function searchCustomers(search: CustomerSearch): Promise<CustomerR
     database.query<{ total: number }>(`${from} SELECT count(*)::int AS total FROM ${joins} WHERE ${where.join(" AND ")}`, values),
     database.query<Record<CustomerView, number>>(
       `SELECT ${CUSTOMER_VIEWS.map((view) => `count(*) FILTER (WHERE ${VIEW_SQL[view]})::int AS "${view}"`).join(", ")}
-         FROM customers c LEFT JOIN (SELECT customer_id, bool_or(status = 'open') AS unpaid, bool_or(status = 'draft') AS draft FROM invoices WHERE customer_id IS NOT NULL GROUP BY customer_id) f ON f.customer_id = c.id`,
+         FROM customers c LEFT JOIN (SELECT customer_id, bool_or(status = 'open') AS unpaid, bool_or(status = 'draft') AS draft FROM invoices WHERE customer_id IS NOT NULL AND deleted_at IS NULL GROUP BY customer_id) f ON f.customer_id = c.id`,
     ),
   ]);
   const workIds = rows.rows.flatMap((row) => (row.work_id === null ? [] : [row.work_id]));

@@ -1,16 +1,20 @@
 // Functional checks for staff logins: setting a password from the private link, and what each role can
 // reach. Called by invoicing.mjs, signed in as the owner, with that run's customers, quotes and invoices.
 import { runDigitizingChecks } from "./digitizing.mjs";
+import { runInventoryChecks } from "./inventory.mjs";
 import { runMarketingChecks } from "./marketing.mjs";
 import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
+import { runTeamMessageChecks, runTeamMessageRoleChecks } from "./team-messages.mjs";
 import { runTextInvoiceChecks } from "./text-invoice.mjs";
 
 export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
-  await database.query("DELETE FROM staff; DELETE FROM text_notes");
+  await database.query("DELETE FROM staff; DELETE FROM text_notes; DELETE FROM team_messages; DELETE FROM team_members; DELETE FROM team_threads WHERE kind <> 'shop'");
   const as = (cookie) => ({
     get: (path) => fetch(`${origin}${path}`, { headers: { cookie }, redirect: "manual" }),
     post: (path, body) => fetch(`${origin}${path}`, { method: "POST", headers: { cookie, origin }, body, redirect: "manual" }),
+    // Any method and headers, for the steps of an upload in parts.
+    send: (method, path, body, headers = {}) => fetch(`${origin}${path}`, { method, headers: { cookie, origin, ...headers }, body, redirect: "manual" }),
   });
   const cookieFrom = (response) => (response.headers.getSetCookie?.() ?? []).map((value) => value.split(";")[0]).join("; ");
   const visitor = as("");
@@ -52,7 +56,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   const quote = await one("SELECT id FROM quotes ORDER BY created_at LIMIT 1");
   const invoice = await one("SELECT id, customer_id FROM invoices WHERE customer_id IS NOT NULL LIMIT 1");
   const media = await one("SELECT id FROM sms_media LIMIT 1");
-  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/pricing", "/admin/spend", "/admin/review", "/admin/staff"];
+  const pages = ["/admin", "/admin?status=paid", `/admin/quotes/${quote.id}`, "/admin/invoices", ...["", "/production", "/receipt", "/remind", "/slip"].map((part) => `/admin/invoices/${invoice.id}${part}`), "/admin/customers", "/admin/customers/import", `/admin/customers/${invoice.customer_id}`, "/admin/texts", "/admin/texts?new=1", "/admin/texts?phone=%2B16265550155", "/admin/blanks", "/admin/inventory", "/admin/pricing", "/admin/spend", "/admin/review", "/admin/staff"];
   const opened = [];
   for (const path of pages) {
     const response = await jenny.get(path);
@@ -95,10 +99,13 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   check("a text records who wrote it, and only staff see that", mariaSent.headers.get("location")?.includes("text=sent") && signed?.sent_by === "Maria" && standIns.texts.at(-1).body === "Maria here, your hats are ready." && (await page("/admin/texts?phone=%2B16265550155")).replace(/<!-- -->/g, "").includes("New text · Maria"));
 
   await runTaggingChecks({ visitor, jenny, maria, check, page, post, formOn, one, database, standIns });
+  await runTeamMessageChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
+  await runInventoryChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
   await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
+  await runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {

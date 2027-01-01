@@ -1,20 +1,21 @@
 import Link from "next/link";
-import { BadgeDollarSign, Factory, FileText, Inbox, LayoutDashboard, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
+import { BadgeDollarSign, Boxes, Compass, Factory, FileText, Inbox, LayoutDashboard, MessageCircle, MessageSquare, MessagesSquare, Menu, PenTool, Receipt, Shirt, Tags, UserCog, Users, Video } from "lucide-react";
 
-import { LogoMark } from "@/components/brand/logo";
+import { LogoBadge } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
-import { ROLE_LABELS, landingFor } from "@/domain/staff";
+import { ROLE_LABELS, isLeadershipRole, landingFor } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
 import { countDigitizing } from "@/server/digitizing-db";
 import { countQuotesByStatus } from "@/server/db";
 import { countUnansweredTexts } from "@/server/sms-db";
+import { listThreads } from "@/server/team-messages";
 import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { signOutAction } from "./actions";
 import { MobileMenu } from "./mobile-menu";
 
 /** Which sidebar item a page belongs to. */
-export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "invoices" | "customers" | "texts" | "blanks" | "pricing" | "spend" | "staff" | "review";
+export type AdminSection = "today" | "floor" | "digitizing" | "marketing" | "quotes" | "inbox" | "messages" | "invoices" | "customers" | "texts" | "blanks" | "inventory" | "pricing" | "spend" | "staff" | "review" | "eos";
 
 interface NavItem {
   section: AdminSection;
@@ -34,15 +35,21 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     return [{ section: "digitizing", href: "/admin/digitizing", label: "Digitizing", icon: PenTool, count: await countDigitizing(user), countLabel: "to do" }];
   }
   if (user.role === "marketing") return [MARKETING];
-  const waiting = (await taggedConversations(personKey(user))).length;
+  const [waiting, unreadThreads] = await Promise.all([
+    taggedConversations(personKey(user)).then((rows) => rows.length),
+    listThreads(personKey(user)).then((rows) => rows.filter((row) => row.unread > 0).length),
+  ]);
+  const messages: NavItem = { section: "messages", href: "/admin/messages", label: "Messages", icon: MessageCircle, count: unreadThreads, countLabel: "with new messages" };
   if (user.role === "production") {
     return [
       { section: "inbox", href: "/admin/inbox", label: "For you", icon: Inbox, count: waiting, countLabel: "conversations waiting" },
+      messages,
       { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
     ];
   }
   const [counts, unanswered, digitizing] = await Promise.all([countQuotesByStatus(), countUnansweredTexts(), countDigitizing(user)]);
   const items: NavItem[] = [
+    ...(isLeadershipRole(user.role) ? [{ section: "eos", href: "/admin/eos", label: "The Big Picture", icon: Compass, count: null } satisfies NavItem] : []),
     { section: "today", href: "/admin/today", label: "Today", icon: LayoutDashboard, count: null },
     { section: "quotes", href: "/admin", label: "Quotes", icon: FileText, count: counts["awaiting-approval"], countLabel: "awaiting approval" },
     { section: "floor", href: "/admin/floor", label: "Production floor", icon: Factory, count: null },
@@ -51,7 +58,9 @@ async function navItems(user: CurrentUser): Promise<NavItem[]> {
     { section: "invoices", href: "/admin/invoices", label: "Invoices", icon: Receipt, count: null },
     { section: "customers", href: "/admin/customers", label: "Customers", icon: Users, count: null },
     { section: "texts", href: "/admin/texts", label: "Texts", icon: MessageSquare, count: unanswered, countLabel: "waiting for a reply" },
+    messages,
     { section: "blanks", href: "/admin/blanks", label: "Blanks", icon: Shirt, count: null },
+    { section: "inventory", href: "/admin/inventory", label: "Inventory", icon: Boxes, count: null },
     { section: "pricing", href: "/admin/pricing", label: "Pricing", icon: Tags, count: null },
   ];
   if (user.role === "owner") {
@@ -128,7 +137,7 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
       <aside className="hidden border-r border-line bg-charcoal/60 print:hidden lg:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-3 py-6">
           <Link href={user === null ? "/admin/sign-in" : landingFor(user.role)} className="flex items-center gap-2.5 rounded-md px-3">
-            <LogoMark className="h-6" />
+            <LogoBadge />
             <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
             <span className="sr-only">back office home</span>
           </Link>
@@ -145,7 +154,7 @@ export async function AdminShell({ active, children }: { active: AdminSection; c
           summary={
             <>
               <span className="flex items-center gap-2.5">
-                <LogoMark className="h-6" />
+                <LogoBadge />
                 <span className="text-sm font-semibold tracking-wide">Same Day EMB</span>
               </span>
               <span className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-medium">

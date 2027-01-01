@@ -37,6 +37,13 @@ export const dynamic = "force-dynamic";
 /** Turning the AI back on can start a mockup, which is drawn after the page answers. */
 export const maxDuration = 300;
 
+type ReadFilter = "all" | "unread" | "read";
+const READ_FILTERS: Array<{ value: ReadFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "unread", label: "Unread" },
+  { value: "read", label: "Read" },
+];
+
 const cardClass = "rounded-xl border border-line bg-charcoal p-5 md:p-6";
 /** On phones, the customer details, AI controls, tags and notes come after the messages and reply box. */
 const DETAILS = "max-lg:order-2";
@@ -48,15 +55,16 @@ async function customerName(phone: string): Promise<string | null> {
 }
 
 /** Every text with customers on the shop's number, one conversation per number. */
-export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string; link?: string; profile?: string; note?: string; q?: string }> }) {
+export default async function TextsPage({ searchParams }: { searchParams: Promise<{ phone?: string; text?: string; ai?: string; new?: string; link?: string; profile?: string; note?: string; q?: string; show?: string }> }) {
   const user = await requireAdmin();
   const me = personKey(user);
-  const { phone: requested, text, ai, new: startNew, link, profile, note, q = "" } = await searchParams;
+  const { phone: requested, text, ai, new: startNew, link, profile, note, q = "", show: requestedShow } = await searchParams;
+  const show: ReadFilter = requestedShow === "unread" || requestedShow === "read" ? requestedShow : "all";
   const query = String(q).trim().slice(0, 80);
   const search = readTextSearch(query);
-  /** Opening or closing a chat keeps the search. */
-  const listPath = (number?: string) => {
-    const params = new URLSearchParams({ ...(number ? { phone: number } : {}), ...(search ? { q: query } : {}) });
+  /** Opening or closing a chat keeps the search and the read filter. */
+  const listPath = (number?: string, filter: ReadFilter = show) => {
+    const params = new URLSearchParams({ ...(number ? { phone: number } : {}), ...(search ? { q: query } : {}), ...(filter !== "all" ? { show: filter } : {}) });
     return params.size > 0 ? `/admin/texts?${params}` : "/admin/texts";
   };
   const composing = startNew !== undefined && isTwilioConfigured();
@@ -69,7 +77,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     await markTagSeen(phone, me);
     await copyMissingPictures(phone);
   }
-  const [threads, messages, context, contacts, owner, customers, notes, tags, people, taggedNames, optedOut] = await Promise.all([
+  const [allThreads, messages, context, contacts, owner, customers, notes, tags, people, taggedNames, optedOut] = await Promise.all([
     search ? searchThreads(search) : listThreads().then((rows): FoundThread[] => rows.map((row) => ({ ...row, match: null }))),
     phone ? listMessages(phone) : Promise.resolve([]),
     phone ? contextForPhone(phone) : Promise.resolve(null),
@@ -82,6 +90,9 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     openTagNames(),
     phone ? isOptedOut(phone) : Promise.resolve(false),
   ]);
+  // The open chat was just marked read; it stays in the list so it doesn't vanish while staff read it.
+  const threads = show === "all" ? allThreads : allThreads.filter((thread) => thread.phone === phone || (show === "unread" ? thread.unread > 0 : thread.unread === 0));
+  const unreadCount = allThreads.filter((thread) => thread.unread > 0).length;
   const others = people.filter((person) => person.key !== me);
   const customer = owner?.customer ?? null;
   const customerEmail = customer?.email ?? context?.quoteEmail ?? null;
@@ -145,7 +156,20 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
               </Link>
             ) : null}
           </div>
-          <ThreadSearch query={query} phone={phone} />
+          <ThreadSearch query={query} phone={phone} show={show} />
+          <nav aria-label="Show conversations" className="mt-3 inline-flex rounded-lg border border-line bg-raised/60 p-1 text-sm font-semibold">
+            {READ_FILTERS.map(({ value, label }) => (
+              <Link
+                key={value}
+                href={listPath(phone ?? undefined, value)}
+                aria-current={show === value ? "page" : undefined}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 ${show === value ? "bg-lime text-ink" : "text-slate hover:text-foreground"}`}
+              >
+                {label}
+                {value === "unread" && unreadCount > 0 ? <span className={show === value ? "" : "text-lime"}>{unreadCount}</span> : null}
+              </Link>
+            ))}
+          </nav>
           <p role="status" className={search ? "mt-3 text-sm text-slate" : "sr-only"}>
             {!search
               ? ""
@@ -156,7 +180,15 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
                   : `${threads.length} ${threads.length === 1 ? "conversation" : "conversations"} found`}
           </p>
           {threads.length === 0 ? (
-            search ? null : <p className="mt-3 text-sm text-slate">No texts yet. Customer texts to the shop number show here.{isTwilioConfigured() ? " You can also start one with New text." : ""}</p>
+            search ? null : (
+              <p className="mt-3 text-sm text-slate">
+                {show === "unread"
+                  ? "No unread texts."
+                  : show === "read"
+                    ? "No read conversations."
+                    : `No texts yet. Customer texts to the shop number show here.${isTwilioConfigured() ? " You can also start one with New text." : ""}`}
+              </p>
+            )
           ) : search ? (
             <ul className="mt-3 flex flex-col divide-y divide-line">
               {threads.map((thread) => (

@@ -1,20 +1,26 @@
 import "server-only";
 
-import { canFinalize, formatCents, totals } from "@/domain/invoice";
+import { canFinalize, formatCents, paidNote, totals } from "@/domain/invoice";
 
 import { getQuote, markQuotePaidByOwner } from "./db";
 import { isCustomerEmailConfigured, sendCustomerPaidInvoiceEmail } from "./notify";
-import { siteUrl } from "./site-url";
+import { customerInvoiceUrl, siteUrl } from "./site-url";
 import { alertOwnerByText, hi, textCustomer, type TextResult } from "./texting";
 import {
   applyStripeStatus,
   claimFinalize,
+  deleteDraftInvoice,
   getInvoice,
+  hideInvoice,
+  invoiceLinkToken,
   markInvoiceOpen,
   markInvoiceSent,
+  moveCustomerLink,
   saveStripeLinks,
   updateCustomer,
   setPaidNote,
+  addInvoicePayment,
+  listInvoicePayments,
   releaseFinalize,
   setStripeCustomer,
   setStripeDraft,
@@ -32,6 +38,7 @@ import {
   finalizeStripeInvoice,
   getStripeInvoice,
   payStripeInvoiceOutOfBand,
+  recordStripePartPayment,
   sendStripeInvoice,
   StripeInvoiceError,
   updateStripeCustomer,
@@ -49,7 +56,17 @@ import {
 
 const logFailure = (what: string, error: unknown) => console.error(`${what}:`, error instanceof Error ? error.message : "unknown error");
 
-export type FinalizeResult = "ok" | "not-ready" | "busy" | "stripe-off" | "billing-off" | "stripe-failed" | "total-mismatch" | "quote-not-approved";
+export type FinalizeResult =
+  | "ok"
+  | "not-ready"
+  | "busy"
+  | "stripe-off"
+  | "billing-off"
+  | "stripe-failed"
+  | "total-mismatch"
+  | "quote-not-approved"
+  | "original-paid"
+  | "original-not-void";
 
 /**
  * The owner's switch for billing. Until INVOICING_ENABLED is "true", staff can draft invoices but
@@ -77,6 +94,17 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
   const expected = totals(toDraft(invoice)).totalCents;
   if (expected === null || invoice.customer_id === null) return "not-ready";
   if (!(await claimFinalize(id))) return "busy";
+
+  if (invoice.revises_id !== null) {
+    // A revision replaces a finalized invoice, whose lines Stripe can't change. The original is voided
+    // first, so the customer can never have two payable invoices for the same order. Stripe refuses to
+    // void a paid invoice, so a customer who paid the original meanwhile stops the revision here.
+    const ready = await voidOriginal(invoice.revises_id);
+    if (ready !== "ok") {
+      await releaseFinalize(id).catch(() => {});
+      return ready;
+    }
+  }
 
   try {
     let stripeCustomerId = invoice.stripe_customer_id;
@@ -154,10 +182,41 @@ export async function finalizeInvoice(id: string): Promise<FinalizeResult> {
       status: finalized.status,
       totalCents: finalized.totalCents,
     });
+    // The link the customer already has now opens the revised invoice.
+    if (invoice.revises_id !== null) await moveCustomerLink(invoice.revises_id, id).catch((error) => logFailure("could not move the customer's link", error));
     return "ok";
   } catch (error) {
     logFailure("invoice finalize failed", error);
     await releaseFinalize(id).catch(() => {});
+    return "stripe-failed";
+  }
+}
+
+/**
+ * Makes sure the invoice a revision replaces is void in Stripe, voiding it if it is still open. Safe to
+ * repeat: a retry after a failed finalize finds it already void and carries on.
+ */
+async function voidOriginal(originalId: string): Promise<"ok" | "original-paid" | "original-not-void" | "stripe-failed"> {
+  const found = await getInvoice(originalId);
+  if (found === null || found.stripe_invoice_id === null) return "original-not-void";
+  try {
+    // Ask Stripe first: a payment made a minute ago must stop the revision.
+    await refreshFromStripe(found.stripe_invoice_id);
+    let original = (await getInvoice(originalId)) ?? found;
+    if (original.status === "paid") return "original-paid";
+    if (original.status === "open") {
+      try {
+        await voidStripeInvoice(found.stripe_invoice_id);
+      } catch (error) {
+        logFailure("could not void the invoice being revised", error);
+      }
+      await refreshFromStripe(found.stripe_invoice_id);
+      original = (await getInvoice(originalId)) ?? original;
+    }
+    if (original.status === "paid") return "original-paid";
+    return original.status === "void" ? "ok" : "original-not-void";
+  } catch (error) {
+    logFailure("could not check the invoice being revised", error);
     return "stripe-failed";
   }
 }
@@ -241,29 +300,84 @@ export async function voidInvoice(id: string): Promise<"ok" | "not-open" | "stri
   return (await getInvoice(id))?.status === "void" ? "ok" : "stripe-failed";
 }
 
-export const PAID_OUTSIDE_METHODS = ["Cash", "Card in the shop", "Zelle", "Check", "Other"] as const;
+export type RemoveResult = "deleted" | "hidden" | "voided-and-hidden" | "not-found" | "stripe-failed";
 
 /**
- * Records a payment the customer made outside Stripe, such as cash at the counter. Stripe is told the
- * invoice was paid outside Stripe (no charge is made), and the invoice turns Paid only once Stripe
- * says so, the same as any other payment.
+ * The trash can on the Invoices list. A draft is deleted for good (with any unused Stripe draft). A
+ * finalized invoice can't be deleted in Stripe, so it is hidden and kept: an unpaid one is voided in
+ * Stripe first, so the customer can't pay it; a paid or void one is only hidden, and its payment stays
+ * recorded in Stripe and here. Hidden invoices can be restored from their own page.
  */
-export async function recordPaymentOutsideStripe(id: string, method: string, note: string): Promise<"ok" | "not-open" | "stripe-failed"> {
-  const invoice = await getInvoice(id);
-  if (invoice === null || invoice.status !== "open" || invoice.stripe_invoice_id === null) return "not-open";
-  try {
-    await payStripeInvoiceOutOfBand(invoice.stripe_invoice_id);
-  } catch (error) {
-    logFailure("recording a payment outside Stripe failed", error);
+export async function removeInvoice(id: string): Promise<RemoveResult> {
+  let invoice = await getInvoice(id);
+  if (invoice === null || invoice.deleted_at !== null) return "not-found";
+  if (invoice.status === "draft") {
+    if (invoice.stripe_invoice_id !== null) await deleteStripeDraft(invoice.stripe_invoice_id).catch(() => {});
+    return (await deleteDraftInvoice(id)) ? "deleted" : "not-found";
   }
+  let voided = false;
+  if (invoice.status === "open") {
+    // Stripe may know of a payment we haven't heard about yet; voidInvoice only voids if it is still open.
+    if (invoice.stripe_invoice_id !== null) await refreshFromStripe(invoice.stripe_invoice_id).catch(() => {});
+    invoice = (await getInvoice(id)) ?? invoice;
+    if (invoice.status === "open") {
+      if ((await voidInvoice(id)) !== "ok") return "stripe-failed";
+      voided = true;
+    }
+  }
+  if (!(await hideInvoice(id))) return "not-found";
+  return voided ? "voided-and-hidden" : "hidden";
+}
+
+export type RecordPaymentResult = "ok" | "paid-in-full" | "not-open" | "amount" | "stripe-failed";
+
+/**
+ * Records a payment the customer made outside Stripe: cash at the counter, Zelle, tap to pay. It can be
+ * the whole balance or part of it (a deposit). Stripe is told, and charges nothing: the whole balance as
+ * paid outside Stripe, a part as a payment attached to the invoice. The invoice turns Paid only when
+ * Stripe says so. `key` is made when the form is shown, so a second click records nothing more.
+ */
+export async function recordPayment(
+  id: string,
+  payment: { key: string; amountCents: number; method: string; note: string | null },
+): Promise<RecordPaymentResult> {
+  const first = await getInvoice(id);
+  if (first === null || first.stripe_invoice_id === null) return "not-open";
+  const stripeId = first.stripe_invoice_id;
+  if ((await listInvoicePayments(id)).some((kept) => kept.id === payment.key)) return first.status === "paid" ? "paid-in-full" : "ok";
+  if (first.status !== "open") return "not-open";
+  // What is left, as Stripe has it now: a payment may have come in online since the page was opened.
   try {
-    await refreshFromStripe(invoice.stripe_invoice_id, true);
+    await refreshFromStripe(stripeId, true);
   } catch (error) {
     logFailure("invoice status check failed", error);
   }
-  if ((await getInvoice(id))?.status !== "paid") return "stripe-failed";
-  await setPaidNote(id, [method, note].filter(Boolean).join(": ").slice(0, 160));
-  return "ok";
+  const invoice = await getInvoice(id);
+  if (invoice === null || invoice.status !== "open") return "not-open";
+  const paidBefore = invoice.amount_paid_cents ?? 0;
+  const left = (invoice.total_cents ?? 0) - paidBefore;
+  if (!Number.isInteger(payment.amountCents) || payment.amountCents <= 0 || payment.amountCents > left) return "amount";
+  const label = [payment.method, payment.note].filter(Boolean).join(": ").slice(0, 160);
+  try {
+    if (payment.amountCents === left) await payStripeInvoiceOutOfBand(stripeId);
+    else await recordStripePartPayment(stripeId, payment.amountCents, label, payment.key);
+  } catch (error) {
+    logFailure("recording a payment in Stripe failed", error);
+  }
+  try {
+    await refreshFromStripe(stripeId, true);
+  } catch (error) {
+    logFailure("invoice status check failed", error);
+  }
+  const after = await getInvoice(id);
+  const paidInFull = after?.status === "paid";
+  if (!paidInFull && (after?.amount_paid_cents ?? 0) < paidBefore + payment.amountCents) return "stripe-failed";
+  await addInvoicePayment({ id: payment.key, invoiceId: id, amountCents: payment.amountCents, method: payment.method, note: payment.note });
+  if (paidInFull) {
+    const payments = await listInvoicePayments(id);
+    await setPaidNote(id, paidNote(payments.map((kept) => ({ amountCents: kept.amount_cents, method: kept.method, note: kept.note }))));
+  }
+  return paidInFull ? "paid-in-full" : "ok";
 }
 
 /** A paid invoice made from a quote also closes that quote, so its other payment link stops working. */
@@ -349,9 +463,13 @@ export async function textInvoiceLink(id: string, phone: string | null): Promise
     invoice = (await getInvoice(id)) ?? invoice;
   }
   if (invoice.stripe_url === null) return "failed";
+  // The customer's own invoice page: the invoice, its PDF and (while unpaid) the button to pay on Stripe.
+  const token = await invoiceLinkToken(invoice.id);
+  if (token === null) return "failed";
+  const link = customerInvoiceUrl(token);
   const body =
     invoice.status === "paid"
-      ? `${hi(invoice.customer_name)} here is a copy of your paid invoice from Same Day Embroidery: ${invoice.stripe_url}`
-      : `${hi(invoice.customer_name)} here is your invoice from Same Day Embroidery for ${formatCents(invoice.total_cents ?? 0)}. You can view and pay it here: ${invoice.stripe_url}`;
+      ? `${hi(invoice.customer_name)} here is a copy of your paid invoice from Same Day Embroidery: ${link}`
+      : `${hi(invoice.customer_name)} here is your invoice from Same Day Embroidery for ${formatCents(invoice.total_cents ?? 0)}. You can view and pay it here: ${link}`;
   return textCustomer({ phone: invoice.customer_phone, body, kind: "invoice-link", invoiceId: invoice.id });
 }

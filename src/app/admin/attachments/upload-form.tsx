@@ -4,12 +4,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ACCEPT_ATTRIBUTE, MAX_FILES_PER_UPLOAD, PART_BYTES, formatBytes, partCount } from "@/domain/files";
+import { ACCEPT_ATTRIBUTE, EMBROIDERY_ACCEPT_ATTRIBUTE, EMBROIDERY_EXTENSIONS, LIBRARY_OWNER_ID, MAX_FILES_PER_UPLOAD, PART_BYTES, formatBytes, partCount } from "@/domain/files";
 import type { OwnerType } from "@/server/attachments";
 
 import { MAX_FILE_MB, TOO_MANY, fileProblem, uploadSummary, type UploadStatus } from "./messages";
 
 const TRIES = 3;
+const EMBROIDERY_LIST = EMBROIDERY_EXTENSIONS.map((extension) => extension.toUpperCase()).join(", ");
 const DROPPED = "The connection dropped, so this file wasn't saved. Try again.";
 
 interface Row {
@@ -19,6 +20,8 @@ interface Row {
   percent: number;
   message: string | null;
   customerCanSee: boolean;
+  /** Who the file goes to, as picked when it was added. */
+  owner: string;
 }
 
 /** One request, with how much of the body has gone out. Resolves to null when the connection dropped. */
@@ -75,13 +78,30 @@ const noSubscription = () => () => {};
  * at a time, each with its own progress, so one bad file doesn't stop the rest. A file goes in parts, because
  * Vercel refuses requests over 4.5 MB. The page is never left, so what is typed in a form above stays put.
  * Without JavaScript the form still posts to /admin/attachments, for small files.
+ *
+ * With `customers`, staff pick the customer the files go to, or No customer to keep them in the design
+ * library alone (its "Add a design"), and `embroideryOnly` takes only embroidery files, the ones the library lists.
+ * With `baseName`, each file is saved under that name with its own extension, so it joins that library design.
  */
-export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; ownerId: string }) {
+export function UploadForm({
+  ownerType,
+  ownerId = "",
+  customers,
+  embroideryOnly = false,
+  baseName,
+}: {
+  ownerType: OwnerType;
+  ownerId?: string;
+  customers?: Array<{ id: string; label: string }>;
+  embroideryOnly?: boolean;
+  baseName?: string;
+}) {
   const router = useRouter();
   // False while the server renders and without JavaScript, when the plain Upload button is needed.
   const interactive = useSyncExternalStore(noSubscription, () => true, () => false);
   const [rows, setRows] = useState<Row[]>([]);
   const [customerCanSee, setCustomerCanSee] = useState(false);
+  const [picked, setPicked] = useState<string>(LIBRARY_OWNER_ID);
   const [over, setOver] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const nextKey = useRef(0);
@@ -100,11 +120,17 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
   const change = (key: number, fields: Partial<Row>) => setRows((list) => list.map((row) => (row.key === key ? { ...row, ...fields } : row)));
 
   async function sendFile(row: Row, signal: AbortSignal) {
-    const { file, key } = row;
+    const { file, key, owner } = row;
     const { id } = await send(
       "POST",
       "/admin/attachments/uploads",
-      JSON.stringify({ ownerType, ownerId, fileName: file.name, size: file.size, customerCanSee: row.customerCanSee }),
+      JSON.stringify({
+        ownerType: owner === LIBRARY_OWNER_ID ? "library" : ownerType,
+        ownerId: owner,
+        fileName: baseName ? `${baseName}${file.name.match(/\.[^.]*$/)?.[0] ?? ""}` : file.name,
+        size: file.size,
+        customerCanSee: row.customerCanSee,
+      }),
       "application/json",
       signal,
     );
@@ -150,8 +176,8 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
     if (files.length === 0) return;
     if (files.length > MAX_FILES_PER_UPLOAD) return setProblem(TOO_MANY);
     const added = files.map((file): Row => {
-      const refused = fileProblem(file.name, file.size);
-      return { key: nextKey.current++, file, status: refused ? "refused" : "waiting", percent: 0, message: refused, customerCanSee };
+      const refused = fileProblem(file.name, file.size, embroideryOnly);
+      return { key: nextKey.current++, file, status: refused ? "refused" : "waiting", percent: 0, message: refused, customerCanSee, owner: customers ? picked : ownerId };
     });
     setRows((list) => [...list, ...added]);
     queue.current.push(...added.filter((row) => row.status === "waiting"));
@@ -181,7 +207,21 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
   return (
     <form action="/admin/attachments" method="post" encType="multipart/form-data" onSubmit={submit} className="mt-5 flex flex-col gap-4 border-t border-line pt-5">
       <input type="hidden" name="ownerType" value={ownerType} />
-      <input type="hidden" name="ownerId" value={ownerId} />
+      {customers ? (
+        <label className="flex flex-col gap-1.5 text-sm text-slate">
+          Customer (optional). Pick one before you choose the files.
+          <select name="ownerId" value={picked} onChange={(event) => setPicked(event.target.value)} className="h-11 max-w-xl rounded-lg border border-line-strong bg-raised/60 px-3 text-base text-foreground">
+            <option value={LIBRARY_OWNER_ID}>No customer: keep it in the library only</option>
+            {customers.map((customer) => (
+              <option key={customer.id} value={customer.id}>
+                {customer.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <input type="hidden" name="ownerId" value={ownerId} />
+      )}
       {ownerType === "quote" ? (
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" name="customerCanSee" value="yes" checked={customerCanSee} onChange={(event) => setCustomerCanSee(event.target.checked)} className="mt-1" />
@@ -205,7 +245,7 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
           type="file"
           name="files"
           multiple
-          accept={ACCEPT_ATTRIBUTE}
+          accept={embroideryOnly ? EMBROIDERY_ACCEPT_ATTRIBUTE : ACCEPT_ATTRIBUTE}
           aria-label="Choose files"
           hidden={interactive}
           onChange={(event) => {
@@ -226,7 +266,7 @@ export function UploadForm({ ownerType, ownerId }: { ownerType: OwnerType; owner
         )}
         <div className="min-w-0 flex-1 basis-56 text-sm">
           <p>{interactive ? "Or drop them here. They upload right away." : "Choose files, then upload."}</p>
-          <p className="text-slate">PNG, JPG, PDF, DST, EMB, PES, AI, EPS or SVG. Up to {MAX_FILE_MB} MB each.</p>
+          <p className="text-slate">{embroideryOnly ? `Embroidery files: ${EMBROIDERY_LIST}.` : "PNG, JPG, PDF, DST, EMB, PES, AI, EPS or SVG."} Up to {MAX_FILE_MB} MB each.</p>
         </div>
       </div>
       {problem !== null ? (

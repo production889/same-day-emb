@@ -1,12 +1,15 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { hasAddress, readAddress } from "@/domain/address";
-import type { InvoiceItem } from "@/domain/invoice";
+import { SALES_TAX_RATE } from "@/config/pricing";
+import { DEFAULT_DUE_DAYS, PAYMENT_METHODS, PAYMENT_TERMS, isShirtColor, parseDollars, salesTaxCents, type InvoiceItem, type ItemKind } from "@/domain/invoice";
 import { requireAdmin } from "@/server/auth";
 import { addressFromForm } from "../address-fields";
+import { LIST_VIEW_COOKIES, isListGroup, isStatusFilter } from "./list-view";
 import { getQuote } from "@/server/db";
 import { runEmailIntake } from "@/server/email-intake";
 import {
@@ -17,20 +20,31 @@ import {
   getInvoice,
   markReviewed,
   saveDraft,
+  saveInvoiceDetails,
+  restoreInvoice,
+  startRevision,
   updateCustomer,
   updateCustomerAddress,
 } from "@/server/invoice-db";
-import { PAID_OUTSIDE_METHODS, finalizeInvoice, recordPaymentOutsideStripe, sendInvoice, sendPaymentReminder, textInvoiceLink, voidInvoice } from "@/server/invoicing";
+import {
+  finalizeInvoice,
+  recordPayment,
+  removeInvoice,
+  sendInvoice,
+  sendPaymentReminder,
+  textInvoiceLink,
+  voidInvoice,
+} from "@/server/invoicing";
 import { MAX_REMINDER_LENGTH } from "@/domain/payment-reminder";
 import { dialable } from "@/domain/follow-up";
 import { checkoutLineItems } from "@/server/stripe";
 import { deleteStripeDraft } from "@/server/stripe-invoices";
 
-import { formText, readDueDays, readFulfillment, readItems, readTax } from "./draft-form";
-
 const uuid = z.uuid();
+const MAX_ITEM_ROWS = 40;
 
-const text = formText;
+const text = (formData: FormData, name: string, max: number): string =>
+  (formData.get(name) ?? "").toString().replace(/\r/g, "").trim().slice(0, max);
 const orNull = (value: string): string | null => (value === "" ? null : value);
 
 /** Opens a new, empty draft. The id is made when the page renders, so a double click opens one draft. */
@@ -66,6 +80,47 @@ export async function createInvoiceFromQuoteAction(formData: FormData): Promise<
 
   const invoice = await createInvoiceFromQuote(quote, items);
   redirect(invoice === null ? `/admin/quotes/${quote.id}?error=invoice-state` : `/admin/invoices/${invoice.id}`);
+}
+
+function readItems(formData: FormData): InvoiceItem[] | "bad-item" {
+  const items: InvoiceItem[] = [];
+  for (let index = 0; index < MAX_ITEM_ROWS; index += 1) {
+    if (!formData.has(`desc_${index}`)) break;
+    const description = text(formData, `desc_${index}`, 120).replace(/\s+/g, " ");
+    const quantityText = text(formData, `qty_${index}`, 8);
+    const priceText = text(formData, `price_${index}`, 14);
+    if (description === "" && quantityText === "" && priceText === "") continue;
+    const quantity = /^\d{1,6}$/.test(quantityText) ? Number(quantityText) : 0;
+    const unitCents = priceText === "" ? null : parseDollars(priceText);
+    if (description === "" || (priceText !== "" && unitCents === null)) return "bad-item";
+    items.push({
+      kind: "item",
+      description,
+      style: orNull(text(formData, `style_${index}`, 80).replace(/\s+/g, " ")),
+      quantity,
+      unitCents,
+      priceSource: unitCents === null ? null : "staff",
+      fromEmail: formData.get(`from_${index}`) === "email",
+      size: orNull(text(formData, `size_${index}`, 60).replace(/\s+/g, " ")),
+      threadColor: orNull(text(formData, `thread_${index}`, 60).replace(/\s+/g, " ")),
+      customerSupplied: formData.get(`csi_${index}`) === "yes",
+      // Only one of the basic colors on the picker; anything else posted is dropped.
+      shirtColor: isShirtColor(formData.get(`color_${index}`)) ? (formData.get(`color_${index}`) as string) : null,
+    });
+  }
+  const extras: Array<[string, ItemKind, string]> = [
+    ["setupFee", "setup", "Setup fee"],
+    ["shipping", "shipping", "Shipping"],
+    ["discount", "discount", "Discount"],
+  ];
+  for (const [field, kind, label] of extras) {
+    const amountText = text(formData, field, 14);
+    if (amountText === "") continue;
+    const cents = parseDollars(amountText);
+    if (cents === null) return "bad-item";
+    if (cents > 0) items.push({ kind, description: label, style: null, quantity: 1, unitCents: cents, priceSource: "staff", fromEmail: false });
+  }
+  return items;
 }
 
 /** Saves the draft. Nothing goes to Stripe or to the customer. */
@@ -104,22 +159,59 @@ export async function saveInvoiceAction(formData: FormData): Promise<void> {
 
   // An invoice made from a quote keeps the quote's pricing: its lines and tax cannot be edited here.
   const fromQuote = invoice.source === "quote";
-  const typed = fromQuote ? { items: invoice.items, mistakes: [] } : readItems(formData);
-  const tax = fromQuote ? { taxTreatment: invoice.tax_treatment, taxCents: invoice.tax_cents, mistakes: [] } : readTax(formData);
-  if (typed.mistakes.length > 0 || tax.mistakes.length > 0) redirect(`${back}?error=item`);
+  const items = fromQuote ? invoice.items : readItems(formData);
+  if (items === "bad-item") redirect(`${back}?error=item`);
+
+  // Sales tax is worked out at the owner's rate unless staff untick it. It is never typed.
+  const taxTreatment = fromQuote ? invoice.tax_treatment : formData.get("chargeTax") === "yes" ? "added" : "none";
+  const taxCents = fromQuote ? invoice.tax_cents : taxTreatment === "added" ? salesTaxCents(items, SALES_TAX_RATE) : null;
+  const fulfillment = formData.get("fulfillment");
+  const terms = PAYMENT_TERMS.find((option) => option === formData.get("paymentTerms")) ?? null;
 
   const saved = await saveDraft(invoice.id, {
     customerId,
-    items: typed.items,
-    fulfillment: readFulfillment(formData),
+    items,
+    fulfillment: fulfillment === "pickup" || fulfillment === "shipping" ? fulfillment : null,
     deadline: orNull(text(formData, "deadline", 120)),
     decoration: orNull(text(formData, "decoration", 200)),
     notes: orNull(text(formData, "notes", 500)),
-    taxTreatment: tax.taxTreatment,
-    taxCents: tax.taxCents,
-    dueDays: readDueDays(formData),
+    taxTreatment,
+    taxCents,
+    // Staff no longer pick a due date; Stripe still needs one.
+    dueDays: invoice.due_days ?? DEFAULT_DUE_DAYS,
+    paymentTerms: terms,
   });
+  if (saved) await saveInvoiceDetails(invoice.id, readDetails(formData));
   redirect(`${back}?${saved ? "notice=saved" : "error=not-draft"}`);
+}
+
+const readDetails = (formData: FormData) => ({
+  headline: orNull(text(formData, "headline", 120).replace(/\s+/g, " ")),
+  poNumber: orNull(text(formData, "poNumber", 40).replace(/\s+/g, " ")),
+});
+
+/**
+ * Invoice Details (after Invoice Fly): the headline printed under the invoice's title and the customer's PO
+ * number. Only printed on the invoice and never sent to Stripe, so a finished invoice can change them too.
+ */
+export async function saveInvoiceDetailsAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const saved = await saveInvoiceDetails(id.data, readDetails(formData));
+  redirect(`/admin/invoices/${id.data}?${saved ? "notice=details-saved" : "error=not-open"}`);
+}
+
+/**
+ * Edit on a finalized, unpaid invoice (after Invoice Fly's Edit): opens a revision in the full editor.
+ * Nothing changes for the customer until the revision is finalized; see finalizeInvoice.
+ */
+export async function reviseInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const draftId = await startRevision(id.data);
+  redirect(draftId ? `/admin/invoices/${draftId}?notice=revising` : `/admin/invoices/${id.data}?error=not-revisable`);
 }
 
 /** Staff confirm they checked an email draft against the email. Required before it can be finalized. */
@@ -187,11 +279,18 @@ export async function recordPaymentAction(formData: FormData): Promise<void> {
   const id = uuid.safeParse(formData.get("id"));
   if (!id.success) redirect("/admin/invoices");
   const back = `/admin/invoices/${id.data}`;
-  const method = PAID_OUTSIDE_METHODS.find((option) => option === formData.get("method"));
-  if (!method) redirect(`${back}?error=pay-method`);
-  if (formData.get("confirm") !== "yes") redirect(`${back}?error=pay-confirm`);
-  const result = await recordPaymentOutsideStripe(id.data, method, text(formData, "note", 120).replace(/\s+/g, " "));
-  redirect(`${back}?${result === "ok" ? "notice=payment-recorded" : `error=${result}`}`);
+  const key = uuid.safeParse(formData.get("paymentKey"));
+  if (!key.success) redirect(`${back}?error=pay-again`);
+  const method = PAYMENT_METHODS.find((option) => option === formData.get("method"));
+  if (!method) redirect(`${back}?error=pay-method#payment`);
+  const amountCents = parseDollars(text(formData, "amount", 20));
+  if (amountCents === null || amountCents <= 0) redirect(`${back}?error=pay-amount#payment`);
+  if (formData.get("confirm") !== "yes") redirect(`${back}?error=pay-confirm#payment`);
+  const note = text(formData, "note", 120).replace(/\s+/g, " ") || null;
+  const result = await recordPayment(id.data, { key: key.data, amountCents, method, note });
+  redirect(
+    `${back}?${result === "ok" ? "notice=deposit-recorded" : result === "paid-in-full" ? "notice=payment-recorded" : result === "amount" ? "error=pay-too-much#payment" : `error=${result}`}`,
+  );
 }
 
 export async function voidInvoiceAction(formData: FormData): Promise<void> {
@@ -214,7 +313,64 @@ export async function deleteInvoiceAction(formData: FormData): Promise<void> {
     await deleteStripeDraft(invoice.stripe_invoice_id).catch(() => {});
   }
   const deleted = await deleteDraftInvoice(id.data);
+  // Throwing away a revision goes back to the invoice it was revising, which never changed.
+  if (deleted && invoice?.revises_id) redirect(`/admin/invoices/${invoice.revises_id}?notice=revision-discarded`);
   redirect(deleted ? "/admin/invoices?notice=deleted" : `/admin/invoices/${id.data}?error=not-draft`);
+}
+
+/**
+ * The trash can on the Invoices list, after the browser asked "are you sure". See removeInvoice for
+ * what happens to each kind of invoice. Goes back to the same month or search.
+ */
+export async function removeInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const back = new URLSearchParams();
+  const month = formData.get("month");
+  const q = formData.get("q");
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
+  if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success || formData.get("confirm") !== "yes") {
+    back.set("notice", "delete-confirm");
+    redirect(`/admin/invoices?${back}`);
+  }
+  const result = await removeInvoice(id.data);
+  back.set("notice", `remove-${result}`);
+  redirect(`/admin/invoices?${back}`);
+}
+
+/** Puts an invoice deleted from the list back on it. */
+export async function restoreInvoiceAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const restored = await restoreInvoice(id.data);
+  redirect(`/admin/invoices/${id.data}?${restored ? "notice=restored" : "error=not-deleted"}`);
+}
+
+/** Turns the Text reminder buttons or the details lines on the Invoices list on or off, for a year in this browser. */
+export async function setInvoiceListViewAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const setting = formData.get("setting");
+  const raw = formData.get("value");
+  const store = await cookies();
+  const remember = (name: string, value: string) =>
+    store.set(name, value, { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365 });
+  if (setting === "reminders" || setting === "details") remember(LIST_VIEW_COOKIES[setting], raw === "on" ? "on" : "off");
+  else if (setting === "status" && isStatusFilter(raw)) remember(LIST_VIEW_COOKIES.status, raw);
+  else if (setting === "group" && isListGroup(raw)) remember(LIST_VIEW_COOKIES.group, raw);
+  else if (setting === "reset") {
+    // Reset puts Status and Group by back to All and Monthly. The two switches keep what was picked.
+    for (const name of [LIST_VIEW_COOKIES.status, LIST_VIEW_COOKIES.group]) store.set(name, "", { path: "/admin", httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 0 });
+  }
+  const back = new URLSearchParams();
+  const month = formData.get("month");
+  const q = formData.get("q");
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month)) back.set("month", month);
+  if (typeof q === "string" && q.trim()) back.set("q", q.trim().slice(0, 100));
+  // Back with the Filters drop-down still open, so the other switch is one click away.
+  back.set("filters", "open");
+  redirect(`/admin/invoices?${back}`);
 }
 
 /** Checks the mailbox now instead of waiting for the schedule. */

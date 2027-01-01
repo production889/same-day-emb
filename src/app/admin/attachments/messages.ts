@@ -1,4 +1,4 @@
-import { MAX_FILES_PER_UPLOAD, MAX_FILE_BYTES, checkNameAndSize, formatBytes, type FileProblem } from "@/domain/files";
+import { EMBROIDERY_EXTENSIONS, MAX_FILES_PER_UPLOAD, MAX_FILE_BYTES, checkNameAndSize, formatBytes, type FileProblem } from "@/domain/files";
 
 export const MAX_FILE_MB = MAX_FILE_BYTES / 1024 / 1024;
 
@@ -13,10 +13,11 @@ export const PROBLEMS: Record<FileProblem, string> = {
 };
 
 /** Why this file can't be sent and what to do about it, worked out before anything is sent. Null when it can. */
-export function fileProblem(name: string, size: number): string | null {
+export function fileProblem(name: string, size: number, embroideryOnly = false): string | null {
   const checked = checkNameAndSize(name, size);
   if (checked === "empty") return "This file is empty. Export it again, then add it.";
   if (checked === "size") return `Too big: ${formatBytes(size)}, and the limit is ${MAX_FILE_MB} MB. Export a smaller copy, or put a link in the notes.`;
+  if (embroideryOnly && (checked === "type" || checked.kind !== "embroidery")) return `Only embroidery files go in the library (${EMBROIDERY_EXTENSIONS.map((extension) => extension.toUpperCase()).join(", ")}).`;
   if (checked !== "type") return null;
   const extension = name.includes(".") ? (name.split(".").at(-1) ?? "").toUpperCase() : "";
   if (extension === "HEIC" || extension === "HEIF") return `${extension} photos aren't accepted. Save it as a JPG or PNG and add it again.`;

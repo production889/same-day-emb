@@ -17,8 +17,8 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
 | `@invoice`: finding it and checking the reading, the reader (OpenAI), the draft | `src/domain/text-invoice.ts` (unit tested), `src/server/ai/text-order.ts`, `src/server/text-invoice.ts` |
 | Scheduled mailbox check | `src/app/api/cron/email-intake/route.ts` |
 | Pages and actions | `src/app/admin/invoices/` |
-| The draft form: one reader for saving and for the live preview | `src/app/admin/invoices/draft-form.ts` (unit tested); the checklist, section links and preview that follow it: `[id]/draft-editor.tsx` |
-| Search, filters and sorting for the Invoices and Customers lists (read only) | `src/server/list-search.ts`; what each row says and its next step: `src/app/admin/invoices/invoice-list.ts` (unit tested) |
+| Where each thing to confirm is fixed on the draft page | `src/app/admin/invoices/[id]/problem-place.ts` (unit tested); Finalize waiting for unsaved changes: `[id]/unsaved.tsx` |
+| Search, filters and sorting for the Customers list (read only) | `src/server/list-search.ts`; each customer's next step: `src/app/admin/invoices/standing.ts` (unit tested) |
 
 ## The three steps
 
@@ -26,17 +26,61 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
 2. **Finalize and get payment link.** Creates the Stripe customer, a draft Stripe invoice
    (`collection_method=send_invoice`, `auto_advance=false`), its lines, then finalizes it and stores
    `hosted_invoice_url`. Nothing is emailed. The invoice can no longer be edited.
-3. **Customer's copy.** On a finalized invoice: **Print or download PDF** opens Stripe's PDF of the
-   invoice (`invoice_pdf`). **Email invoice to customer** sends an unpaid invoice through Stripe
+3. **Customer's copy.** A finalized invoice opens on the invoice itself, laid out like the Invoice Fly
+   invoices the owner uses (`src/components/invoice/invoice-document-view.tsx`), made from the invoice's
+   own lines and totals (`src/domain/invoice-document.ts`). **Download PDF** gives the same invoice as a
+   PDF made by this site (`src/server/invoice-pdf.ts`, at `/admin/invoices/<id>/pdf`), with a Pay now
+   button to Stripe while it is unpaid. **Customer's link** (`/i/<token>`) opens that invoice and its PDF
+   for the customer without signing in; the token is 64 random hex characters, made the first time a
+   finished invoice is opened, and drafts never get one. **Copy link** copies it, and **Text the invoice
+   link** texts it. **Stripe's invoice PDF** still opens Stripe's own PDF (`invoice_pdf`).
+   **Email invoice to customer** sends an unpaid invoice through Stripe
    (`/v1/invoices/:id/send`), with its pay button. For a paid invoice, **Email a copy to customer** sends
    our own note through Resend with the link to Stripe's page for it, where the customer can download the
    invoice and receipt; Stripe's own invoice email is meant for collecting payment. An address typed
    there is saved to the customer, here and in Stripe.
-4. **Record payment** (for money taken outside Stripe: cash, check, Zelle, a card run on another
-   machine). Asks Stripe to mark the open invoice paid outside Stripe (`/v1/invoices/:id/pay` with
-   `paid_out_of_band=true`; no charge is made). The invoice turns Paid when Stripe reports it paid, like
-   any other payment, and the method is kept in `paid_note`. Staff must pick the method and tick that
-   they have the full amount.
+   The screen is laid out like Invoice Fly's: the invoice fills the page (zoom and full screen), and a
+   bar along the bottom holds the total, the status, **Send invoice** (link, email, text), **Edit**
+   (Invoice Details), **Unpaid** (record a payment) and **More** (PDF, print, slips, void).
+   **Invoice Details** sets a custom headline and a PO number (`headline`, `po_number`), printed on the
+   invoice only and never sent to Stripe.
+   **Edit** on a finalized, unpaid invoice opens a **revision** in the full editor: a draft copy
+   (`revises_id` = the original) of its customer, lines, tax, notes and details. Stripe can't change a
+   finalized invoice's lines, so nothing changes for the customer while the revision is a draft, and the
+   original stays payable. **Finalize revision** first asks Stripe about the original: if the customer
+   already paid it, the revision stops (`original-paid`) and nothing is voided. Otherwise the original is
+   voided in Stripe, a new Stripe invoice is made from the revision (new Stripe number and pay page,
+   `metadata[sde_revises_invoice_id]`), and the customer's link (`public_token`) moves to it, so
+   `/i/<token>` opens the revised invoice. The original is kept as Void, "Replaced by" the revision.
+   Voiding comes first so the customer never has two payable invoices for one order. Deleting a revision
+   draft leaves the original as it was. A paid invoice can't be revised: Edit then only changes the
+   headline and PO number; a wrong amount is refunded or charged in Stripe.
+   **Trash can** (each row of the Invoices list, after the browser asks to confirm): a draft is deleted
+   for good. A finalized invoice can't be deleted in Stripe, so ours is hidden (`deleted_at`) and kept:
+   an unpaid one is voided in Stripe first, so the customer can no longer pay it; a paid or void one is
+   only hidden, and its payment stays recorded here and in Stripe. Hidden invoices leave the list, the
+   month totals and the Paid tab, and are listed under **Deleted invoices**, where Restore puts one back.
+   **Customize** (`/admin/invoices/customize`) sets how every invoice looks, the page and the PDF alike:
+   the logo (PNG or JPEG up to 1 MB, checked by its bytes, served at `/invoice-logo`) and its size, the
+   color (solid or gradient), the business details printed at the top, the terms and conditions printed
+   at the end, the font size and the line spacing. It is one row in `invoice_settings`
+   (`src/domain/invoice-look.ts`, `src/server/invoice-settings.ts`). It changes no amount. Because the
+   color can be any color and the CSP allows no style attributes, the sheet gets it as CSS variables
+   from a `<style>` element with the page's nonce.
+4. **Payment** (the button under the total, for money taken outside Stripe: cash in person, Zelle,
+   tap to pay, Clover, a check). Staff type the amount, pick how it came in, add a note if they like
+   and tick that they have the money. The amount starts at what is left; less is a deposit.
+   - The whole balance: Stripe is asked to mark the invoice paid outside Stripe
+     (`/v1/invoices/:id/pay` with `paid_out_of_band=true`).
+   - Part of it (a deposit): Stripe is told of a payment made outside Stripe
+     (`/v1/payment_records/report_payment`) and it is attached to the invoice
+     (`/v1/invoices/:id/attach_payment`). Stripe then asks the customer's link for only what is left.
+     These two calls send `Stripe-Version: 2026-09-30.endive`.
+   No charge is made either way. Stripe holds the amounts: the invoice keeps what Stripe says was
+   paid (`amount_paid_cents`, also while it is open) and turns Paid only when Stripe reports it paid.
+   Each recorded payment (amount, method, note) is kept in `invoice_payments`, once per showing of the
+   form, so a double click records it once. The methods go into `paid_note` for the receipt.
+   An amount over what is left is refused.
 
 Finalizing is blocked, with the reason shown, until: there is a customer name; every line has a price;
 every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and
@@ -53,14 +97,17 @@ decoration; notes; paid or not. No prices. The site header and footer are left o
   invoices. There are no owner-approved pricing rules for invoices yet.
 - An invoice made from an approved quote copies the approved lines to the cent and locks them. Its total
   must equal the quote's approved total or no invoice is made. One live invoice per quote.
-- Tax is never worked out. Staff choose "no sales tax" or type the tax amount, which becomes its own
-  line. Stripe Tax is not used.
+- Sales tax on a draft is worked out at the owner's rate (`SALES_TAX_RATE` in `src/config/pricing.ts`)
+  on the items and setup fee, less any discount; shipping is not taxed. Staff untick it for a tax-exempt
+  customer. It becomes its own line. Stripe Tax is not used. (Owner's decision, 2026-12-28.)
+- Staff no longer pick a due date: a draft is due the day after it is finalized. Staff mark it "Paid in
+  full" or "Deposit"; that is a label and does not change the amount charged.
 - Only Stripe marks an invoice paid or void. Recording a cash payment asks Stripe to do it. The webhook checks Stripe's signature, records each event
   id once, and then reads the invoice's state from Stripe itself. Opening an unpaid invoice (or the
   list) also asks Stripe. An email that says "I paid" is attached to the invoice and changes nothing.
 - When an invoice made from a quote is paid, the quote is marked paid too, so the quote's own payment
   link stops working.
-- Duplicates are stopped by the database: one draft per New invoice click (the page supplies the id),
+- Duplicates are stopped by the database: one draft per Create invoice click (the page supplies the id),
   one invoice per quote, one draft per email thread, each email handled once, each Stripe event handled
   once. Finalizing takes a two-minute claim on the invoice, and every Stripe write that creates
   something carries an idempotency key.
@@ -137,6 +184,6 @@ Nothing below is set. All of it is environment variables in Vercel, Production o
 
 ## Not built
 
-Deposits and partial payments, refunds and credit notes, Stripe Tax, saved pricing rules, copying a
+Refunds and credit notes, taking a deposit through Stripe's own payment page, Stripe Tax, saved pricing rules, copying a
 price from an earlier quote with one click, an alert to the owner when a non-quote invoice is paid,
 and downloading email attachments.

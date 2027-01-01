@@ -9,7 +9,7 @@ import { customerAddress, customerPlaces } from "@/server/invoice-db";
 import { CUSTOMER_VIEWS, LIST_PAGE, searchCustomers, type ListedCustomer } from "@/server/list-search";
 
 import { AdminShell } from "../admin-shell";
-import { readLimit, shortMoment, standing } from "../invoices/invoice-list";
+import { readLimit, shortMoment, standing } from "../invoices/standing";
 import { EmptyState, ListSearch, ListTabs, PageHeader, cardClass, listClass, listHref, pageClass } from "../page-ui";
 import { LAST_ORDERS, LAST_ORDER_LABELS, SORTS, SORT_LABELS, VIEW_LABELS, isFiltered, readCustomerQuery } from "./customer-list";
 

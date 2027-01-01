@@ -121,6 +121,7 @@ export async function POST(request: NextRequest) {
       ownItemKind: result.ownItemKind,
       designSpot: result.designSpot,
       designKind: result.designKind,
+      stolePlacements: result.ownItemKind === "stole" ? result.stolePlacements : null,
       forCompany: result.forCompany,
       needsPersonPrice: result.needsPersonPrice,
     });

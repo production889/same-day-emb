@@ -124,13 +124,39 @@ export const BUSINESS_SHEET: ReadonlyArray<{ minQuantity: number; each: number }
  * for anything else they bring (jackets, bags, hats, other spots, DTF): the owner prices those.
  */
 export const OWN_ITEM_PRICES = {
-  /** A sash or stole: one flat price, never a setup fee. */
+  /** A sash: one flat price, never a setup fee. Stoles use STOLE_SHEET instead. */
   sash: 40,
   /** One left-chest logo on a shirt or polo, plus the setup fee. Used by order-pricing; the chat uses the sheets above. */
   shirtLeftChest: 15,
   /** One large back design, about 10 inches wide, on a shirt or sweatshirt, plus the setup fee. */
   largeBack: 55,
 } as const;
+
+/**
+ * Stole embroidery, from the owner's printed "Stole Embroidery Pricing" sheet (photo, 2026-12-29), for stoles
+ * only: a sash keeps OWN_ITEM_PRICES.sash and the hidden rush. Each placement on a stole is priced on its own and the stole's price is the
+ * sum. The sheet gives no quantity tiers, no setup fee and no price for a stole itself, so none is added here.
+ */
+export const STOLE_SHEET = {
+  /** "$25 per text placement. For single words, initials, years, or short text." */
+  text: { each: 25, label: "Text (single placement)", note: "For single words, initials, years, or short text." },
+  /** "$40 long text phrase. For long phrases or sentences running vertically down the stole." */
+  longText: { each: 40, label: "Long text (vertical phrase)", note: "For long phrases or sentences running vertically down the stole." },
+  /** "$45 per logo. For embroidered logos or custom emblems." */
+  logo: { each: 45, label: "Logo (embroidered)", note: "For embroidered logos or custom emblems." },
+} as const;
+export type StolePlacementKind = keyof typeof STOLE_SHEET;
+
+/**
+ * The sheet's rush options, word for word. Not applied by code: the $50 fee does not say whether it is per
+ * stole or per order, and the two options overlap on the same day. A stole needed within
+ * STOLE_RUSH_BUSINESS_DAYS business days gets no automatic price; the owner prices it.
+ */
+export const STOLE_RUSH_OPTIONS = [
+  { title: "Same day", charge: "100% mark up", condition: "If needed same day." },
+  { title: "Within 5 business days", charge: "$50 rush fee", condition: "If needed by within 5 business days." },
+] as const;
+export const STOLE_RUSH_BUSINESS_DAYS = 5;
 
 /** Used by order-pricing only. The chat prices rush on customers' own items with OWN_ITEM_RUSH below. */
 export const OWN_ITEM_RUSH_DAYS = 3;

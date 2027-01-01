@@ -7,7 +7,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DIGITIZER_LABELS, ORDER_LABELS, ORDER_TONES, mayDo, orderRef, sizeText, type OrderAction } from "@/domain/digitizing";
 import { describeDesign, sizeWarning, type Design } from "@/domain/dst";
-import { ACCEPT_ATTRIBUTE, formatBytes } from "@/domain/files";
+import { showsInPage } from "@/domain/artwork-files";
+import { formatBytes } from "@/domain/files";
 import { requireDigitizing } from "@/server/auth";
 import { findExisting, getOrder, listArtworkChoices, listDigitizers, orderDesigns, type DigitizerOrder, type LibraryDesign, type OfficeOrder, type OrderEvent, type OrderFile } from "@/server/digitizing-db";
 
@@ -25,6 +26,8 @@ import {
   reuseDesignAction,
   saveOrderAction,
 } from "../actions";
+import { LIMITS_TEXT, PLAIN_TOO_BIG, UPLOAD_PROBLEMS } from "../upload-messages";
+import { OrderUploadForm } from "./order-upload-form";
 
 export const metadata: Metadata = { title: "Digitizing order" };
 export const dynamic = "force-dynamic";
@@ -54,10 +57,11 @@ const ERRORS: Record<string, string> = {
   "no-dst": "Add a DST the machines can read. Nothing was uploaded.",
   "not-allowed": "This order has moved on, so that didn't happen. This is how it stands now.",
   "not-found": "That couldn't be found any more.",
-  none: "Pick a file first.",
-  "too-many": "Up to 10 files at a time.",
-  type: "That file type isn't allowed. Use PNG, JPG, PDF, an embroidery file or vector art.",
-  "too-big": "Those files are over 4 MB together. Nothing was uploaded.",
+  none: UPLOAD_PROBLEMS.none,
+  "too-many": UPLOAD_PROBLEMS["too-many"],
+  type: UPLOAD_PROBLEMS.type,
+  "too-big": UPLOAD_PROBLEMS.size,
+  "plain-too-big": PLAIN_TOO_BIG,
   empty: "Write a note first.",
   what: "Say what needs to change.",
   confirm: "Tick the box to confirm before cancelling.",
@@ -67,7 +71,6 @@ const cardClass = "rounded-xl border border-line bg-charcoal p-5 md:p-6";
 const fieldClass = "h-11 w-full rounded-lg border border-line-strong bg-raised/60 px-3.5 text-base text-foreground";
 const areaClass = "min-h-24 w-full rounded-lg border border-line-strong bg-raised/60 px-3.5 py-2.5 text-base text-foreground";
 const labelClass = "flex min-w-0 flex-col gap-1.5 text-sm text-slate";
-const fileClass = "w-full rounded-lg border border-line-strong bg-raised/60 p-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-line-strong file:px-3 file:py-1.5 file:font-semibold file:text-foreground";
 
 /** One logo: what to make, the artwork, every version that came back, and the notes. For the office and its digitizer. */
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ notice?: string; error?: string; email?: string }> }) {
@@ -354,7 +357,7 @@ function Files({ order, files, removable }: { order: DigitizerOrder; files: Orde
     <ul className="mt-3 flex flex-col divide-y divide-line rounded-xl border border-line">
       {files.map((file) => (
         <li key={file.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-          {file.kind === "image" ? (
+          {showsInPage(file.content_type) ? (
             <a href={`/admin/digitizing/files/${file.id}`} target="_blank" rel="noreferrer" className="shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={`/admin/digitizing/files/${file.id}`} alt={`Open ${file.file_name}`} loading="lazy" className="size-14 rounded-md bg-white object-contain" />
@@ -412,16 +415,14 @@ function AddArtwork({ order, choices }: { order: DigitizerOrder; choices: Array<
           </Button>
         </form>
       ) : null}
-      <form action={`/admin/digitizing/${order.id}/upload`} method="post" encType="multipart/form-data" className="mt-5 flex flex-col gap-3 border-t border-line pt-4">
-        <input type="hidden" name="purpose" value="artwork" />
-        <label className={labelClass}>
-          Upload artwork, up to 4 MB in one go
-          <input type="file" name="files" multiple required accept={ACCEPT_ATTRIBUTE} className={fileClass} />
-        </label>
-        <Button type="submit" size="md" variant="secondary" className="self-start">
-          Upload artwork
-        </Button>
-      </form>
+      <OrderUploadForm
+        orderId={order.id}
+        purpose="artwork"
+        label={<>Upload artwork: originals and photos, iPhone photos too, kept as they are. {LIMITS_TEXT}</>}
+        button="Upload artwork"
+        buttonVariant="secondary"
+        className="mt-5 flex flex-col gap-3 border-t border-line pt-4"
+      />
     </>
   );
 }
@@ -429,20 +430,19 @@ function AddArtwork({ order, choices }: { order: DigitizerOrder; choices: Array<
 function Submit({ order, office }: { order: DigitizerOrder; office: boolean }) {
   const next = (order.version ?? 0) + 1;
   const form = (
-    <form action={`/admin/digitizing/${order.id}/upload`} method="post" encType="multipart/form-data" className="mt-3 flex flex-col gap-3">
-      <input type="hidden" name="purpose" value="design" />
-      <label className={labelClass}>
-        The DST, plus the EMB or a run sheet if you have them. Up to 4 MB in one go.
-        <input type="file" name="files" multiple required accept={ACCEPT_ATTRIBUTE} className={fileClass} />
-      </label>
+    <OrderUploadForm
+      orderId={order.id}
+      purpose="design"
+      label={<>The DST, plus the EMB or a run sheet if you have them. {LIMITS_TEXT}</>}
+      button={`Upload version ${next}`}
+      buttonVariant={office ? "secondary" : "default"}
+      className="mt-3 flex flex-col gap-3"
+    >
       <label className={labelClass}>
         Note (optional)
         <textarea name="note" maxLength={2000} className={areaClass} />
       </label>
-      <Button type="submit" size="md" variant={office ? "secondary" : "default"} className="self-start">
-        Upload version {next}
-      </Button>
-    </form>
+    </OrderUploadForm>
   );
   return office ? (
     <details className={cardClass}>

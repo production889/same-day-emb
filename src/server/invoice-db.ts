@@ -1,8 +1,8 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
-import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, TaxTreatment } from "@/domain/invoice";
+import type { EmailKind, InvoiceDraft, InvoiceItem, InvoiceSource, InvoiceStatus, PaymentTerms, TaxTreatment } from "@/domain/invoice";
 import type { Address } from "@/domain/address";
 
 import { PAID_INVOICE_NOT_ON_A_PAID_QUOTE, pool, type QuoteRow } from "./db";
@@ -65,6 +65,14 @@ export interface InvoiceRow {
   tax_treatment: TaxTreatment | null;
   tax_cents: number | null;
   due_days: number | null;
+  payment_terms: PaymentTerms | null;
+  /** Invoice Details: a line printed under the invoice's title, and the customer's PO number. */
+  headline: string | null;
+  po_number: string | null;
+  /** On a revision: the finalized invoice it replaces once it is finalized itself. */
+  revises_id: string | null;
+  /** Set when staff deleted a finalized invoice from the Invoices list; it is hidden, not removed. */
+  deleted_at: string | null;
   total_cents: number | null;
   stripe_invoice_id: string | null;
   stripe_content_hash: string | null;
@@ -107,7 +115,7 @@ export interface InvoiceEmailRow {
 export const INVOICE_SELECT = `
   SELECT i.id, i.number::text AS number, i.created_at, i.updated_at, i.status, i.source, i.customer_id, i.quote_id,
          i.email_thread_id, i.text_phone, i.email_kind, i.needs_review, i.reviewed_at, i.email_after_finalize_at, i.items,
-         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.total_cents,
+         i.fulfillment, i.deadline, i.decoration, i.notes, i.tax_treatment, i.tax_cents, i.due_days, i.payment_terms, i.headline, i.po_number, i.revises_id, i.deleted_at, i.total_cents,
          i.stripe_invoice_id, i.stripe_content_hash, i.stripe_attempt, i.stripe_url, i.stripe_pdf_url, i.stripe_number, i.stripe_status, i.finalized_at, i.sent_at,
          i.paid_at, i.voided_at, i.amount_paid_cents, i.paid_note,
          c.name AS customer_name, c.company AS customer_company, c.email AS customer_email, c.phone AS customer_phone,
@@ -126,6 +134,7 @@ export function toDraft(invoice: InvoiceRow): InvoiceDraft {
     taxTreatment: invoice.tax_treatment,
     taxCents: invoice.tax_cents,
     dueDays: invoice.due_days,
+    paymentTerms: invoice.payment_terms,
     deadline: invoice.deadline,
     needsReview: invoice.needs_review,
     emailKind: invoice.email_kind,
@@ -218,7 +227,13 @@ export async function setStripeCustomer(id: string, stripeCustomerId: string): P
 // ---------------------------------------------------------------------------
 
 export async function listInvoices(): Promise<InvoiceRow[]> {
-  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} ORDER BY i.updated_at DESC LIMIT 200`);
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.deleted_at IS NULL ORDER BY i.updated_at DESC LIMIT 200`);
+  return result.rows;
+}
+
+/** Invoices deleted from the list (hidden, kept), newest first, for restoring. */
+export async function listDeletedInvoices(): Promise<InvoiceRow[]> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC LIMIT 200`);
   return result.rows;
 }
 
@@ -233,13 +248,45 @@ export async function getInvoice(id: string): Promise<InvoiceRow | null> {
   return result.rows[0] ?? null;
 }
 
+/**
+ * The customer's link token for a finished invoice, made the first time it is asked for. Drafts get none:
+ * nothing reaches a customer before a person finalizes the invoice.
+ */
+export async function invoiceLinkToken(id: string): Promise<string | null> {
+  const result = await (await pool()).query<{ public_token: string }>(
+    `UPDATE invoices SET public_token = COALESCE(public_token, $2) WHERE id = $1 AND status IN ('open', 'paid') RETURNING public_token`,
+    [id, randomBytes(32).toString("hex")],
+  );
+  return result.rows[0]?.public_token ?? null;
+}
+
+/**
+ * Saves the Invoice Details headline and PO number. They are only printed on the invoice, and never sent
+ * to Stripe, so they can change after the invoice is finalized.
+ */
+export async function saveInvoiceDetails(id: string, details: { headline: string | null; poNumber: string | null }): Promise<boolean> {
+  const result = await (await pool()).query("UPDATE invoices SET headline = $2, po_number = $3, updated_at = now() WHERE id = $1 AND status <> 'void'", [
+    id,
+    details.headline,
+    details.poNumber,
+  ]);
+  return (result.rowCount ?? 0) > 0;
+}
+
+/** A finished invoice by its customer link token. Drafts are never found this way. */
+export async function getInvoiceByToken(token: string): Promise<InvoiceRow | null> {
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.public_token = $1 AND i.status IN ('open', 'paid', 'void')`, [token]);
+  return result.rows[0] ?? null;
+}
+
 export async function getInvoiceByStripeId(stripeInvoiceId: string): Promise<InvoiceRow | null> {
   const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.stripe_invoice_id = $1`, [stripeInvoiceId]);
   return result.rows[0] ?? null;
 }
 
 export async function getInvoiceForQuote(quoteId: string): Promise<InvoiceRow | null> {
-  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.quote_id = $1 AND i.status <> 'void'`, [quoteId]);
+  // The live invoice first, ahead of a revision being drafted for it.
+  const result = await (await pool()).query<InvoiceRow>(`${INVOICE_SELECT} WHERE i.quote_id = $1 AND i.status <> 'void' ORDER BY i.revises_id NULLS FIRST, i.created_at LIMIT 1`, [quoteId]);
   return result.rows[0] ?? null;
 }
 
@@ -253,6 +300,81 @@ export async function listEmailsForInvoice(invoiceId: string): Promise<InvoiceEm
 }
 
 /** Creates an empty manual draft. The id comes from the page, so a double click makes one draft, not two. */
+/**
+ * Opens a revision of a finalized, unpaid invoice: a draft copy of its customer, lines, tax and details,
+ * for staff to edit in the full editor. The original is untouched and stays payable until the revision is
+ * finalized. Asking again returns the same draft. Null when the invoice isn't open.
+ */
+export async function startRevision(originalId: string): Promise<string | null> {
+  const db = await pool();
+  await db.query(
+    `INSERT INTO invoices (id, source, customer_id, quote_id, email_kind, items, fulfillment, deadline, decoration, notes,
+                           tax_treatment, tax_cents, due_days, payment_terms, headline, po_number, revises_id)
+     SELECT $2, source, customer_id, quote_id, email_kind, items, fulfillment, deadline, decoration, notes,
+            tax_treatment, tax_cents, due_days, payment_terms, headline, po_number, id
+       FROM invoices WHERE id = $1 AND status = 'open'
+     ON CONFLICT (revises_id) WHERE revises_id IS NOT NULL AND status = 'draft' DO NOTHING`,
+    [originalId, randomUUID()],
+  );
+  return revisionDraftOf(originalId);
+}
+
+/** The revision being drafted for this invoice, if any. */
+export async function revisionDraftOf(originalId: string): Promise<string | null> {
+  const result = await (await pool()).query<{ id: string }>("SELECT id FROM invoices WHERE revises_id = $1 AND status = 'draft'", [originalId]);
+  return result.rows[0]?.id ?? null;
+}
+
+/** The finalized revision that replaced this invoice, if any. */
+export async function replacementOf(originalId: string): Promise<{ id: string; number: string } | null> {
+  const result = await (await pool()).query<{ id: string; number: string }>(
+    "SELECT id, COALESCE(stripe_number, number::text) AS number FROM invoices WHERE revises_id = $1 AND status <> 'draft' ORDER BY finalized_at DESC LIMIT 1",
+    [originalId],
+  );
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Gives the finalized revision the original's customer link, so the link the customer already has opens
+ * the revised invoice. Both rows change in one transaction (the token is unique).
+ */
+export async function moveCustomerLink(fromId: string, toId: string): Promise<void> {
+  const client = await (await pool()).connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query<{ public_token: string | null }>("SELECT public_token FROM invoices WHERE id = $1 FOR UPDATE", [fromId]);
+    const token = found.rows[0]?.public_token ?? null;
+    if (token !== null) {
+      await client.query("UPDATE invoices SET public_token = NULL WHERE id = $1", [fromId]);
+      await client.query("UPDATE invoices SET public_token = $2 WHERE id = $1 AND public_token IS NULL", [toId, token]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Hides a finalized invoice from the back office lists (the trash can). Only paid or void ones: an
+ * unpaid one is voided in Stripe first (see removeInvoice), so nobody can pay an invoice we hid. Any
+ * revision being drafted for it is dropped with it.
+ */
+export async function hideInvoice(id: string): Promise<boolean> {
+  const db = await pool();
+  const result = await db.query("UPDATE invoices SET deleted_at = now() WHERE id = $1 AND status IN ('paid', 'void') AND deleted_at IS NULL", [id]);
+  await db.query("DELETE FROM invoices WHERE revises_id = $1 AND status = 'draft'", [id]);
+  return result.rowCount === 1;
+}
+
+/** Puts a deleted invoice back on the lists. */
+export async function restoreInvoice(id: string): Promise<boolean> {
+  const result = await (await pool()).query("UPDATE invoices SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL", [id]);
+  return result.rowCount === 1;
+}
+
 export async function createManualInvoice(id: string): Promise<void> {
   await (await pool()).query("INSERT INTO invoices (id, source) VALUES ($1, 'manual') ON CONFLICT (id) DO NOTHING", [id]);
 }
@@ -320,13 +442,14 @@ export interface DraftFields {
   taxTreatment: TaxTreatment | null;
   taxCents: number | null;
   dueDays: number | null;
+  paymentTerms: PaymentTerms | null;
 }
 
 /** Saves a draft. Returns false when the invoice is no longer a draft, or is being finalized right now. */
 export async function saveDraft(id: string, fields: DraftFields): Promise<boolean> {
   const result = await (await pool()).query(
     `UPDATE invoices SET customer_id = $2, items = $3::jsonb, fulfillment = $4, deadline = $5, decoration = $6, notes = $7,
-            tax_treatment = $8, tax_cents = $9, due_days = $10, updated_at = now()
+            tax_treatment = $8, tax_cents = $9, due_days = $10, payment_terms = $11, updated_at = now()
       WHERE id = $1 AND status = 'draft' AND (finalizing_at IS NULL OR finalizing_at < now() - interval '2 minutes')`,
     [
       id,
@@ -339,6 +462,7 @@ export async function saveDraft(id: string, fields: DraftFields): Promise<boolea
       fields.taxTreatment,
       fields.taxCents,
       fields.dueDays,
+      fields.paymentTerms,
     ],
   );
   return result.rowCount === 1;
@@ -436,11 +560,11 @@ export async function applyStripeStatus(
     );
     changed = result.rowCount ?? 0;
   } else {
-    await database.query("UPDATE invoices SET stripe_status = $2, stripe_url = coalesce($3, stripe_url) WHERE stripe_invoice_id = $1 AND status = 'open'", [
-      stripeInvoiceId,
-      stripe.status,
-      stripe.url,
-    ]);
+    // Still open: what Stripe says was paid so far (a deposit) is kept too, so the balance shows.
+    await database.query(
+      "UPDATE invoices SET stripe_status = $2, stripe_url = coalesce($3, stripe_url), amount_paid_cents = $4 WHERE stripe_invoice_id = $1 AND status = 'open'",
+      [stripeInvoiceId, stripe.status, stripe.url, stripe.amountPaidCents > 0 ? stripe.amountPaidCents : null],
+    );
   }
   return changed === 1 ? getInvoiceByStripeId(stripeInvoiceId) : null;
 }
@@ -597,6 +721,27 @@ export async function recordEmailOnly(email: IncomingEmail, kind: EmailKind): Pr
 }
 
 /** Notes how a payment taken outside Stripe was made. Only on an invoice Stripe has marked paid. */
+export interface InvoicePayment {
+  id: string;
+  created_at: string;
+  amount_cents: number;
+  method: string;
+  note: string | null;
+}
+
+/** Keeps how a payment came in, once Stripe has it. The same id twice (a double click) is kept once. */
+export async function addInvoicePayment(payment: { id: string; invoiceId: string; amountCents: number; method: string; note: string | null }): Promise<void> {
+  await (await pool()).query(
+    "INSERT INTO invoice_payments (id, invoice_id, amount_cents, method, note) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
+    [payment.id, payment.invoiceId, payment.amountCents, payment.method, payment.note],
+  );
+}
+
+export async function listInvoicePayments(invoiceId: string): Promise<InvoicePayment[]> {
+  const result = await (await pool()).query<InvoicePayment>("SELECT id::text, created_at::text, amount_cents, method, note FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at, id", [invoiceId]);
+  return result.rows;
+}
+
 export async function setPaidNote(id: string, note: string): Promise<void> {
   await (await pool()).query("UPDATE invoices SET paid_note = $2, updated_at = now() WHERE id = $1 AND status = 'paid'", [id, note]);
 }

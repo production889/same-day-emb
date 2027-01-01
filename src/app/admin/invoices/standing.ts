@@ -1,48 +1,12 @@
-import { problems, totals } from "@/domain/invoice";
+import { problems } from "@/domain/invoice";
 import { businessToday } from "@/domain/pricing";
 import { toDraft, type InvoiceRow } from "@/server/invoice-db";
-import type { InvoiceSearch, ListedInvoice } from "@/server/list-search";
-
-import { calendarDay } from "../format";
+import type { ListedInvoice } from "@/server/list-search";
 
 /**
- * The Invoices list: what its address asks for, and for each invoice where it stands and the next step.
- * Pure code over a row, so it is easy to test and changes no data. The search itself is in server/list-search.ts.
+ * Where an invoice stands and the next step, for the Customers list. Pure code over a row, so it is easy to
+ * test and changes no data.
  */
-
-export const STATUSES = ["all", "draft", "open", "paid", "void"] as const;
-export const STATUS_TABS: Record<InvoiceSearch["status"], string> = { all: "All", draft: "Drafts", open: "Not paid", paid: "Paid", void: "Void" };
-
-export const DATES = ["any", "late", "week", "overdue", "month"] as const;
-export const DATE_LABELS: Record<InvoiceSearch["date"], string> = {
-  any: "Any date",
-  late: "Payment late",
-  week: "Needed in the next 7 days",
-  overdue: "Needed by, overdue",
-  month: "Created this month",
-};
-
-export const SORTS = ["action", "needed", "newest", "value"] as const;
-export const SORT_LABELS: Record<InvoiceSearch["sort"], string> = {
-  action: "Needs action first",
-  needed: "Needed by, soonest first",
-  newest: "Newest invoice",
-  value: "Highest total",
-};
-
-export type InvoiceQuery = Pick<InvoiceSearch, "q" | "status" | "date" | "sort">;
-
-export function readInvoiceQuery(params: { q?: string; status?: string; date?: string; sort?: string }): InvoiceQuery {
-  return {
-    q: (params.q ?? "").trim().slice(0, 80),
-    status: STATUSES.find((status) => status === params.status) ?? "all",
-    date: DATES.find((date) => date === params.date) ?? "any",
-    sort: SORTS.find((sort) => sort === params.sort) ?? "action",
-  };
-}
-
-/** True when anything other than the default view of a tab is asked for. */
-export const isFiltered = (query: InvoiceQuery): boolean => query.q !== "" || query.date !== "any" || query.sort !== "action";
 
 /** How many rows to show: a page, or more after "Show more". */
 export function readLimit(show: string | undefined, page: number): number {
@@ -50,7 +14,6 @@ export function readLimit(show: string | undefined, page: number): number {
   return Number.isInteger(asked) && asked > page ? Math.min(asked, page * 10) : page;
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const dayNumber = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 /** The shop's calendar day of a moment. */
 const shopDay = (moment: string | Date) => businessToday(new Date(moment));
@@ -66,14 +29,6 @@ export function paymentDue(invoice: Pick<InvoiceRow, "finalized_at" | "due_days"
   if (invoice.finalized_at === null || invoice.due_days === null) return null;
   return new Date((dayNumber(shopDay(invoice.finalized_at)) + invoice.due_days) * 86_400_000).toISOString().slice(0, 10);
 }
-
-/** The needed-by date in words. The customer's own words are shown as they wrote them. */
-export const neededBy = (deadline: string | null): string => (deadline === null || deadline === "" ? "Not given" : ISO_DAY.test(deadline) ? calendarDay(deadline) : deadline);
-
-/** Whether being near or past the needed-by date still matters, so a finished order isn't called overdue. */
-export const dueMatters = (invoice: Pick<InvoiceRow, "status">): boolean => invoice.status === "draft" || invoice.status === "open";
-
-export const invoiceTotal = (invoice: InvoiceRow): number | null => invoice.total_cents ?? totals(toDraft(invoice)).totalCents;
 
 export interface Standing {
   /** Its latest date in words, such as "Emailed Dec 20, due Dec 27". */

@@ -46,7 +46,11 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const submit = async (path, marker, extra = {}) => {
     const fields = formOn(await page(path), marker);
     if (fields === null) return { location: null, missing: true };
-    for (const [name, value] of Object.entries(extra)) fields.set(name, value);
+    // A null value unticks a box the page has ticked, the way a person would.
+    for (const [name, value] of Object.entries(extra)) {
+      if (value === null) fields.delete(name);
+      else fields.set(name, value);
+    }
     const response = await post(path, fields);
     return { location: response.headers.get("location"), fields, response };
   };
@@ -54,7 +58,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const invoiceIdFrom = (location) => location?.match(/\/admin\/invoices\/([0-9a-f-]{36})/)?.[1] ?? null;
 
   // This is the throwaway test database, and the stand-ins start empty each run, so invoicing starts empty too.
-  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media; DELETE FROM sms_agent_sessions");
+  await database.query("DELETE FROM invoice_emails; DELETE FROM invoices; DELETE FROM customers; DELETE FROM stripe_events; DELETE FROM email_intake_state; DELETE FROM sms_messages; DELETE FROM sms_opt_outs; DELETE FROM sms_media; DELETE FROM sms_agent_sessions; DELETE FROM invoice_settings");
 
   // --- Sign in -------------------------------------------------------------------------------
   check("the invoices page requires sign-in", (await get("/admin/invoices")).status !== 200);
@@ -63,14 +67,14 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const signedIn = await post("/admin/sign-in", signIn);
   cookie = (signedIn.headers.getSetCookie?.() ?? []).map((value) => value.split(";")[0]).join("; ");
   const list = await page("/admin/invoices");
-  check("staff can open the Invoices section, with a New invoice button", list.includes("New invoice") && list.includes("Invoices"));
+  check("staff can open the Invoices section, with a Create invoice button", list.includes("Create invoice") && list.includes("Invoices"));
 
   // --- 1. Manual invoice ---------------------------------------------------------------------
-  const created = await submit("/admin/invoices", "New invoice");
+  const created = await submit("/admin/invoices", "Create invoice");
   const manualId = invoiceIdFrom(created.location);
-  check("New invoice opens an empty draft", manualId !== null, String(created.location));
+  check("Create invoice opens an empty draft", manualId !== null, String(created.location));
   await post("/admin/invoices", created.fields);
-  check("clicking New invoice twice makes one draft", (await one("SELECT count(*)::int AS n FROM invoices WHERE source = 'manual'")).n === 1);
+  check("clicking Create invoice twice makes one draft", (await one("SELECT count(*)::int AS n FROM invoices WHERE source = 'manual'")).n === 1);
 
   const manualPath = `/admin/invoices/${manualId}`;
   const draftFields = {
@@ -91,43 +95,42 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     fulfillment: "shipping",
     deadline: "June 12",
     decoration: "left chest embroidery",
-    taxTreatment: "added",
-    taxAmount: "12.34",
+    chargeTax: "yes",
     notes: "Thank you for your order.",
   };
-  // First without a due date: the draft saves, and finalizing is blocked with the reason shown.
+  // First without paid in full or deposit: the draft saves, and finalizing is blocked with the reason shown.
   const firstSave = await submit(manualPath, "Save draft", draftFields);
   check("a draft saves", firstSave.location?.includes("notice=saved"), String(firstSave.location));
   let manualPage = await page(manualPath);
   check(
-    "the preview shows subtotal, discount, tax and total",
-    manualPage.includes("$489.00") && manualPage.includes("$20.00") && manualPage.includes("$12.34") && manualPage.includes("$481.34"),
+    "the preview shows subtotal, discount, tax worked out at 8.75% (items and setup, less discount) and total",
+    manualPage.includes("$489.00") && manualPage.includes("$20.00") && manualPage.includes("$39.73") && manualPage.includes("$508.73"),
   );
-  check("a draft with a missing detail says what to confirm", manualPage.includes("Choose when payment is due."));
+  check("a draft with a missing detail says what to confirm", manualPage.includes("Choose the payment terms: pay in full or deposit first."));
   const blocked = await submit(manualPath, "Finalize and get payment link");
   check("finalizing is blocked while a detail is missing", blocked.location?.includes("error=not-ready") && standIns.invoices.size === 0, String(blocked.location));
 
-  await submit(manualPath, "Save draft", { ...draftFields, dueDays: "7" });
+  await submit(manualPath, "Save draft", { ...draftFields, paymentTerms: "full" });
   check("saving a draft sends nothing to Stripe", standIns.invoices.size === 0 && standIns.customers.size === 0);
   const finalizeForm = formOn(await page(manualPath), "Finalize and get payment link");
   const finalized = await post(manualPath, finalizeForm);
   const manualRow = await one("SELECT status, stripe_invoice_id, stripe_url, total_cents, sent_at FROM invoices WHERE id = $1", [manualId]);
   const stripeManual = standIns.invoices.get(manualRow.stripe_invoice_id);
   check("finalizing is its own step and makes the Stripe invoice", finalized.headers.get("location")?.includes("notice=finalized") && manualRow.status === "open", JSON.stringify(manualRow));
-  check("Stripe's total equals the previewed total", manualRow.total_cents === 48134 && stripeManual?.lines.reduce((sum, line) => sum + line.amount, 0) === 48134);
+  check("Stripe's total equals the previewed total", manualRow.total_cents === 50873 && stripeManual?.lines.reduce((sum, line) => sum + line.amount, 0) === 50873);
   check(
     "the Stripe invoice has the lines, a negative discount and the tax line",
     stripeManual?.lines.some((line) => line.amount === 44400 && line.description.includes("24 × navy polos (Port Authority K500)")) &&
       stripeManual?.lines.some((line) => line.amount === -2000) &&
-      stripeManual?.lines.some((line) => line.amount === 1234 && line.description === "Sales tax"),
+      stripeManual?.lines.some((line) => line.amount === 3973 && line.description === "Sales tax"),
     JSON.stringify(stripeManual?.lines),
   );
   check("Stripe is told not to finalize or email on its own", stripeManual?.params.get("auto_advance") === "false" && stripeManual?.params.get("collection_method") === "send_invoice");
   check("finalizing does not email the customer", standIns.counts.invoiceSends === 0 && manualRow.sent_at === null);
   manualPage = await page(manualPath);
   check(
-    "the back office shows the Stripe invoice ID, payment link and status",
-    manualPage.includes(manualRow.stripe_invoice_id) && manualPage.includes(`https://invoice.stand-in.test/${manualRow.stripe_invoice_id}`) && manualPage.includes("Finalized, not paid"),
+    "the Stripe box is gone from the invoice page, and the invoice still has its Stripe payment link",
+    !manualPage.includes('id="stripe-heading"') && !manualPage.includes("Status in Stripe") && manualRow.stripe_url === `https://invoice.stand-in.test/${manualRow.stripe_invoice_id}` && manualPage.includes(">Not sent<"),
   );
   const again = await post(manualPath, finalizeForm);
   check("a second click on finalize makes no second Stripe invoice", standIns.invoices.size === 1 && again.headers.get("location")?.includes("error=not-ready"));
@@ -148,21 +151,21 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   standIns.payInvoice(manualRow.stripe_invoice_id);
   const paid = await webhook(standIns.signedEvent(paidEvent));
   const paidRow = await one("SELECT status, amount_paid_cents, paid_at FROM invoices WHERE id = $1", [manualId]);
-  check("a verified Stripe event marks the invoice paid", paid.status === 200 && paidRow.status === "paid" && paidRow.amount_paid_cents === 48134);
+  check("a verified Stripe event marks the invoice paid", paid.status === 200 && paidRow.status === "paid" && paidRow.amount_paid_cents === 50873);
   const replay = await (await webhook(standIns.signedEvent(paidEvent))).json();
   const afterReplay = await one("SELECT paid_at FROM invoices WHERE id = $1", [manualId]);
   check("a replayed Stripe event does nothing", replay.duplicate === true && String(afterReplay.paid_at) === String(paidRow.paid_at));
 
   // --- Payment taken in person (walk-in) ---------------------------------------------------------
-  const walkIn = await submit("/admin/invoices", "New invoice");
+  const walkIn = await submit("/admin/invoices", "Create invoice");
   const walkInId = invoiceIdFrom(walkIn.location);
   const walkInPath = `/admin/invoices/${walkInId}`;
-  await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", taxTreatment: "none", dueDays: "1" });
+  await submit(walkInPath, "Save draft", { customerName: "Walk-in Customer", desc_0: "black tees", style_0: "Gildan 5000", qty_0: "10", price_0: "12", fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
   check("Stripe drafts are made to hold only our lines: no pending items, no customer coupon, no Stripe tax", (() => {
     const created = [...standIns.invoices.values()].at(-1)?.params;
     return !created || (created.get("pending_invoice_items_behavior") === "exclude" && created.get("automatic_tax[enabled]") === "false" && created.get("discounts") === "");
   })());
-  check("a draft has no Record payment button", !(await page(walkInPath)).includes("Paid in person?"));
+  check("a draft has no Record payment button", !(await page(walkInPath)).includes("Record a payment"));
   // Stripe adds something of its own to the first draft (a leftover item, a coupon): the totals differ, so
   // nothing is finalized. The next try builds a fresh draft with new idempotency keys and goes through.
   standIns.settings.stripeExtraOnDraft = 500;
@@ -173,26 +176,50 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const retried = await submit(walkInPath, "Finalize and get payment link");
   check("trying again after a mismatch makes a fresh Stripe draft and finalizes", (await statusOf(walkInId)) === "open", retried.location);
   const walkInStripeId = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [walkInId])).stripe_invoice_id;
-  check("a finalized invoice offers Record payment", (await page(walkInPath)).includes("Paid in person?"));
+  const openPage = await page(walkInPath);
+  check("a finalized invoice has a Payment button under the total, with Record a payment", /popovertarget="paid-sheet"[^>]*>(?:<[^>]+>)*Payment</i.test(openPage) && openPage.includes("Record a payment") && openPage.includes('value="120.00"'), openPage.match(/.{80}paid-sheet.{200}/)?.[0]);
   const noMethod = await submit(walkInPath, "Record payment", { confirm: "yes" });
   const noConfirm = await submit(walkInPath, "Record payment", { method: "Cash" });
+  const badAmount = await submit(walkInPath, "Record payment", { method: "Cash", amount: "lots", confirm: "yes" });
+  const tooMuch = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "500", confirm: "yes" });
   check(
-    "recording a payment needs a method and the box ticked, and changes nothing otherwise",
-    noMethod.location?.includes("error=pay-method") && noConfirm.location?.includes("error=pay-confirm") && (await statusOf(walkInId)) === "open" && standIns.counts.outOfBandPays === 0,
+    "recording a payment needs a method, an amount no more than is left, and the box ticked, and changes nothing otherwise",
+    noMethod.location?.includes("error=pay-method") && noConfirm.location?.includes("error=pay-confirm") && badAmount.location?.includes("error=pay-amount") && tooMuch.location?.includes("error=pay-too-much") && (await statusOf(walkInId)) === "open" && standIns.counts.outOfBandPays === 0 && standIns.counts.partPayments === 0,
   );
+  // A deposit is a part payment in Stripe: reported as a payment record and attached to the invoice.
+  standIns.settings.stripeRefusesPartPayments = true;
+  const refused = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", confirm: "yes" });
+  standIns.settings.stripeRefusesPartPayments = false;
+  check(
+    "when Stripe won't take a deposit, nothing is recorded and the page says so",
+    refused.location?.includes("error=stripe-failed") && (await statusOf(walkInId)) === "open" && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 0,
+  );
+  const deposit = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", note: "conf 881", confirm: "yes" });
+  const afterDeposit = await one("SELECT status, amount_paid_cents, public_token FROM invoices WHERE id = $1", [walkInId]);
+  const depositRecord = [...standIns.paymentRecords.values()].find((record) => record.attached);
+  check(
+    "a $50 Zelle deposit is recorded in Stripe; the invoice stays open with $50 paid",
+    deposit.location?.includes("notice=deposit-recorded") && afterDeposit.status === "open" && afterDeposit.amount_paid_cents === 5000 && depositRecord?.amount === 5000 && depositRecord?.version === "2026-09-30.endive" && depositRecord?.method === "Zelle: conf 881",
+    JSON.stringify(afterDeposit),
+  );
+  const partPage = (await page(walkInPath)).replace(/<!-- -->/g, "");
+  check("the page shows what was paid and what is left, and the deposit", partPage.includes("Paid $50.00") && partPage.includes("$70.00 left") && partPage.includes("conf 881") && partPage.includes('value="70.00"') && partPage.includes("Part paid"));
+  check("the customer's link asks for what is left", afterDeposit.public_token === null || (await (await fetch(`${origin}/i/${afterDeposit.public_token}`)).text()).replace(/<!-- -->/g, "").includes("Pay $70.00"));
+  await post(walkInPath, deposit.fields);
+  check("a second click on the deposit records nothing more", standIns.counts.partPayments === 1 && (await one("SELECT amount_paid_cents FROM invoices WHERE id = $1", [walkInId])).amount_paid_cents === 5000 && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 1);
   const recorded = await submit(walkInPath, "Record payment", { method: "Cash", note: "receipt 12", confirm: "yes" });
   const walkInRow = await one("SELECT status, paid_note, amount_paid_cents FROM invoices WHERE id = $1", [walkInId]);
   check(
-    "a cash payment is recorded in Stripe as paid outside Stripe, and the invoice turns Paid",
-    recorded.location?.includes("notice=payment-recorded") && walkInRow.status === "paid" && walkInRow.paid_note === "Cash: receipt 12" && standIns.invoices.get(walkInStripeId)?.status === "paid" && standIns.invoices.get(walkInStripeId)?.paidOutOfBand === true,
+    "the rest in cash is recorded in Stripe as paid outside Stripe, and the invoice turns Paid",
+    recorded.location?.includes("notice=payment-recorded") && walkInRow.status === "paid" && walkInRow.paid_note === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00" && standIns.invoices.get(walkInStripeId)?.status === "paid" && standIns.invoices.get(walkInStripeId)?.paidOutOfBand === true,
     JSON.stringify(walkInRow),
   );
-  check("the amount paid is the invoice total even when Stripe reports none", walkInRow.amount_paid_cents === 12000, String(walkInRow.amount_paid_cents));
+  check("the amount paid is the invoice total even when Stripe reports only the deposit", walkInRow.amount_paid_cents === 12000, String(walkInRow.amount_paid_cents));
   const pageAfter = await page(walkInPath);
-  check("the page says how it was paid", pageAfter.includes("Paid outside Stripe (Cash: receipt 12)"));
+  check("the receipt says how it was paid", (await page(`${walkInPath}/receipt`)).includes("Cash: receipt 12"));
   await post(walkInPath, recorded.fields);
   await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
-  check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Cash: receipt 12");
+  check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00");
 
   // --- Order slip for the bag -----------------------------------------------------------------
   const slipPath = `${walkInPath}/slip`;
@@ -254,8 +281,161 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     JSON.stringify(copyEmail ?? null).slice(0, 300),
   );
   check("the typed address is saved to the customer", (await one("SELECT c.email FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).email === "walkin@example.test");
-  const draftPage = await page(`/admin/invoices/${(await submit("/admin/invoices", "New invoice")).location?.split("/").at(-1)}`);
-  check("a draft has no print or email buttons", !draftPage.includes("Print or download PDF") && !draftPage.includes("Email a copy"));
+  const draftPage = await page(`/admin/invoices/${(await submit("/admin/invoices", "Create invoice")).location?.split("/").at(-1)}`);
+  const draftId = draftPage.match(/name="id" value="([0-9a-f-]{36})"/)?.[1];
+  check("a draft has no PDF, link or email buttons", !draftPage.includes("Download PDF") && !draftPage.includes("Copy link") && !draftPage.includes("Email a copy"));
+  check("a draft has no PDF to download", draftId !== undefined && (await get(`/admin/invoices/${draftId}/pdf`)).status === 404);
+
+  // --- The invoice PDF and the customer's link ---------------------------------------------------
+  const paidPage = await page(walkInPath);
+  check("a finished invoice opens on the invoice itself, with Download PDF and the customer's link", paidPage.includes("BALANCE DUE") && paidPage.includes(`/admin/invoices/${walkInId}/pdf`) && paidPage.includes("Copy link"));
+  const pdf = await get(`/admin/invoices/${walkInId}/pdf`);
+  const pdfBytes = Buffer.from(await pdf.arrayBuffer());
+  check("Download PDF gives a PDF of the invoice", pdf.status === 200 && pdf.headers.get("content-type") === "application/pdf" && pdfBytes.subarray(0, 5).toString() === "%PDF-");
+  check("the back-office PDF needs sign-in", (await fetch(`${origin}/admin/invoices/${walkInId}/pdf`, { redirect: "manual" })).status === 401);
+  const linkToken = paidPage.match(/\/i\/([0-9a-f]{64})/)?.[1];
+  const customerPage = linkToken ? await (await fetch(`${origin}/i/${linkToken}`)).text() : "";
+  check("the customer's link opens the invoice without signing in, marked paid", customerPage.includes("BALANCE DUE") && customerPage.includes("PAID") && customerPage.includes("Walk-in Customer"));
+  const customerPdf = linkToken ? await fetch(`${origin}/i/${linkToken}/pdf`) : null;
+  check("the customer's link has the PDF too", customerPdf?.status === 200 && customerPdf.headers.get("content-type") === "application/pdf");
+  check("a made-up link finds nothing", (await fetch(`${origin}/i/${"0".repeat(64)}`)).status === 404 && (await fetch(`${origin}/i/${"0".repeat(64)}/pdf`)).status === 404);
+  check("a draft never gets a customer link", (await one("SELECT public_token FROM invoices WHERE id = $1", [draftId])).public_token === null);
+
+  // --- Customize: how every invoice looks, and Invoice Details ---------------------------------------
+  const walkInTotal = (await one("SELECT total_cents FROM invoices WHERE id = $1", [walkInId])).total_cents;
+  const customizePath = `/admin/invoices/customize?invoice=${walkInId}`;
+  check("the Customize screen opens on the invoice", (await page(customizePath)).includes("Customize") && (await page(customizePath)).includes("BALANCE DUE"));
+  const looked = await submit(customizePath, 'name="gradient"', { title: "Functional Shop | Test", color: "#DC2626", gradient: "on", terms: "Pay within 7 days.", fontSize: "l" });
+  const savedLook = (await one("SELECT look FROM invoice_settings"))?.look ?? {};
+  check(
+    "Customize saves the look",
+    looked.location?.includes("result=saved") && savedLook.title === "Functional Shop | Test" && savedLook.color === "#dc2626" && savedLook.gradient === true && savedLook.fontSize === "l",
+    JSON.stringify(savedLook),
+  );
+  await submit(customizePath, 'name="gradient"', { color: "red", fontSize: "huge" });
+  const keptLook = (await one("SELECT look FROM invoice_settings")).look;
+  check("a color or size that isn't one of the options is not saved", keptLook.color === "#dc2626" && keptLook.fontSize === "l");
+  const styledPage = await page(walkInPath);
+  check("the invoice is drawn in the saved look", styledPage.includes("Functional Shop | Test") && styledPage.includes("--inv-accent:#dc2626") && styledPage.includes("Pay within 7 days."));
+  const styledCustomer = linkToken ? await (await fetch(`${origin}/i/${linkToken}`)).text() : "";
+  check("the customer's copy is drawn in the saved look too", styledCustomer.includes("Functional Shop | Test") && styledCustomer.includes("Pay within 7 days."));
+  check("the PDF still downloads in the new look", (await get(`/admin/invoices/${walkInId}/pdf`)).status === 200);
+
+  const customizePage = await page(customizePath);
+  const logoFields = formOn(customizePage, 'id="logo-form"');
+  const uploadLogo = async (bytes, name) => {
+    const fields = formOn(customizePage, 'id="logo-form"');
+    fields.set("logo", new Blob([bytes]), name);
+    return (await post(customizePath, fields)).headers.get("location") ?? "";
+  };
+  check("the logo upload form is on the Customize screen", logoFields !== null);
+  check("a logo that isn't a PNG or JPEG is refused", (await uploadLogo(Buffer.from("<svg onload=alert(1)>"), "logo.png")).includes("result=logo-type") && (await one("SELECT logo FROM invoice_settings")).logo === null);
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf000000030101005a4d0d0a0000000049454e44ae426082", "hex");
+  check("a PNG logo is saved", (await uploadLogo(png, "logo.png")).includes("result=logo-saved"));
+  const logoResponse = await fetch(`${origin}/invoice-logo`);
+  check("the logo is served as a PNG", logoResponse.status === 200 && logoResponse.headers.get("content-type") === "image/png");
+  check("the invoice shows the uploaded logo, and its PDF still downloads", (await page(walkInPath)).includes("/invoice-logo?v=") && (await get(`/admin/invoices/${walkInId}/pdf`)).status === 200);
+
+  const detailed = await submit(walkInPath, "Save details", { headline: "Spring uniforms", poNumber: "PO-7781" });
+  const detailedPage = await page(walkInPath);
+  check(
+    "Invoice Details saves a headline and PO number on a finished invoice, and no amount changes",
+    detailed.location?.includes("notice=details-saved") && detailedPage.includes("Spring uniforms") && detailedPage.includes("PO-7781") && (await one("SELECT total_cents FROM invoices WHERE id = $1", [walkInId])).total_cents === walkInTotal,
+  );
+
+  // --- Edit a finalized invoice: a revision in the full editor ------------------------------------
+  // Stripe can't change a finalized invoice's lines. Edit opens a draft copy; finalizing it voids the
+  // original in Stripe, makes a new Stripe invoice, and moves the customer's link to it.
+  const toRevise = await submit("/admin/invoices", "Create invoice");
+  const reviseId = invoiceIdFrom(toRevise.location);
+  const revisePath = `/admin/invoices/${reviseId}`;
+  await submit(revisePath, "Save draft", {
+    customerName: "Casey Revise",
+    customerEmail: "casey.revise@example.test",
+    desc_0: "white tees",
+    style_0: "Gildan 5000",
+    qty_0: "20",
+    price_0: "10",
+    fulfillment: "pickup",
+    paymentTerms: "full",
+    chargeTax: null,
+    notes: "Original note",
+  });
+  await submit(revisePath, "Finalize and get payment link");
+  const reviseOriginal = await one("SELECT status, stripe_invoice_id, total_cents FROM invoices WHERE id = $1", [reviseId]);
+  check("an invoice to revise is finalized", reviseOriginal.status === "open" && reviseOriginal.total_cents === 20000, JSON.stringify(reviseOriginal));
+  const reviseToken = (await page(revisePath)).match(/\/i\/([0-9a-f]{64})/)?.[1];
+  const stripeBeforeRevision = standIns.invoices.size;
+  const editClick = await submit(revisePath, "Edit</button>");
+  const revisionId = invoiceIdFrom(editClick.location);
+  const revisionPath = `/admin/invoices/${revisionId}`;
+  check("Edit on a finalized invoice opens a draft in the full editor", revisionId !== null && revisionId !== reviseId && editClick.location?.includes("notice=revising"), String(editClick.location));
+  const editAgain = await post(revisePath, editClick.fields);
+  check("Edit again opens the same revision, not a second one", invoiceIdFrom(editAgain.headers.get("location")) === revisionId && (await one("SELECT count(*)::int AS n FROM invoices WHERE revises_id = $1", [reviseId])).n === 1);
+  const revisionPage = await page(revisionPath);
+  check(
+    "the revision starts as a copy of the invoice: customer, lines and notes",
+    revisionPage.includes("Revising invoice") && revisionPage.includes("Casey Revise") && revisionPage.includes('value="white tees"') && revisionPage.includes('value="10.00"') && revisionPage.includes("Original note"),
+  );
+  check(
+    "opening a revision changes nothing in Stripe or for the customer",
+    standIns.invoices.size === stripeBeforeRevision && standIns.invoices.get(reviseOriginal.stripe_invoice_id)?.status === "open" && (await statusOf(reviseId)) === "open",
+  );
+  check("the original says a revision is being edited", (await page(revisePath)).includes("A revision of this invoice is being edited"));
+  await submit(revisionPath, "Save draft", { qty_0: "25", price_0: "12", notes: "Revised note" });
+  check("the customer still sees the original while the revision is a draft", (await (await fetch(`${origin}/i/${reviseToken}`)).text()).includes("$200.00"));
+  const revisionFinal = await submit(revisionPath, "Finalize revision and void");
+  const revisionRow = await one("SELECT status, total_cents, stripe_invoice_id, public_token, notes FROM invoices WHERE id = $1", [revisionId]);
+  const originalAfter = await one("SELECT status, public_token, total_cents FROM invoices WHERE id = $1", [reviseId]);
+  check(
+    "finalizing the revision voids the original in Stripe and makes a new Stripe invoice for the new total",
+    revisionFinal.location?.includes("notice=finalized") &&
+      revisionRow.status === "open" &&
+      revisionRow.total_cents === 30000 &&
+      originalAfter.status === "void" &&
+      originalAfter.total_cents === 20000 &&
+      standIns.invoices.get(reviseOriginal.stripe_invoice_id)?.status === "void" &&
+      standIns.invoices.size === stripeBeforeRevision + 1 &&
+      standIns.invoices.get(revisionRow.stripe_invoice_id)?.params.get("metadata[sde_revises_invoice_id]") === reviseId,
+    JSON.stringify({ revisionFinal: revisionFinal.location, revisionRow, originalAfter }),
+  );
+  const movedPage = await (await fetch(`${origin}/i/${reviseToken}`)).text();
+  check(
+    "the customer's link keeps working and now opens the revised invoice",
+    revisionRow.public_token === reviseToken && originalAfter.public_token === null && movedPage.includes("$300.00") && movedPage.includes("Revised note"),
+  );
+  check("the original links to the invoice that replaced it", (await page(revisePath)).includes("Replaced by the revised invoice") && (await page(revisePath)).includes(revisionPath));
+  const editVoid = await post(revisePath, editClick.fields);
+  check("a voided invoice can't be revised again", editVoid.headers.get("location")?.includes("error=not-revisable"));
+
+  // The customer pays the original while staff are editing: the revision stops, and nothing is voided.
+  const raced = await submit("/admin/invoices", "Create invoice");
+  const racedId = invoiceIdFrom(raced.location);
+  const racedPath = `/admin/invoices/${racedId}`;
+  await submit(racedPath, "Save draft", { customerName: "Jamie Race", customerEmail: "jamie.race@example.test", desc_0: "caps", qty_0: "12", price_0: "15", fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
+  await submit(racedPath, "Finalize and get payment link");
+  const racedStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [racedId])).stripe_invoice_id;
+  const racedRevisionId = invoiceIdFrom((await submit(racedPath, "Edit</button>")).location);
+  await submit(`/admin/invoices/${racedRevisionId}`, "Save draft", { price_0: "9" });
+  standIns.payInvoice(racedStripe);
+  const stripeBeforeRace = standIns.invoices.size;
+  const racedFinal = await submit(`/admin/invoices/${racedRevisionId}`, "Finalize revision and void");
+  check(
+    "a revision of an invoice the customer already paid is not finalized, and nothing is voided",
+    racedFinal.location?.includes("error=original-paid") &&
+      (await statusOf(racedId)) === "paid" &&
+      (await statusOf(racedRevisionId)) === "draft" &&
+      standIns.invoices.size === stripeBeforeRace &&
+      standIns.invoices.get(racedStripe)?.status === "paid",
+    String(racedFinal.location),
+  );
+  const discarded = await submit(`/admin/invoices/${racedRevisionId}`, "Delete</button>");
+  check(
+    "deleting a revision goes back to the original, unchanged",
+    discarded.location?.includes(`/admin/invoices/${racedId}?notice=revision-discarded`) && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [racedRevisionId])).n === 0,
+    String(discarded.location),
+  );
+  check("a paid invoice's Edit explains that Stripe keeps its amounts", (await page(racedPath)).includes("Stripe keeps its items and amounts"));
 
   // --- 2. Approved quote to invoice ----------------------------------------------------------
   const quoteId = randomUUID();
@@ -279,7 +459,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     fromQuote.status === "draft" && fromQuote.quote_id === quoteId && quoteCents === 65250 && fromQuote.items[0].unitCents === 1234 && fromQuote.items[0].quantity === 50 && fromQuote.items.every((item) => item.priceSource === "quote"),
     JSON.stringify(fromQuote.items),
   );
-  await submit(quoteInvoicePath, "Save draft", { fulfillment: "pickup", dueDays: "7", desc_0: "hoodies", qty_0: "50", price_0: "1.00", discount: "500", taxTreatment: "none" });
+  await submit(quoteInvoicePath, "Save draft", { fulfillment: "pickup", paymentTerms: "full", desc_0: "hoodies", qty_0: "50", price_0: "1.00", discount: "500" });
   const afterTamper = await one("SELECT items, tax_treatment, fulfillment FROM invoices WHERE id = $1", [quoteInvoiceId]);
   check(
     "an invoice made from a quote keeps the quote's prices even if other prices are posted",
@@ -289,6 +469,15 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const quoteInvoice = await one("SELECT status, stripe_invoice_id, total_cents FROM invoices WHERE id = $1", [quoteInvoiceId]);
   check("the quote's invoice finalizes for the approved total", quoteFinal.location?.includes("notice=finalized") && quoteInvoice.total_cents === 65250, JSON.stringify(quoteInvoice));
   check("the quote page links to its invoice", (await page(quotePath)).includes(`/admin/invoices/${quoteInvoiceId}`));
+  const quoteRevision = await submit(quoteInvoicePath, "Edit</button>");
+  const quoteRevisionId = invoiceIdFrom(quoteRevision.location);
+  const quoteRevisionRow = quoteRevisionId ? await one("SELECT status, quote_id, items FROM invoices WHERE id = $1", [quoteRevisionId]) : null;
+  check(
+    "an invoice from a quote can be revised too, keeping the quote's prices",
+    quoteRevisionRow?.status === "draft" && quoteRevisionRow.quote_id === quoteId && JSON.stringify(quoteRevisionRow.items) === JSON.stringify(fromQuote.items),
+    String(quoteRevision.location),
+  );
+  await submit(`/admin/invoices/${quoteRevisionId}`, "Delete</button>");
   standIns.payInvoice(quoteInvoice.stripe_invoice_id);
   await webhook(standIns.signedEvent({ id: "evt_test_paid_2", type: "invoice.paid", data: { object: { id: quoteInvoice.stripe_invoice_id } } }));
   const paidQuote = await one("SELECT status, amount_paid, paid_note FROM quotes WHERE id = $1", [quoteId]);
@@ -358,13 +547,13 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   check("both emails are attached to the one draft", (await one("SELECT count(*)::int AS n FROM invoice_emails WHERE invoice_id = $1", [hats[0].id])).n === 2);
 
   const hatsToFix = await page(hatsPath);
-  check("each thing to confirm links to its field, and Finalize is locked", ["price_0", "style_0", "taxTreatment", "dueDays"].every((name) => hatsToFix.includes(`href="#field-${name}"`) && hatsToFix.includes(`id="field-${name}"`)));
+  check("each thing to confirm links to its field", ["price_0", "style_0", "paymentTerms", "review"].every((name) => hatsToFix.includes(`href="#field-${name}"`) && hatsToFix.includes(`id="field-${name}"`)));
 
   const hatFinalizeBlocked = await submit(hatsPath, "Finalize and get payment link");
   check("the email draft can't be finalized before staff confirm style and price", hatFinalizeBlocked.location?.includes("error=not-ready") && standIns.invoices.size === stripeInvoicesBefore);
 
   // Staff verify the style and the price, choose tax and terms, and mark it reviewed.
-  await submit(hatsPath, "Save draft", { desc_0: "black hats", style_0: "Richardson 112", qty_0: "100", price_0: "14.25", from_0: "email", fulfillment: "pickup", taxTreatment: "none", dueDays: "7" });
+  await submit(hatsPath, "Save draft", { desc_0: "black hats", style_0: "Richardson 112", qty_0: "100", price_0: "14.25", from_0: "email", fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
   const unreviewed = await submit(hatsPath, "Finalize and get payment link");
   check("it still can't be finalized until someone marks it reviewed", unreviewed.location?.includes("error=not-ready"));
   check("marking reviewed needs the box ticked", (await submit(hatsPath, "Mark reviewed")).location?.includes("error=review-confirm"));
@@ -410,7 +599,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   );
   check("the deadline is kept in the customer's own words", quoteDraft?.deadline === "by next Friday", String(quoteDraft?.deadline));
   const quoteDraftPath = `/admin/invoices/${quoteDraft.id}`;
-  await submit(quoteDraftPath, "Save draft", { desc_0: "navy polos", style_0: "K500", qty_0: "30", price_0: "19", from_0: "email", fulfillment: "pickup", taxTreatment: "none", dueDays: "7" });
+  await submit(quoteDraftPath, "Save draft", { desc_0: "navy polos", style_0: "K500", qty_0: "30", price_0: "19", from_0: "email", fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
   const quoteBlocked = await submit(quoteDraftPath, "Finalize and get payment link");
   check(
     "a quote request with every field filled in still can't be finalized until staff confirm the order",
@@ -442,7 +631,8 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
       injected.decoration === null,
     JSON.stringify(injected),
   );
-  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 4);
+  // Four from the invoices above, and three from the revision checks: two finalized originals and one revision.
+  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 7);
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 
@@ -461,7 +651,10 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const walkInPage = await page(walkInPath);
   const walkInCustomer = await one("SELECT c.id, c.stripe_customer_id FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId]);
   const customerPath = `/admin/customers/${walkInCustomer.id}?invoice=${walkInId}`;
-  check("a finalized invoice shows a billing address box and an Edit customer button", walkInPage.includes("Billing address") && walkInPage.includes("Not on file yet") && walkInPage.includes(`/admin/customers/${walkInCustomer.id}`));
+  check(
+    "a finalized invoice shows only the invoice, with Edit customer in its More menu",
+    !walkInPage.includes("What was invoiced") && walkInPage.includes("Edit customer and billing address") && walkInPage.includes(`/admin/customers/${walkInCustomer.id}?invoice=${walkInId}`),
+  );
   check("the customer page requires sign-in", (await fetch(`${origin}${customerPath}`, { redirect: "manual" })).status !== 200);
   const badZip = await submit(customerPath, "Save customer", { addressZip: "924" });
   check("a ZIP code that doesn't look right is refused", badZip.location?.includes("error=bad-zip"));
@@ -478,14 +671,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     stripeCustomer?.get("address[line1]") === "123 Main St" && stripeCustomer?.get("address[state]") === "CA" && stripeCustomer?.get("address[postal_code]") === "92408" && stripeCustomer?.get("address[country]") === "US",
   );
   check("the invoice shows the address in its box", (await page(walkInPath)).includes("San Bernardino, CA 92408"));
-  // Searching and filtering the lists.
-  const hatNumber = (await one("SELECT number FROM invoices WHERE id = $1", [hats[0].id])).number;
-  const hatLink = `/admin/invoices/${hats[0].id}`;
-  const finds = async (query) => (await page(`/admin/invoices?${new URLSearchParams(query)}`)).includes(hatLink);
-  check("invoices are found by customer, item and number", (await finds({ q: "whitfield" })) && (await finds({ q: "black HATS dana" })) && (await finds({ q: `#${hatNumber}` })));
-  check("a search that matches nothing says so, and odd characters are just text", !(await finds({ q: "100%_' OR 1=1 --" })) && (await page("/admin/invoices?q=zzzz")).includes("No invoices match."));
-  check("invoices are filtered by status, and an unknown filter is ignored", !(await finds({ status: "draft" })) && (await finds({ status: "nope", date: "nope", sort: "nope" })));
-  for (const query of ["date=late", "date=week", "date=overdue", "date=month&sort=value", "sort=needed", "sort=newest"]) check(`the invoice list opens with ${query}`, (await page(`/admin/invoices?${query}`)).includes("Search and sort invoices"));
+  // Searching and filtering the customers.
   check("customers are found by name", (await page("/admin/customers?q=whitfield")).includes("Dana Whitfield") && !(await page("/admin/customers?q=zzzz")).includes("Dana Whitfield"));
   for (const query of ["view=unpaid", "view=draft", "view=missing", "last=30&sort=name", "last=365&sort=recent", "last=old", "last=none"]) check(`the customer list opens with ${query}`, (await page(`/admin/customers?${query}`)).includes("Search and sort customers"));
 
@@ -556,6 +742,45 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   const { id: fakeId } = await (await startUpload("customer", walkInCustomer.id, "fake.pdf", 9)).json();
   await putPart(fakeId, 0, Buffer.from("not a pdf"));
   check("a renamed file sent in parts is refused", (await finish(fakeId)).status === 400 && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [fakeId])).n === 0);
+  // The design library's own "Add a design": pick a customer, send an embroidery file the same way.
+  const libraryPage = (await page("/admin/digitizing/library")).replace(/<!-- -->/g, "");
+  check(
+    "the design library has Add a design, with a customer to pick and embroidery files only",
+    libraryPage.includes("Add a design") && libraryPage.includes('<select name="ownerId"') && libraryPage.includes(`value="${walkInCustomer.id}"`) && /accept="\.dst,[^"]*"/.test(libraryPage) && !/accept="[^"]*\.pdf/.test(libraryPage.slice(libraryPage.indexOf("Add a design"))),
+  );
+  const libraryDst = Buffer.from("LA:Library test     \r");
+  const { id: libraryId } = await (await startUpload("customer", walkInCustomer.id, "Library added.dst", libraryDst.length)).json();
+  await putPart(libraryId, 0, libraryDst);
+  const libraryDone = await finish(libraryId);
+  const afterAdd = (await page("/admin/digitizing/library?files=added-1")).replace(/<!-- -->/g, "");
+  check("a design added from the library shows in it, on the chosen customer", libraryDone.status === 200 && afterAdd.includes(`href="/admin/digitizing/library/${libraryId}"`) && afterAdd.includes("Library added") && afterAdd.includes("1 design added"));
+  // Adding to that design from its own page: the file takes the design's name and its own extension.
+  const libraryDesignPage = (await page(`/admin/digitizing/library/${libraryId}`)).replace(/<!-- -->/g, "");
+  check("a design's page offers to add files to it, under its name", libraryDesignPage.includes("Add files to this design") && libraryDesignPage.includes("Library added.dst"));
+  const { id: addedEmbId } = await (await startUpload("customer", walkInCustomer.id, "Library added.EMB", 9)).json();
+  await putPart(addedEmbId, 0, Buffer.from("emb bytes"));
+  await finish(addedEmbId);
+  const withEmb = (await page(`/admin/digitizing/library/${libraryId}`)).replace(/<!-- -->/g, "");
+  check("a file added to a design shows with it, as one design", withEmb.includes("Library added.EMB") && withEmb.includes("Library added.dst") && (await page("/admin/digitizing/library?q=library+added")).split(`href="/admin/digitizing/library/`).length === 2);
+  const moveForm = formOn(withEmb, "Save customer");
+  moveForm.set("customerId", "00000000-0000-0000-0000-000000000000");
+  const moved = await post(`/admin/digitizing/library/${libraryId}`, moveForm);
+  const movedRows = (await database.query("SELECT DISTINCT owner_type FROM attachments WHERE id = ANY($1::uuid[])", [[libraryId, addedEmbId]])).rows.map((row) => row.owner_type);
+  check("a customer's design can be moved to No customer, all its files together", moved.headers.get("location")?.endsWith("notice=moved") && movedRows.join() === "library", JSON.stringify(movedRows));
+  // No customer: the design is kept in the library alone, and can be removed only there.
+  const NO_CUSTOMER = "00000000-0000-0000-0000-000000000000";
+  check("No customer is the library form's first choice", libraryPage.includes(`<option value="${NO_CUSTOMER}" selected`) || new RegExp(`<select name="ownerId"[^>]*>\\s*<option value="${NO_CUSTOMER}"`).test(libraryPage));
+  check("a library-only upload must use the library's own id", (await startUpload("library", walkInCustomer.id, "Loose.dst", 5)).status === 404);
+  const { id: looseId } = await (await startUpload("library", NO_CUSTOMER, "Loose design.dst", libraryDst.length)).json();
+  await putPart(looseId, 0, libraryDst);
+  const looseDone = await finish(looseId);
+  const withLoose = (await page("/admin/digitizing/library?q=loose")).replace(/<!-- -->/g, "");
+  check(
+    "a design with no customer is kept in the library, says No customer, and has its own Remove",
+    looseDone.status === 200 && (await one("SELECT owner_type FROM attachments WHERE id = $1", [looseId])).owner_type === "library" && withLoose.includes("Loose design") && withLoose.includes("No customer") && withLoose.includes(`href="/admin/digitizing/library/${looseId}"`),
+  );
+  const removedLoose = await submit(`/admin/digitizing/library/${looseId}`, `name="fileId" value="${looseId}"`, { confirm: "yes" });
+  check("removing it on its page takes it out and comes back to the library", removedLoose.location?.includes("/admin/digitizing/library?notice=removed") === true && (await one("SELECT count(*)::int AS n FROM attachments WHERE id = $1", [looseId])).n === 0);
   const removeNoConfirm = await submit(walkInPath, "Remove");
   check("removing a file needs the box ticked", (await one("SELECT count(*)::int AS n FROM attachments WHERE owner_id = $1", [walkInId])).n === 2 && removeNoConfirm.location !== null);
   const sharedQuote = await one("SELECT id, public_token FROM quotes WHERE public_token ~ '^[0-9a-f]{64}$' AND status IN ('approved', 'paid') ORDER BY updated_at DESC LIMIT 1");
@@ -572,6 +797,161 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
       customerPage.includes(`/q/${sharedQuote.public_token}/files/${shownFile.id}`) && !customerPage.includes(hiddenFile.id) && (await fetch(`${origin}/q/${sharedQuote.public_token}/files/${shownFile.id}`)).status === 200 && (await fetch(`${origin}/q/${sharedQuote.public_token}/files/${hiddenFile.id}`)).status === 404,
     );
   }
+
+  // --- Trash can on the Invoices list ---------------------------------------------------------------
+  // A draft is deleted for good. A finalized invoice can't be deleted in Stripe, so ours is hidden and
+  // kept: an unpaid one is voided in Stripe first, a paid one keeps its payment. Both can be restored.
+  const trashMarker = (number) => `aria-label="Delete invoice INV${number}"`;
+  const numberOf = async (id) => (await one("SELECT number::text AS n FROM invoices WHERE id = $1", [id])).n;
+  const newFinalized = async (name, price) => {
+    const made = await submit("/admin/invoices", "Create invoice");
+    const id = invoiceIdFrom(made.location);
+    await submit(`/admin/invoices/${id}`, "Save draft", { customerName: name, customerEmail: `${name.split(" ")[0].toLowerCase()}@example.test`, desc_0: "tees", qty_0: "10", price_0: price, fulfillment: "pickup", paymentTerms: "full", chargeTax: null });
+    await submit(`/admin/invoices/${id}`, "Finalize and get payment link");
+    return id;
+  };
+
+  const trashDraft = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
+  const trashDraftNumber = await numberOf(trashDraft);
+  const listPage = await page("/admin/invoices");
+  check("every invoice on the list has a trash can", listPage.includes(trashMarker(trashDraftNumber)));
+  const unconfirmed = await submit("/admin/invoices", trashMarker(trashDraftNumber), { confirm: null });
+  check("without the confirmation nothing is deleted", unconfirmed.location?.includes("notice=delete-confirm") && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [trashDraft])).n === 1, String(unconfirmed.location));
+  const draftGone = await submit("/admin/invoices", trashMarker(trashDraftNumber));
+  check(
+    "the trash can deletes a draft for good and stays on the list",
+    draftGone.location?.startsWith("/admin/invoices?") && draftGone.location.includes("notice=remove-deleted") && (await one("SELECT count(*)::int AS n FROM invoices WHERE id = $1", [trashDraft])).n === 0,
+    String(draftGone.location),
+  );
+
+  const trashOpen = await newFinalized("Robin Trash", "11");
+  const trashOpenStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [trashOpen])).stripe_invoice_id;
+  const stripeCountBeforeTrash = standIns.invoices.size;
+  const openGone = await submit("/admin/invoices", trashMarker(await numberOf(trashOpen)));
+  const openRow = await one("SELECT status, deleted_at FROM invoices WHERE id = $1", [trashOpen]);
+  check(
+    "deleting an unpaid invoice voids it in Stripe first, so it can't be paid, and keeps our record",
+    openGone.location?.includes("notice=remove-voided-and-hidden") && openRow.status === "void" && openRow.deleted_at !== null && standIns.invoices.get(trashOpenStripe)?.status === "void" && standIns.invoices.size === stripeCountBeforeTrash,
+    JSON.stringify({ location: openGone.location, openRow }),
+  );
+  check("a deleted invoice is gone from the list", !(await page("/admin/invoices")).includes(`/admin/invoices/${trashOpen}"`));
+
+  const trashPaid = await newFinalized("Sky Paid", "13");
+  const trashPaidStripe = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [trashPaid])).stripe_invoice_id;
+  standIns.payInvoice(trashPaidStripe);
+  await webhook(standIns.signedEvent({ id: "evt_test_paid_trash", type: "invoice.paid", data: { object: { id: trashPaidStripe } } }));
+  check("an invoice to delete is paid", (await statusOf(trashPaid)) === "paid");
+  check("the Paid tab lists it before it is deleted", (await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`));
+  const skyRow = async () => (await page("/admin/customers?q=sky+paid&last=30")).includes("Sky Paid");
+  const skyBefore = await skyRow();
+  const paidGone = await submit("/admin/invoices", trashMarker(await numberOf(trashPaid)));
+  check("a deleted invoice no longer counts as a customer's last order", skyBefore && !(await skyRow()) && (await page("/admin/customers?q=sky+paid")).includes("Sky Paid"));
+  const trashPaidRow = await one("SELECT status, deleted_at, amount_paid_cents FROM invoices WHERE id = $1", [trashPaid]);
+  check(
+    "a paid invoice can be deleted: it leaves the lists, its payment stays recorded here and in Stripe",
+    paidGone.location?.includes("notice=remove-hidden") && trashPaidRow.status === "paid" && trashPaidRow.deleted_at !== null && trashPaidRow.amount_paid_cents === 13000 && standIns.invoices.get(trashPaidStripe)?.status === "paid" && !(await page("/admin?status=paid")).includes(`/admin/invoices/${trashPaid}`),
+    JSON.stringify({ location: paidGone.location, trashPaidRow }),
+  );
+  const deletedList = await page("/admin/invoices?deleted=1");
+  check("deleted invoices are listed with Restore", deletedList.includes(`/admin/invoices/${trashPaid}`) && deletedList.includes(`/admin/invoices/${trashOpen}`) && deletedList.includes("Restore"));
+  check("a deleted invoice's page says so", (await page(`/admin/invoices/${trashPaid}`)).includes("Deleted from the Invoices list"));
+  const restored = await submit("/admin/invoices?deleted=1", `value="${trashPaid}"`);
+  check(
+    "Restore puts a deleted invoice back on the list",
+    restored.location?.includes(`/admin/invoices/${trashPaid}?notice=restored`) && (await one("SELECT deleted_at FROM invoices WHERE id = $1", [trashPaid])).deleted_at === null && (await page("/admin/invoices")).includes(`/admin/invoices/${trashPaid}"`),
+    String(restored.location),
+  );
+
+  // --- Invoices list switches: Text reminders and Details ------------------------------------------
+  const dueSoon = await newFinalized("Jose Due", "14");
+  const tomorrow = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(Date.now() + 86400000));
+  await database.query("UPDATE invoices SET deadline = $2 WHERE id = $1", [dueSoon, tomorrow]);
+  const compact = await page("/admin/invoices");
+  check("by default the list shows Text reminder buttons and no details", compact.includes("Text reminder") && compact.includes('role="switch"') && !compact.includes("Ordered "));
+  const switchCookie = async (setting, value) => {
+    const fields = formOn(compact, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  };
+  const detailsOn = await switchCookie("details", "on");
+  const remindersOff = await switchCookie("reminders", "off");
+  const switched = await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${detailsOn}; ${remindersOff}` } })).text();
+  check(
+    "Details shows when each order was taken and is due, and Text reminders can be hidden",
+    detailsOn.startsWith("invoice_list_details=on") && remindersOff.startsWith("invoice_list_reminders=off") && switched.includes("Ordered ") && switched.includes("Due tomorrow") && switched.includes("Payment due") && !switched.includes(">Text reminder<"),
+    `${detailsOn} ${remindersOff}`,
+  );
+
+  // --- Filters: Status, Group by and Reset -----------------------------------------------------------
+  const filtersPage = await page("/admin/invoices");
+  check("the Filters drop-down has Status, Group by, Reset and both switches", ["Filters", "Reset", "Status", "Group by", ">Overdue<", ">Weekly<", "Text reminders", "Order &amp; due dates"].every((text) => filtersPage.includes(text)));
+  check("by default the list is grouped by month", filtersPage.includes(`aria-label="${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "America/Los_Angeles" }).format(new Date())}"`));
+  const choose = async (setting, value) => {
+    const fields = formOn(filtersPage, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return { cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "", location: response.headers.get("location") ?? "" };
+  };
+  const paidOnly = await choose("status", "paid");
+  const daily = await choose("group", "daily");
+  const asPicked = (await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${paidOnly.cookie}; ${daily.cookie}` } })).text()).replace(/<!-- -->/g, "");
+  // Only the list's status labels, not the Filters chips above it.
+  const listPart = (html) => html.slice(html.indexOf("<section aria-label="), html.indexOf("Deleted invoices"));
+  const statusesListed = (html) => [...listPart(html).matchAll(/>(Draft|Unpaid|Overdue|Paid|Void)(?: · [^<]*)?</g)].map((match) => match[1]);
+  check(
+    "Paid shows only paid invoices, grouped by day, and the drop-down stays open",
+    paidOnly.cookie === "invoice_list_status=paid" && daily.cookie === "invoice_list_group=daily" && paidOnly.location.includes("filters=open") && statusesListed(asPicked).length > 0 && statusesListed(asPicked).every((label) => label === "Paid") && /aria-label="(Sun|Mon|Tue|Wed|Thu|Fri|Sat), /.test(asPicked),
+    JSON.stringify({ paidOnly, daily, listed: statusesListed(asPicked) }),
+  );
+  const unpaidOnly = await choose("status", "unpaid");
+  const unpaidList = statusesListed(await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${cookie}; ${unpaidOnly.cookie}` } })).text());
+  check("Unpaid shows unpaid and overdue invoices only", unpaidList.length > 0 && unpaidList.every((label) => label === "Unpaid" || label === "Overdue"), JSON.stringify(unpaidList));
+  const resetFields = formOn(filtersPage, 'name="setting" value="reset"');
+  const reset = await post("/admin/invoices", resetFields);
+  const cleared = reset.headers.getSetCookie?.() ?? [];
+  check(
+    "Reset puts Status back to All and Group by back to Monthly",
+    cleared.some((line) => line.startsWith("invoice_list_status=;") && /Max-Age=0/i.test(line)) && cleared.some((line) => line.startsWith("invoice_list_group=;") && /Max-Age=0/i.test(line)),
+    JSON.stringify(cleared),
+  );
+
+  // --- Shirt color and total pieces ------------------------------------------------------------------
+  const colored = invoiceIdFrom((await submit("/admin/invoices", "Create invoice")).location);
+  const coloredPath = `/admin/invoices/${colored}`;
+  await submit(coloredPath, "Save draft", {
+    customerName: "Jose Colors",
+    customerEmail: "jose.colors@example.test",
+    desc_0: "tees",
+    qty_0: "24",
+    price_0: "10",
+    color_0: "Navy",
+    desc_1: "hoodies",
+    qty_1: "12",
+    price_1: "30",
+    color_1: "Hot pink sparkle",
+    fulfillment: "pickup",
+    paymentTerms: "full",
+    chargeTax: null,
+    setupFee: "25",
+  });
+  const coloredItems = (await one("SELECT items FROM invoices WHERE id = $1", [colored])).items;
+  check(
+    "the picked shirt color is saved on the line, and only a color from the list",
+    coloredItems[0].shirtColor === "Navy" && coloredItems[1].shirtColor === null,
+    JSON.stringify(coloredItems),
+  );
+  const coloredDraft = (await page(coloredPath)).replace(/<!-- -->/g, "");
+  check("each item has a Shirt color button with the basic colors", coloredDraft.includes('name="color_1"') && coloredDraft.includes('value="Navy"') && coloredDraft.includes("Navy shirt") && coloredDraft.includes(">Purple<"));
+  check(
+    "the editor shows the total pieces of the whole order",
+    coloredDraft.includes("Total pieces") && />36</.test(coloredDraft),
+    JSON.stringify({ label: coloredDraft.includes("Total pieces"), n: />36</.test(coloredDraft), around: coloredDraft.slice(coloredDraft.indexOf("Total pieces"), coloredDraft.indexOf("Total pieces") + 200) }),
+  );
+  await submit(coloredPath, "Finalize and get payment link");
+  const coloredSheet = (await page(coloredPath)).replace(/<!-- -->/g, "");
+  check("the finished invoice prints the shirt color and the total pieces", coloredSheet.includes("Shirt color: Navy") && coloredSheet.includes("Total pieces:") && coloredSheet.includes(">36<"));
+  check("the production slip shows the shirt color", (await page(`${coloredPath}/production`)).replace(/<!-- -->/g, "").includes("· Navy"));
 
   // --- S&S Activewear blanks: stock and cost, for staff only -----------------------------------
   check("the Blanks page requires sign-in", (await fetch(`${origin}/admin/blanks`, { redirect: "manual" })).status !== 200);
@@ -703,7 +1083,7 @@ async function runAgentApiChecks({ origin, check, page, submit, one, walkInId, s
   const walkIn = orders.data?.orders?.find((order) => order.id === walkInId);
   check("GET /api/orders lists orders with customer, items, total and payment status", orders.status === 200 && walkIn?.paymentStatus === "paid" && walkIn.total === 120 && walkIn.items[0].description === "black tees", JSON.stringify(walkIn ?? null).slice(0, 300));
   const order = await call("GET", `/api/orders/${walkInId}`);
-  check("GET /api/orders/:id returns the full order", order.status === 200 && order.data.order.payment.paidOutsideStripe === "Cash: receipt 12" && order.data.order.payment.amountPaid === 120);
+  check("GET /api/orders/:id returns the full order", order.status === 200 && order.data.order.payment.paidOutsideStripe === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00" && order.data.order.payment.amountPaid === 120);
   check("an unknown order is a JSON 404", (await call("GET", "/api/orders/00000000-0000-4000-8000-000000000000")).data?.error?.code === "not_found");
 
   // --- Image uploads ----------------------------------------------------------------------------
@@ -953,7 +1333,7 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
   const invoiceTexted = await submit(walkInPath, "Text the invoice link", { phone: "909 555 0123" });
   check(
     "a paid invoice's link is texted to the number typed, which is saved to the customer",
-    invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && textsTo("+19095550123").at(-1)?.body.includes("https://invoice.stand-in.test/") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
+    invoiceTexted.location?.includes("text=sent") && textsTo("+19095550123").at(-1)?.body.includes("copy of your paid invoice") && /\/i\/[0-9a-f]{64}$/.test(textsTo("+19095550123").at(-1)?.body ?? "") && (await one("SELECT c.phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = $1", [walkInId])).phone === "+19095550123",
   );
 
   // Payment reminder: only for invoices that are finalized and not paid.
@@ -1197,12 +1577,81 @@ async function runTextingChecks({ origin, database, standIns, check, page, submi
     textsTo(lead).at(-1)?.body,
   );
 
-  // A customer's own sash is $40 flat; a job no rule covers gets no price at all.
+  // A customer's own sash worn across the body is $40 flat; a job no rule covers gets no price at all.
   const sashLead = "+19095550186";
-  standIns.settings.brief = { product: "graduation sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", designSpot: null };
-  await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
+  standIns.settings.brief = { product: "pageant sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: "across-body", designSpot: null };
+  await incoming({ MessageSid: "SM00000000000000000000000000000286", From: sashLead, To: "+18005550100", Body: "Quote for names on 2 pageant sashes I have", NumMedia: "0" });
   await waitFor(() => textsTo(sashLead).length >= 1);
   check("a customer's own sashes get the flat price by text", textsTo(sashLead)[0]?.body.includes("Starting price: $40 each, so $80 for 2, before tax"), textsTo(sashLead)[0]?.body);
+  // A graduation stole the customer calls a "sash" gets the stole sheet ($25 for a name), never the $40 sash price.
+  const gradSashLead = "+19095550182";
+  standIns.settings.brief = { product: "graduation sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: null, designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 0 } };
+  await incoming({ MessageSid: "SM00000000000000000000000000000284", From: gradSashLead, To: "+18005550100", Body: "Quote for names on 2 graduation sashes I have", NumMedia: "0" });
+  await waitFor(() => textsTo(gradSashLead).length >= 1);
+  check(
+    "a graduation sash gets the stole price by text, not the sash price",
+    textsTo(gradSashLead)[0]?.body.includes("Starting price: $25 each, so $50 for 2, before tax") && !textsTo(gradSashLead)[0]?.body.includes("$40"),
+    textsTo(gradSashLead)[0]?.body,
+  );
+  // A plain "sash" that could be either gets no price and one question about which it is.
+  const unclearLead = "+19095550183";
+  standIns.settings.brief = { product: "sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: null, designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 0 } };
+  await incoming({ MessageSid: "SM00000000000000000000000000000285", From: unclearLead, To: "+18005550100", Body: "Quote for names on 2 sashes I have", NumMedia: "0" });
+  await waitFor(() => textsTo(unclearLead).length >= 1);
+  const unclearQuote = await one("SELECT per_piece_low FROM quotes WHERE customer_phone = $1", [unclearLead]);
+  check(
+    "a sash that could be a stole gets a question and no price by text",
+    textsTo(unclearLead)[0]?.body.includes("graduation stole that hangs around the neck") && !textsTo(unclearLead)[0]?.body.includes("$") && unclearQuote?.per_piece_low === null,
+    textsTo(unclearLead)[0]?.body,
+  );
+  // An unclear sash over two texts: asked once, then priced from the answer, or left to the owner when the
+  // answer still doesn't settle it. The stand-in model repeats the question on the second turn, and the order
+  // is not complete yet, so the reply seen is the chat's own.
+  const SASH_QUESTION_START = "Quick question so I price it right: is it a graduation stole that hangs around the neck";
+  const sashBrief = { product: "sash", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "sash", sashWorn: null, designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 0 } };
+  const sashOverTwoTexts = async (phone, sids, answer, answerBrief) => {
+    standIns.settings.turnsBeforeComplete = 99;
+    standIns.settings.brief = sashBrief;
+    await incoming({ MessageSid: sids[0], From: phone, To: "+18005550100", Body: "Can you put names on 2 sashes I have?", NumMedia: "0" });
+    await waitFor(() => textsTo(phone).length >= 1);
+    const first = textsTo(phone)[0]?.body ?? "";
+    standIns.settings.brief = { ...sashBrief, ...answerBrief };
+    standIns.settings.chatReply = `${SASH_QUESTION_START}, or a sash worn across the body from one shoulder?`;
+    await incoming({ MessageSid: sids[1], From: phone, To: "+18005550100", Body: answer, NumMedia: "0" });
+    await waitFor(() => textsTo(phone).length >= 2);
+    standIns.settings.chatReply = null;
+    standIns.settings.brief = {};
+    standIns.settings.turnsBeforeComplete = 1;
+    const second = textsTo(phone)[1]?.body ?? "";
+    const asked = textsTo(phone).filter((text) => text.body.includes(SASH_QUESTION_START)).length;
+    const saved = await one("SELECT per_piece_low FROM quotes WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 1", [phone]);
+    return { first, second, asked, saved: saved?.per_piece_low ?? null };
+  };
+  const toStole = await sashOverTwoTexts("+19095550184", ["SM00000000000000000000000000000280", "SM00000000000000000000000000000281"], "It's for my graduation, it hangs around the neck", { sashWorn: "around-neck" });
+  check("an unclear sash by text: the first reply asks which it is and gives no price", toStole.first.includes(SASH_QUESTION_START) && !toStole.first.includes("$"), toStole.first);
+  check(
+    "an unclear sash answered as a graduation stole gets the stole price by text, and is not asked again",
+    toStole.second.includes("Starting price: $25 each, so $50 for 2, before tax") && !toStole.second.includes("$40") && toStole.asked === 1 && toStole.saved === 25,
+    JSON.stringify(toStole),
+  );
+  const toSash = await sashOverTwoTexts("+19095550185", ["SM00000000000000000000000000000282", "SM00000000000000000000000000000283"], "It goes across the body, it's for a pageant", { sashWorn: "across-body" });
+  check(
+    "an unclear sash answered as worn across the body gets the $40 sash price by text, and is not asked again",
+    toSash.first.includes(SASH_QUESTION_START) && toSash.second.includes("Starting price: $40 each, so $80 for 2, before tax") && toSash.asked === 1 && toSash.saved === 40,
+    JSON.stringify(toSash),
+  );
+  const stillUnclear = await sashOverTwoTexts("+19095550197", ["SM00000000000000000000000000000294", "SM00000000000000000000000000000295"], "Not sure, it was a gift", { sashWorn: null });
+  check(
+    "an unclear sash whose answer is still unclear gets no price by text, and is not asked again",
+    stillUnclear.first.includes(SASH_QUESTION_START) && !stillUnclear.second.includes("$") && stillUnclear.second.includes("Our team will check which it is") && stillUnclear.asked === 1 && stillUnclear.saved === null,
+    JSON.stringify(stillUnclear),
+  );
+  // A customer's own stole is priced from the stole sheet: one name ($25) and one logo ($45) is $70 a stole.
+  const stoleLead = "+19095550181";
+  standIns.settings.brief = { product: "graduation stole", productCategory: "other", garmentSource: "customer-supplied", quantity: 2, ownItemKind: "stole", designSpot: null, stolePlacements: { text: 1, longText: 0, logo: 1 } };
+  await incoming({ MessageSid: "SM00000000000000000000000000000288", From: stoleLead, To: "+18005550100", Body: "Quote for a name and our club logo on 2 stoles I have", NumMedia: "0" });
+  await waitFor(() => textsTo(stoleLead).length >= 1);
+  check("a customer's own stoles get the stole sheet price by text", textsTo(stoleLead)[0]?.body.includes("Starting price: $70 each, so $140 for 2, before tax"), textsTo(stoleLead)[0]?.body);
   const mixedLead = "+19095550187";
   standIns.settings.brief = { needsPersonPrice: true };
   await incoming({ MessageSid: "SM00000000000000000000000000000287", From: mixedLead, To: "+18005550100", Body: "How much for 10 shirts and 3 hats? Quote please", NumMedia: "0" });

@@ -1,35 +1,34 @@
 import { cn } from "cn";
 
+import logo from "@/assets/brand/same-day-embroidery-logo.png";
+
+/** Where the Same Day Embroidery logo is served, for places that need its address. */
+export const LOGO_SRC = logo.src;
+
 /**
- * Original Same Day EMB mark: a zigzag stitch that reads as a bolt.
- * A zigzag is both the path a needle takes and the shape of lightning.
+ * The Same Day Embroidery logo (the round badge with the cub). A plain img: next/image sets an inline
+ * style, which the site's Content Security Policy blocks. Decorative where the name is written beside it.
  */
-export function LogoMark({ className }: { className?: string }) {
+export function LogoMark({ className, alt = "" }: { className?: string; alt?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 32"
-      fill="none"
-      aria-hidden="true"
-      focusable="false"
-      className={cn("h-7 w-auto", className)}
-    >
-      <path
-        d="M16 2 5 13.5h10L7 30"
-        stroke="var(--sde-lime)"
-        strokeWidth="3.25"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="16" cy="2" r="1.9" fill="var(--sde-lime)" />
-      <circle cx="7" cy="30" r="1.9" fill="var(--sde-lime)" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={logo.src} width={logo.width} height={logo.height} alt={alt} decoding="async" className={cn("h-9 w-auto", className)} />
+  );
+}
+
+/** The logo on a white disc, so its brown lettering reads on the dark header and sidebar. */
+export function LogoBadge({ className }: { className?: string }) {
+  return (
+    <span className={cn("inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-white", className)}>
+      <LogoMark className="h-[88%]" />
+    </span>
   );
 }
 
 export function Logo({ className }: { className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-2.5", className)}>
-      <LogoMark />
+      <LogoBadge />
       <span className="display-type text-[1.05rem] leading-none tracking-[0.02em] whitespace-nowrap uppercase">
         Same Day EMB
       </span>

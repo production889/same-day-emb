@@ -122,6 +122,13 @@ CREATE TABLE IF NOT EXISTS attachments (
   customer_can_see BOOLEAN NOT NULL DEFAULT false
 );
 CREATE INDEX IF NOT EXISTS attachments_owner ON attachments (owner_type, owner_id, created_at);
+-- A design can be kept in the digitizing library alone, with no customer, so databases made before that need the owner check widened, once.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'attachments'::regclass AND conname = 'attachments_owner_type_check' AND pg_get_constraintdef(oid) LIKE '%library%') THEN
+    ALTER TABLE attachments DROP CONSTRAINT IF EXISTS attachments_owner_type_check;
+    ALTER TABLE attachments ADD CONSTRAINT attachments_owner_type_check CHECK (owner_type IN ('invoice', 'quote', 'customer', 'library'));
+  END IF;
+END $$;
 -- A file on its way in, sent in parts because the host refuses large requests. The rows go once the file is
 -- put together as an attachment with the same id; ones never finished are cleared after a day.
 CREATE TABLE IF NOT EXISTS attachment_uploads (
@@ -261,6 +268,17 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount_paid_cents INTEGER
 );
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_note TEXT;
+-- Payments staff recorded on an invoice: a deposit, the rest, or the whole amount, and how each came in.
+-- Stripe holds the amounts (see recordPayment in invoicing.ts); these rows say how and when, for staff and the receipt.
+CREATE TABLE IF NOT EXISTS invoice_payments (
+  id UUID PRIMARY KEY,
+  invoice_id UUID NOT NULL REFERENCES invoices (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  method TEXT NOT NULL,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS invoice_payments_invoice ON invoice_payments (invoice_id, created_at);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_pdf_url TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
 -- Counts Stripe drafts thrown away for this invoice, so the next try uses fresh idempotency keys instead
@@ -269,6 +287,29 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_attempt INTEGER NOT NULL DE
 -- The number whose text conversation a draft was read from ("@invoice" in a reply). One draft at a time
 -- per number, so asking twice opens the same one.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS text_phone TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_terms TEXT;
+-- The customer's link to their finished invoice (/i/<token>): long and random, like a quote's public_token.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS public_token TEXT UNIQUE;
+-- Invoice Fly's Invoice Details: a headline printed under the title, and the customer's PO number.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS headline TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS po_number TEXT;
+-- Edit on a finalized, unpaid invoice makes a revision: a draft copy pointing at the original. Stripe
+-- can't change a finalized invoice's lines, so finalizing the revision voids the original in Stripe and
+-- makes a new Stripe invoice; the customer's link moves to the revision. One revision draft at a time.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revises_id UUID REFERENCES invoices (id);
+-- The trash can on the Invoices list. A finalized invoice can't be deleted in Stripe, so ours is hidden,
+-- not removed: Stripe keeps its record, payments stay recorded, and it can be restored.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_revision_draft ON invoices (revises_id) WHERE revises_id IS NOT NULL AND status = 'draft';
+-- How every invoice looks (the Customize screen): one row. look holds the business details, terms,
+-- color, sizes and spacing (src/domain/invoice-look.ts); the logo is stored as bytes, PNG or JPEG.
+CREATE TABLE IF NOT EXISTS invoice_settings (
+  id BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  look JSONB NOT NULL DEFAULT '{}'::jsonb,
+  logo BYTEA,
+  logo_type TEXT
+);
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_draft_per_text_phone ON invoices (text_phone) WHERE text_phone IS NOT NULL AND status = 'draft';
 -- Texts sent and received through Twilio. phone is the customer's number in +1 form. Each Twilio
 -- message id is kept once, so a replayed incoming text is not recorded twice.
@@ -340,11 +381,11 @@ CREATE TABLE IF NOT EXISTS staff (
 );
 -- Where a digitizer is told about new work.
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS email TEXT;
--- The digitizer and marketing roles came later, so databases made before them need their role check widened, once.
+-- The digitizer, marketing and integrator roles came later, so databases made before them need their role check widened, once.
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%marketing%') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'staff'::regclass AND conname = 'staff_role_check' AND pg_get_constraintdef(oid) LIKE '%integrator%') THEN
     ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
-    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('front-office', 'production', 'digitizer', 'marketing'));
+    ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK (role IN ('integrator', 'front-office', 'production', 'digitizer', 'marketing'));
   END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS staff_sessions (
@@ -379,13 +420,47 @@ CREATE TABLE IF NOT EXISTS text_tags (
 -- One open tag per person and conversation. Production staff can open a conversation only while they have one.
 CREATE UNIQUE INDEX IF NOT EXISTS text_tags_open ON text_tags (phone, person) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS text_tags_person ON text_tags (person, done_at);
+-- Messages between people on the team (team-messages.ts). Never sent to customers or shown to the AI.
+-- person, author and created_by are a staff id, or 'owner'. 'shop' is the one conversation everyone in the shop is in.
+CREATE TABLE IF NOT EXISTS team_threads (
+  id BIGSERIAL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('shop', 'direct', 'group')),
+  name TEXT,
+  -- Both people of a one-on-one, in a fixed order, so a pair has only one.
+  direct_key TEXT UNIQUE,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS team_threads_one_shop ON team_threads (kind) WHERE kind = 'shop';
+INSERT INTO team_threads (kind, created_by) VALUES ('shop', 'owner') ON CONFLICT DO NOTHING;
+-- Who is in a one-on-one or group, and when each person last read any conversation, the whole shop's included.
+CREATE TABLE IF NOT EXISTS team_members (
+  thread_id BIGINT NOT NULL REFERENCES team_threads (id) ON DELETE CASCADE,
+  person TEXT NOT NULL,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  read_at TIMESTAMPTZ,
+  PRIMARY KEY (thread_id, person)
+);
+CREATE INDEX IF NOT EXISTS team_members_person ON team_members (person);
+CREATE TABLE IF NOT EXISTS team_messages (
+  id BIGSERIAL PRIMARY KEY,
+  thread_id BIGINT NOT NULL REFERENCES team_threads (id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  author TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS team_messages_thread ON team_messages (thread_id, id);
 -- Numbers that replied STOP. Nothing is texted to them until they reply START.
 CREATE TABLE IF NOT EXISTS sms_opt_outs (
   phone TEXT PRIMARY KEY,
   opted_out_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- One live invoice per approved quote, so a double click cannot make two.
-CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote ON invoices (quote_id) WHERE quote_id IS NOT NULL AND status <> 'void';
+-- One live invoice per quote. A revision draft is left out: it only goes live once the original is void.
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_quote_v2 ON invoices (quote_id)
+  WHERE quote_id IS NOT NULL AND status <> 'void' AND NOT (status = 'draft' AND revises_id IS NOT NULL);
+DROP INDEX IF EXISTS invoices_one_per_quote;
 CREATE INDEX IF NOT EXISTS invoices_updated ON invoices (updated_at DESC);
 -- Every email the intake has handled. The message id is the key, so a replay is ignored. The row
 -- outlives a deleted draft (invoice_id goes null) so the same email cannot bring the draft back.
@@ -481,6 +556,25 @@ CREATE TABLE IF NOT EXISTS digitizing_files (
   bytes BYTEA NOT NULL
 );
 CREATE INDEX IF NOT EXISTS digitizing_files_order ON digitizing_files (order_id, version, created_at);
+-- A file for a digitizing order on its way in, sent in parts because the host refuses large requests. Kept
+-- apart from attachment_uploads so neither can be finished as the other. The rows go when the upload is
+-- finished, and the file takes the upload's id; ones never finished are cleared after a day. started_by is
+-- the staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS digitizing_uploads (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  order_id UUID NOT NULL REFERENCES digitizing_orders (id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK (purpose IN ('artwork', 'design')),
+  started_by TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  size INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS digitizing_upload_parts (
+  upload_id UUID NOT NULL REFERENCES digitizing_uploads (id) ON DELETE CASCADE,
+  part INTEGER NOT NULL,
+  bytes BYTEA NOT NULL,
+  PRIMARY KEY (upload_id, part)
+);
 -- What happened on an order, with the notes both sides wrote. The digitizer reads these.
 CREATE TABLE IF NOT EXISTS digitizing_events (
   id BIGSERIAL PRIMARY KEY,
@@ -527,6 +621,154 @@ ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_since TIMESTAMPTZ;
 UPDATE marketing_videos SET stage_since = updated_at WHERE stage_since IS NULL;
 ALTER TABLE marketing_videos ALTER COLUMN stage_since SET DEFAULT now();
 ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_exact BOOLEAN NOT NULL DEFAULT false;
+-- EOS tools for the owner and the Integrator (eos-db.ts). who, raised_by and updated_by are a staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS eos_measurables (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  title TEXT NOT NULL,
+  who TEXT NOT NULL,
+  goal NUMERIC NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('at-least', 'at-most')),
+  unit TEXT NOT NULL CHECK (unit IN ('number', 'dollars', 'percent')),
+  position INTEGER NOT NULL DEFAULT 0,
+  archived BOOLEAN NOT NULL DEFAULT false
+);
+-- One number per measurable per week. week is the Monday.
+CREATE TABLE IF NOT EXISTS eos_scores (
+  measurable_id UUID NOT NULL REFERENCES eos_measurables (id) ON DELETE CASCADE,
+  week DATE NOT NULL CHECK (extract(isodow FROM week) = 1),
+  value NUMERIC NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by TEXT NOT NULL,
+  PRIMARY KEY (measurable_id, week)
+);
+CREATE TABLE IF NOT EXISTS eos_rocks (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  title TEXT NOT NULL,
+  details TEXT,
+  who TEXT NOT NULL,
+  quarter TEXT NOT NULL CHECK (quarter ~ '^[0-9]{4}-Q[1-4]$'),
+  company BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'on-track' CHECK (status IN ('on-track', 'off-track', 'done', 'not-done'))
+);
+CREATE INDEX IF NOT EXISTS eos_rocks_quarter ON eos_rocks (quarter);
+CREATE TABLE IF NOT EXISTS eos_issues (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  raised_by TEXT NOT NULL,
+  title TEXT NOT NULL,
+  details TEXT,
+  list TEXT NOT NULL DEFAULT 'short-term' CHECK (list IN ('short-term', 'long-term')),
+  top_rank SMALLINT CHECK (top_rank BETWEEN 1 AND 3),
+  solved_on DATE,
+  solution TEXT
+);
+CREATE TABLE IF NOT EXISTS eos_todos (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  title TEXT NOT NULL,
+  who TEXT NOT NULL,
+  due DATE NOT NULL,
+  done_on DATE,
+  issue_id UUID REFERENCES eos_issues (id) ON DELETE SET NULL
+);
+-- A finished Level 10 meeting. ratings maps a person (staff id or 'owner') to their 1-10 rating.
+CREATE TABLE IF NOT EXISTS eos_meetings (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by TEXT NOT NULL,
+  held_on DATE NOT NULL,
+  headlines TEXT,
+  ratings JSONB NOT NULL DEFAULT '{}'
+);
+-- Which EOS tools each Integrator may open, chosen by the owner. No row means DEFAULT_INTEGRATOR_TOOLS (src/domain/eos.ts).
+CREATE TABLE IF NOT EXISTS eos_access (
+  staff_id UUID PRIMARY KEY REFERENCES staff (id) ON DELETE CASCADE,
+  tools TEXT[] NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The V/TO, one row per section.
+CREATE TABLE IF NOT EXISTS eos_vto (
+  key TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by TEXT NOT NULL
+);
+-- The Accountability Chart. person is a name as typed, so seats can name anyone, with or without a login.
+CREATE TABLE IF NOT EXISTS eos_seats (
+  id UUID PRIMARY KEY,
+  title TEXT NOT NULL,
+  person TEXT NOT NULL DEFAULT '',
+  duties TEXT NOT NULL DEFAULT '',
+  parent_id UUID REFERENCES eos_seats (id) ON DELETE SET NULL,
+  position INTEGER NOT NULL DEFAULT 0
+);
+-- In-house inventory (inventory-db.ts): what is on the shop's own shelves, counted by hand. Supplier stock
+-- (S&S) is never stored here. One row is one style, color and size in one place, like a line of the paper
+-- count sheet. Rows are never deleted: removed_at hides one, and inventory_changes keeps every count.
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id UUID PRIMARY KEY,
+  category TEXT NOT NULL,
+  style TEXT,
+  brand TEXT,
+  color TEXT NOT NULL,
+  size TEXT NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty >= 0),
+  condition TEXT NOT NULL DEFAULT 'new' CHECK (condition IN ('new', 'washed', 'damaged', 'unknown')),
+  location TEXT,
+  use_for TEXT,
+  notes TEXT,
+  flagged BOOLEAN NOT NULL DEFAULT false,
+  counted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  counted_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  removed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS inventory_items_active ON inventory_items (removed_at, location);
+-- "unknown" (condition not recorded on the sheet) came later, so tables made before it need their condition
+-- check widened, once. Existing rows keep their condition.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory_items'::regclass AND conname = 'inventory_items_condition_check' AND pg_get_constraintdef(oid) LIKE '%unknown%') THEN
+    ALTER TABLE inventory_items DROP CONSTRAINT IF EXISTS inventory_items_condition_check;
+    ALTER TABLE inventory_items ADD CONSTRAINT inventory_items_condition_check CHECK (condition IN ('new', 'washed', 'damaged', 'unknown'));
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS inventory_changes (
+  id UUID PRIMARY KEY,
+  item_id UUID NOT NULL REFERENCES inventory_items (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('added', 'recounted', 'used', 'received', 'edited', 'removed', 'restored')),
+  qty_before INTEGER,
+  qty_after INTEGER NOT NULL,
+  note TEXT,
+  changed_by TEXT NOT NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS inventory_changes_item ON inventory_changes (item_id, changed_at);
+-- CSV imports of count sheets (inventory-import-db.ts). A preview is stored first; only its ready rows are
+-- saved, all in one transaction, and a file can be saved once. Rows keep the import and their source
+-- (photo and row of the sheet), and a source can be on one row only, so no sheet line is entered twice.
+CREATE TABLE IF NOT EXISTS inventory_imports (
+  id UUID PRIMARY KEY,
+  file_name TEXT,
+  file_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'previewed' CHECK (status IN ('previewed', 'saved', 'discarded', 'undone')),
+  rows JSONB NOT NULL,
+  ready_rows INTEGER NOT NULL,
+  ready_pieces INTEGER NOT NULL,
+  held_rows INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  saved_by TEXT,
+  saved_at TIMESTAMPTZ,
+  undone_by TEXT,
+  undone_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_imports_saved_once ON inventory_imports (file_hash) WHERE status = 'saved';
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS import_id UUID REFERENCES inventory_imports (id);
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS source_ref TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_items_source_ref ON inventory_items (lower(source_ref)) WHERE source_ref IS NOT NULL;
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
@@ -892,7 +1134,7 @@ export async function countQuotesByStatus(): Promise<Record<QuoteStatus, number>
 }
 
 /** A paid invoice made by hand, or one whose quote isn't marked paid. Paid quotes are listed themselves. */
-export const PAID_INVOICE_NOT_ON_A_PAID_QUOTE = `i.status = 'paid' AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid')`;
+export const PAID_INVOICE_NOT_ON_A_PAID_QUOTE = `i.status = 'paid' AND i.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.id = i.quote_id AND q.status = 'paid')`;
 
 export async function getQuote(id: string): Promise<QuoteRow | null> {
   const result = await (await pool()).query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM quotes WHERE id = $1`, [id]);
