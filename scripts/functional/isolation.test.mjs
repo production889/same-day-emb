@@ -24,7 +24,7 @@ describe("functional test isolation", () => {
 
   it("builds the site's environment from scratch", () => {
     const env = isolatedEnvironment(
-      { PATH: "/bin", TEST_DATABASE_URL: "postgres://u@localhost/sde_test", OPENAI_API_KEY: "real", STRIPE_SECRET_KEY: "real", INSTAGRAM_ACCESS_TOKEN: "real", DATABASE_URL: "postgres://prod" },
+      { PATH: "/bin", TEST_DATABASE_URL: "postgres://u@localhost/sde_test", OPENAI_API_KEY: "real", STRIPE_SECRET_KEY: "real", INSTAGRAM_ACCESS_TOKEN: "real", TIKTOK_CLIENT_SECRET: "real", DATABASE_URL: "postgres://prod" },
       "http://127.0.0.1:4010",
       "http://127.0.0.1:3100",
     );
@@ -36,6 +36,8 @@ describe("functional test isolation", () => {
     expect(env.STRIPE_BASE_URL).toBe("http://127.0.0.1:4010");
     expect(env.INSTAGRAM_ACCESS_TOKEN).not.toBe("real");
     expect(env.INSTAGRAM_BASE_URL).toBe("http://127.0.0.1:4010/instagram");
+    expect(env.TIKTOK_CLIENT_SECRET).not.toBe("real");
+    expect(env.TIKTOK_BASE_URL).toBe("http://127.0.0.1:4010/tiktok");
     expect(Object.values(env).join(" ")).not.toContain("postgres://prod");
   });
 });

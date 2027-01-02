@@ -13,6 +13,7 @@ import { AdminShell } from "../admin-shell";
 import { Pill, shortDay } from "../production-ui";
 import { moveVideoAction } from "./actions";
 import { InstagramLoading, InstagramPanel } from "./instagram-panel";
+import { TikTokLoading, TikTokPanel } from "./tiktok-panel";
 
 export const metadata: Metadata = { title: "Marketing" };
 export const dynamic = "force-dynamic";
@@ -86,6 +87,9 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
 
         <Suspense fallback={<InstagramLoading />}>
           <InstagramPanel />
+        </Suspense>
+        <Suspense fallback={<TikTokLoading />}>
+          <TikTokPanel />
         </Suspense>
 
         <form method="get" className="flex flex-wrap items-end gap-3">

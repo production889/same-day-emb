@@ -83,5 +83,9 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     // Instagram: a made-up access token, pointed at the stand-in.
     INSTAGRAM_ACCESS_TOKEN: "functional-test-instagram-token-not-real",
     INSTAGRAM_BASE_URL: `${standInOrigin}/instagram`,
+    // TikTok: a made-up app, pointed at the stand-in.
+    TIKTOK_CLIENT_KEY: "functional-test-tiktok-key-not-real",
+    TIKTOK_CLIENT_SECRET: "functional-test-tiktok-secret-not-real",
+    TIKTOK_BASE_URL: `${standInOrigin}/tiktok`,
   };
 }
