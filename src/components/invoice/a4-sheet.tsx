@@ -13,9 +13,11 @@ export const A4_HEIGHT = 1123;
  * above any `[data-screen-bar]` fixed to the bottom, so the whole page shows at once. Then by `zoom`.
  * Sizes are set from script, because the site's Content Security Policy allows no style attributes.
  *
- * Both steps scale with `transform`, not CSS `zoom`: Safari keeps text shrunk by `zoom` at a minimum size
- * (about 9px), so at the small sizes a page takes on screen the text came out too wide and the amounts ran
- * off the page's right edge. A transform scales the finished page, text included, the same in every browser.
+ * Both steps scale with `transform`, not CSS `zoom`. With `zoom`, Safari clipped the amounts on the right at
+ * the small size the page takes on screen, while the larger expanded view was fine. The likely reason, not
+ * confirmed (it was not reproduced outside Safari): Safari keeps text shrunk by `zoom` at a minimum size of
+ * about 9px, so the text comes out too wide. A transform scales the finished page, text included, so no
+ * minimum size for zoomed text can apply, whatever the cause was.
  */
 export function A4Sheet({ children, zoom = 1, largest = 1.3, fitScreen = false }: { children: ReactNode; zoom?: number; largest?: number; fitScreen?: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
