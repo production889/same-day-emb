@@ -53,6 +53,18 @@ Each person signs in at `/admin/sign-in` with their own username and password. T
 - Production staff see dollar amounts hidden in messages, as everywhere else (`src/domain/production-view.ts`).
 - Kept in `team_threads`, `team_members` and `team_messages` (`src/server/team-messages.ts`).
 
+## Arranging the menu
+
+- Anyone signed in can put their own sidebar in the order they like at **Arrange menu** (`/admin/menu`, linked at
+  the foot of the sidebar): Move up and Move down on each item, and Reset to default order. It saves as they go.
+- Only the order is theirs. Which items they see, the counts beside them and where they lead still come from
+  their role every time (`src/app/admin/nav-items.ts`), and every page still checks who is asking.
+- Kept in `nav_preferences`, one row per person (a staff id, or `owner`), as a list of section names
+  (`src/server/nav-preferences.ts`). A person who keeps the default order has no row.
+- A new menu item shows up for people with a saved order in its default place, right after the item before it
+  in the default order. An item a person no longer has is skipped. The rules are in `src/domain/nav-order.ts`.
+- If the saved order cannot be read, the sidebar shows the default order.
+
 ## Rules for new code
 
 Every page, route and action under `src/app/admin` calls its own check (`src/server/auth.ts`), and
