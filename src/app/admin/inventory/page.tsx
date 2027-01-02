@@ -8,6 +8,8 @@ import { CONDITION_LABELS, REVIEW_LABELS, blanksSearchFor, groupByLocation, inve
 import { requireAdmin } from "@/server/auth";
 import { getInventoryItem, inventoryChoices, listInventory, type InventoryItem } from "@/server/inventory-db";
 import { AdminShell } from "../admin-shell";
+import { DecoSheet, DecoActions, DecoFooter, DecoTabs } from "../deco/listing";
+import { backOfficeView } from "../view";
 import { addItemAction, setCountAction } from "./actions";
 import { ItemFields, PROBLEMS, fieldClass, labelClass, selectClass } from "./item-fields";
 
@@ -17,7 +19,7 @@ export const dynamic = "force-dynamic";
 const SHOWS = {
   all: "Everything on the shelves",
   review: "Needs review",
-  out: "Ran out (0)",
+  out: "Ran out",
   removed: "Removed",
 } as const;
 type Show = keyof typeof SHOWS;
@@ -124,9 +126,10 @@ export default async function InventoryPage({
   const location = (params.location ?? "").slice(0, 40);
   const likeId = z.uuid().safeParse(params.like);
 
+  const deco = (await backOfficeView()) === "deco";
   const [shelves, removed, choices, like] = await Promise.all([
     listInventory(),
-    show === "removed" ? listInventory({ removed: true }) : Promise.resolve([]),
+    show === "removed" || deco ? listInventory({ removed: true }) : Promise.resolve([]),
     inventoryChoices(),
     likeId.success ? getInventoryItem(likeId.data) : Promise.resolve(null),
   ]);
@@ -162,6 +165,209 @@ export default async function InventoryPage({
         flagged: false,
       }
     : null;
+
+  const addSection = (
+    <section id="add" aria-labelledby="add-heading" className="mt-8 rounded-2xl border border-line bg-charcoal p-6">
+      <h2 id="add-heading" className="text-lg font-semibold">
+        Add a row
+      </h2>
+      <p className="mt-1 text-sm text-slate">
+        One line of the count sheet: one style, color and size in one box. The same item in another box is its own row.
+      </p>
+      {/* Shown here, not at the top: after adding, the page opens on this form, far down on a phone. */}
+      {params.notice === "added" ? (
+        <p role="status" className="mt-3 font-semibold text-lime">
+          {NOTICES.added}
+        </p>
+      ) : null}
+      {params.error && params.form === "add" && PROBLEMS[params.error] ? (
+        <p role="alert" className="mt-3 font-semibold text-danger">
+          {PROBLEMS[params.error]}
+        </p>
+      ) : null}
+      <form action={addItemAction} className="mt-4 flex flex-col gap-4">
+        <ItemFields key={like?.item.id ?? "new"} item={start} choices={choices} idPrefix="add" />
+        <Button type="submit" size="md" className="self-start">
+          Add row
+        </Button>
+      </form>
+    </section>
+  );
+
+  if (deco) {
+    const showHref = (value: Show) => {
+      const next = new URLSearchParams(Object.entries({ q: query, category, location, show: value === "all" ? "" : value }).filter(([, entry]) => entry !== ""));
+      return next.size === 0 ? "/admin/inventory" : `/admin/inventory?${next.toString()}`;
+    };
+    const showCounts: Record<Show, number> = {
+      all: shelves.length,
+      review: shelves.filter((item) => item.reasons.length > 0).length,
+      out: shelves.filter((item) => item.qty === 0).length,
+      removed: removed.length,
+    };
+    return (
+      <AdminShell active="inventory">
+        <div className="deco-page">
+          <div className="min-w-0">
+            <h1 className="sr-only">Inventory</h1>
+            {params.notice && params.notice !== "added" && NOTICES[params.notice] ? (
+              <p role="status" className="mb-3 font-semibold text-lime">
+                {NOTICES[params.notice]}
+              </p>
+            ) : null}
+            {params.error && params.form !== "add" && PROBLEMS[params.error] ? (
+              <p role="alert" className="mb-3 font-semibold text-danger">
+                {PROBLEMS[params.error]}
+              </p>
+            ) : null}
+            <DecoTabs
+              label="Inventory"
+              current={show}
+              tabs={(Object.keys(SHOWS) as Show[]).map((value) => ({ key: value, label: value === "all" ? "Inventory" : SHOWS[value], href: showHref(value), count: showCounts[value] }))}
+            />
+            <form id="deco-inventory-filters" method="get" action="/admin/inventory" aria-label="Filter inventory">
+              {show !== "all" ? <input type="hidden" name="show" value={show} /> : null}
+            </form>
+            <DecoSheet label="Inventory table">
+              <table className="deco-table min-w-[54rem]">
+                <caption className="sr-only">Our own shelves, by box</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col">Brand</th>
+                    <th scope="col">Color</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Location</th>
+                    <th scope="col">Condition</th>
+                    <th scope="col">Notes / needs review</th>
+                    <th scope="col">Current inventory</th>
+                  </tr>
+                  <tr className="deco-filter-row">
+                    <th colSpan={2}>
+                      <label>
+                        <span className="sr-only">Search</span>
+                        <input name="q" form="deco-inventory-filters" defaultValue={query} placeholder="ST350 black, heavy blend, stain…" autoComplete="off" className="deco-input" />
+                      </label>
+                    </th>
+                    <th colSpan={2}>
+                      <label>
+                        <span className="sr-only">Category</span>
+                        <select name="category" form="deco-inventory-filters" defaultValue={category} className="deco-input">
+                          <option value="">All categories</option>
+                          {choices.categories.map((value) => (
+                            <option key={value} value={value}>
+                              {value}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </th>
+                    <th>
+                      <label>
+                        <span className="sr-only">Box</span>
+                        <select name="location" form="deco-inventory-filters" defaultValue={location} className="deco-input">
+                          <option value="">All boxes</option>
+                          {[...choices.locations]
+                            .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+                            .map((value) => (
+                              <option key={value} value={value}>
+                                {value}
+                              </option>
+                            ))}
+                          <option value="none">No box</option>
+                        </select>
+                      </label>
+                    </th>
+                    <th colSpan={2} />
+                    <th>
+                      <button type="submit" form="deco-inventory-filters" className="deco-button w-full justify-center">
+                        Search
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center">
+                        {pool.length === 0 && show !== "removed" ? "Nothing counted yet. Add the first row." : "Nothing matches."}
+                      </td>
+                    </tr>
+                  ) : (
+                    groups.flatMap((group) =>
+                      group.items.map((item) => (
+                        <tr key={item.id} id={`item-${item.id}`} className="scroll-mt-20 align-top">
+                          <td>
+                            <Link href={`/admin/inventory/${item.id}`} className="deco-link font-medium">
+                              {item.category}
+                            </Link>
+                            <div className="text-sm">
+                              <StyleLine item={item} />
+                            </div>
+                          </td>
+                          <td>{item.brand ?? <span className="text-slate">No tag</span>}</td>
+                          <td>{item.color}</td>
+                          <td className="whitespace-nowrap">{item.size}</td>
+                          <td>{group.location ?? <span className="text-slate">No box</span>}</td>
+                          <td>{CONDITION_LABELS[item.condition]}</td>
+                          <td className="text-sm">
+                            {item.notes ? <p>{item.notes}</p> : null}
+                            {item.useFor ? <p className="text-slate">Use for: {item.useFor}</p> : null}
+                            <ReviewTags item={item} />
+                          </td>
+                          <td>
+                            {show === "removed" ? <span className="tabular-nums">{item.qty}</span> : <CountForm item={item} back={back} />}
+                            {item.id === savedId ? <p className="mt-1 text-xs font-semibold text-lime">Saved</p> : null}
+                            {item.qty === 0 && show !== "removed" ? <p className="mt-1 text-xs font-semibold text-notice">Ran out</p> : null}
+                          </td>
+                        </tr>
+                      )),
+                    )
+                  )}
+                </tbody>
+              </table>
+              <DecoFooter shown={shown.length} total={pool.length} noun="rows">
+                {pieces(shown.reduce((sum, item) => sum + item.qty, 0))} shown.
+                {filtered ? (
+                  <Link href="/admin/inventory" className="deco-link ml-2">
+                    Clear filters
+                  </Link>
+                ) : null}
+              </DecoFooter>
+            </DecoSheet>
+            {addSection}
+          </div>
+          <div className="deco-side-col flex flex-col gap-4">
+            <DecoActions title="Inventory actions">
+              <ul>
+                <li>
+                  <a href="#add">Add a row</a>
+                </li>
+                <li>
+                  <Link href="/admin/inventory/import">Import count sheets (CSV)</Link>
+                </li>
+                <li>
+                  <Link href="/admin/blanks">S&amp;S warehouse stock (Blanks)</Link>
+                </li>
+              </ul>
+            </DecoActions>
+            <DecoActions title="Totals">
+              <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 px-3.5 py-2 text-sm">
+                <dt>Pieces on the shelves</dt>
+                <dd className="text-right font-semibold tabular-nums">{totals.pieces}</dd>
+                <dt>Rows</dt>
+                <dd className="text-right font-semibold tabular-nums">{totals.rows}</dd>
+                <dt>Boxes and places</dt>
+                <dd className="text-right font-semibold tabular-nums">{totals.places}</dd>
+                <dt>Need review</dt>
+                <dd className="text-right font-semibold tabular-nums">{totals.toReview}</dd>
+              </dl>
+            </DecoActions>
+          </div>
+        </div>
+      </AdminShell>
+    );
+  }
 
   return (
     <AdminShell active="inventory">
@@ -347,31 +553,7 @@ export default async function InventoryPage({
           ))
         )}
 
-        <section id="add" aria-labelledby="add-heading" className="mt-8 rounded-2xl border border-line bg-charcoal p-6">
-          <h2 id="add-heading" className="text-lg font-semibold">
-            Add a row
-          </h2>
-          <p className="mt-1 text-sm text-slate">
-            One line of the count sheet: one style, color and size in one box. The same item in another box is its own row.
-          </p>
-          {/* Shown here, not at the top: after adding, the page opens on this form, far down on a phone. */}
-          {params.notice === "added" ? (
-            <p role="status" className="mt-3 font-semibold text-lime">
-              {NOTICES.added}
-            </p>
-          ) : null}
-          {params.error && params.form === "add" && PROBLEMS[params.error] ? (
-            <p role="alert" className="mt-3 font-semibold text-danger">
-              {PROBLEMS[params.error]}
-            </p>
-          ) : null}
-          <form action={addItemAction} className="mt-4 flex flex-col gap-4">
-            <ItemFields key={like?.item.id ?? "new"} item={start} choices={choices} idPrefix="add" />
-            <Button type="submit" size="md" className="self-start">
-              Add row
-            </Button>
-          </form>
-        </section>
+        {addSection}
       </div>
     </AdminShell>
   );

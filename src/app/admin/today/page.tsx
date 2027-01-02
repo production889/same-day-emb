@@ -24,6 +24,9 @@ import { countQuotesByStatus } from "@/server/db";
 import { listJobs } from "@/server/production-db";
 
 import { AdminShell } from "../admin-shell";
+import { DecoActions, DecoSheet, DecoStatus, type DecoTone } from "../deco/listing";
+import { QuoteBars } from "../deco/quote-bars";
+import { backOfficeView } from "../view";
 import { Pill, assigneeText, departmentName, greeting, longToday, shortDay } from "../production-ui";
 
 export const metadata: Metadata = { title: "Today" };
@@ -54,6 +57,172 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const shown = open.filter((job) => matchesFilter(job, { department, person: null }));
   const needs = needsYou(jobs);
   const name = user.role === "owner" ? null : user.name.split(/\s+/)[0];
+
+  // The DecoNetwork-style view: the same numbers and lists, laid out like Business Hub's Dashboard.
+  if ((await backOfficeView()) === "deco") {
+    const stats = [
+      { label: "Quotes out", value: quoteCounts.approved, note: `${quoteCounts["awaiting-approval"]} awaiting approval`, href: "/admin?status=approved", danger: false },
+      { label: "Open jobs", value: counts.openJobs, note: "Approved or paid, not done", href: null, danger: false },
+      { label: "Overdue", value: counts.overdue, note: counts.overdue > 0 ? "Past their needed-by date" : "Nothing late", href: null, danger: counts.overdue > 0 },
+      { label: "Ready to run", value: counts.ready, note: counts.running > 0 ? `${counts.running} running now` : "All four checks done", href: null, danger: false },
+      { label: "Waiting", value: counts.waiting, note: "On payment, garments, logo or proof", href: null, danger: false },
+    ];
+    return (
+      <AdminShell active="today">
+        <div className="flex flex-col gap-4 p-4">
+          <div className="deco-sheet flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <h1 className="text-lg font-semibold">
+              {greeting()}
+              {name ? `, ${name}` : ""} <span className="text-base font-normal text-slate">· {longToday()}</span>
+            </h1>
+            <div className="flex flex-wrap gap-3">
+              {user.role === "owner" ? (
+                <Link href="/admin/today/settings" className="deco-link inline-flex min-h-10 items-center gap-1.5">
+                  <Settings aria-hidden="true" className="size-4" />
+                  Production settings
+                </Link>
+              ) : null}
+              <Link href="/admin/floor" className="deco-button">
+                Open the floor board
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
+            <section aria-label="Counts" className="deco-sheet grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 lg:grid-cols-5">
+              {stats.map((stat) => {
+                const body = (
+                  <>
+                    <span className="deco-stat-label block">{stat.label}</span>
+                    <span className="deco-stat-value block">{stat.value}</span>
+                    <span className={`block text-sm ${stat.danger ? "font-semibold text-danger" : "text-slate"}`}>{stat.note}</span>
+                  </>
+                );
+                return (
+                  <div key={stat.label} className="text-center">
+                    {stat.href ? (
+                      <Link href={stat.href} className="block hover:underline">
+                        {body}
+                      </Link>
+                    ) : (
+                      body
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+            <section aria-labelledby="deco-current-quotes" className="deco-sheet p-5">
+              <h2 id="deco-current-quotes" className="mb-4 text-center font-semibold">
+                Current quotes
+              </h2>
+              <QuoteBars counts={quoteCounts} />
+            </section>
+          </div>
+
+          <div className="deco-page p-0">
+            <section aria-labelledby="deco-due-heading" className="deco-sheet min-w-0">
+              <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <h2 id="deco-due-heading" className="flex-1 font-semibold">
+                  Due next
+                </h2>
+                <nav aria-label="Filter by department">
+                  <ul className="deco-tabs">
+                    {[{ key: null, label: "All" }, ...ACTIVE_DEPARTMENTS.map((option) => ({ key: option, label: DEPARTMENT_LABELS[option] }))].map((option) => (
+                      <li key={option.key ?? "all"}>
+                        <Link href={option.key ? `/admin/today?dept=${option.key}` : "/admin/today"} aria-current={department === option.key ? "page" : undefined} className="deco-tab min-h-9 border-b">
+                          {option.label}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              </div>
+              <DecoSheet label="Due next table" className="relative">
+                <table className="deco-table min-w-[44rem] border-t border-line">
+                  <caption className="sr-only">Open jobs, soonest due first</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Order</th>
+                      <th scope="col">Customer</th>
+                      <th scope="col">Dept</th>
+                      <th scope="col">Assigned</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Due</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-10 text-center">
+                          {open.length === 0 ? "No open jobs. An approved quote shows up here as a job." : "No open jobs in this department."}
+                        </td>
+                      </tr>
+                    ) : (
+                      shown.slice(0, DUE_LIMIT).map((job) => {
+                        const status = rowStatus(job, today);
+                        const tone: DecoTone = status.tone === "danger" ? "red" : status.tone === "good" ? "green" : status.tone === "info" ? "blue" : "yellow";
+                        return (
+                          <tr key={job.id}>
+                            <td className="whitespace-nowrap tabular-nums">
+                              <Link href={`/admin/quotes/${job.quoteId}#production`} className="deco-link">
+                                #{job.ref}
+                              </Link>
+                            </td>
+                            <td>
+                              <p>{job.customer}</p>
+                              <p className="text-sm text-slate">{job.title}</p>
+                            </td>
+                            <td>{departmentName(job)}</td>
+                            <td className={job.confirmed ? "" : "text-slate"}>{assigneeText(job)}</td>
+                            <td>
+                              <DecoStatus tone={tone}>{status.label}</DecoStatus>
+                            </td>
+                            <td className={`whitespace-nowrap ${status.tone === "danger" ? "font-semibold text-danger" : ""}`}>{shortDay(job.due)}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </DecoSheet>
+              {shown.length > DUE_LIMIT ? <p className="deco-footer">Showing the {DUE_LIMIT} soonest of {shown.length}.</p> : null}
+            </section>
+            <div className="deco-side-col flex flex-col gap-4">
+              {needs.length === 0 ? (
+                <DecoActions title="Needs you">
+                  <p>Nothing waiting on the office.</p>
+                </DecoActions>
+              ) : (
+                needs.map((need) => (
+                  <DecoActions key={need.kind} title={`${NEED_TITLES[need.kind]} (${need.jobs.length})`}>
+                    <p className="text-sm text-slate">{NEED_HINTS[need.kind]}</p>
+                    <ul>
+                      {need.jobs.slice(0, NEED_LIMIT).map((job) => (
+                        <li key={job.id}>
+                          <Link href={`/admin/quotes/${job.quoteId}#production`}>
+                            {job.customer} <span className="text-slate">· #{job.ref}</span>
+                          </Link>
+                        </li>
+                      ))}
+                      {need.kind === "digitize" ? (
+                        <li>
+                          <Link href="/admin/digitizing" className="deco-link">
+                            Open digitizing
+                          </Link>
+                        </li>
+                      ) : null}
+                    </ul>
+                    {need.jobs.length > NEED_LIMIT ? <p className="text-xs text-slate">and {need.jobs.length - NEED_LIMIT} more</p> : null}
+                  </DecoActions>
+                ))
+              )}
+              <FloorNow jobs={open} />
+            </div>
+          </div>
+        </div>
+      </AdminShell>
+    );
+  }
 
   return (
     <AdminShell active="today">

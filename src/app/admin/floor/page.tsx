@@ -16,10 +16,14 @@ import {
   type JobView,
   type WaitingReason,
 } from "@/domain/production";
+import { isOfficeRole } from "@/domain/staff";
 import { requireStaff } from "@/server/auth";
 import { doneToday, listAssignableStaff, listJobs } from "@/server/production-db";
 
+import { AdminShell } from "../admin-shell";
+import { DecoProductionListing } from "../deco/production-listing";
 import { LiveRefresh } from "../texts/live-refresh";
+import { backOfficeView } from "../view";
 import { departmentName, longToday, shortDay } from "../production-ui";
 import { finishJobAction, startJobAction } from "./actions";
 
@@ -48,7 +52,7 @@ const REASON_ICONS: Record<WaitingReason, typeof Shirt> = {
  * The shop-floor tablet: jobs ready to run and jobs waiting on something, soonest due first. Anyone signed
  * in can open it, production staff included; it shows no prices. Production staff see their own jobs first.
  */
-export default async function FloorPage({ searchParams }: { searchParams: Promise<{ dept?: string; person?: string; notice?: string }> }) {
+export default async function FloorPage({ searchParams }: { searchParams: Promise<{ dept?: string; person?: string; notice?: string; tab?: string }> }) {
   const user = await requireStaff();
   const params = await searchParams;
   const today = businessToday();
@@ -77,6 +81,26 @@ export default async function FloorPage({ searchParams }: { searchParams: Promis
   };
   const back = query({});
   const notice = params.notice ? NOTICES[params.notice] : undefined;
+
+  // The DecoNetwork-style view shows the floor inside the back office frame, as Business Hub's Production listing.
+  if ((await backOfficeView()) === "deco") {
+    return (
+      <AdminShell active="floor">
+        <LiveRefresh seconds={30} />
+        <DecoProductionListing
+          jobs={mine.filter((job) => job.phase !== "done")}
+          today={today}
+          tabKey={params.tab}
+          department={department}
+          person={person}
+          staff={staff}
+          finished={finished}
+          notice={notice}
+          showToday={isOfficeRole(user.role)}
+        />
+      </AdminShell>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-ink px-4 py-5 text-foreground md:px-8 md:py-7">
