@@ -2,7 +2,9 @@ import "server-only";
 
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
-import { TIKTOK_PERMISSIONS, errorCode, readTokens, signInProblemFor, type TikTokProblem, type TikTokTokens } from "@/domain/tiktok";
+import type { PoolClient } from "pg";
+
+import { TIKTOK_PERMISSIONS, errorCode, readTokens, signInProblemFor, type TikTokNotice, type TikTokProblem, type TikTokTokens } from "@/domain/tiktok";
 
 import { pool } from "./db";
 import { siteUrl } from "./site-url";
@@ -53,14 +55,26 @@ export function tiktokSignInUrl(app: TikTokApp, state: string): string {
   return `${address("/v2/auth/authorize/", "https://www.tiktok.com")}?${new URLSearchParams({ client_key: app.key, response_type: "code", scope, redirect_uri: tiktokReturnUrl(), state })}`;
 }
 
-/** Sends one request. The answer comes back whatever TikTok said, and only no answer at all is an error here. */
-export async function ask(path: string, options: { method: "GET" | "POST"; headers: Record<string, string>; body?: string }): Promise<{ status: number; body: unknown }> {
+/**
+ * Sends one request. The answer comes back whatever TikTok said, and only no answer at all is an error here.
+ * `body` is null for anything that isn't JSON, and `empty` tells an empty answer from one that can't be read.
+ */
+export async function ask(path: string, options: { method: "GET" | "POST"; headers: Record<string, string>; body?: string }): Promise<{ status: number; body: unknown; empty: boolean }> {
   try {
     const response = await fetch(address(path), { ...options, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
-    return { status: response.status, body: await response.json().catch(() => null) };
+    const text = await response.text();
+    return { status: response.status, body: parse(text), empty: text.trim() === "" };
   } catch {
     console.error("TikTok could not be reached");
     throw new TikTokError("unavailable");
+  }
+}
+
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
 }
 
@@ -91,6 +105,43 @@ interface Row {
   access_until: Date;
 }
 
+/** One at a time in each server process, so waiting on TikTok never takes more than one of its few database connections. */
+let turn: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `work` in a transaction on the saved row. The time limits matter because a refresh waits for TikTok with the
+ * row locked: the database ends a transaction whose server stopped, before anyone waiting for the row gives up.
+ */
+function withRow<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const mine = turn.then(async () => {
+    const client = await (await pool()).connect();
+    let lost: Error | undefined;
+    // Without a listener, losing the connection while waiting on TikTok would be an uncaught error.
+    const onError = (error: Error) => {
+      lost = error;
+    };
+    client.on("error", onError);
+    try {
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL idle_in_transaction_session_timeout = ${TIMEOUT_MS + 2_000}`);
+      await client.query(`SET LOCAL lock_timeout = ${TIMEOUT_MS + 4_000}`);
+      const result = await work(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch((failed: Error) => {
+        lost ??= failed;
+      });
+      throw error;
+    } finally {
+      client.off("error", onError);
+      client.release(lost);
+    }
+  });
+  turn = mine.catch(() => {});
+  return mine;
+}
+
 /** Asks TikTok for tokens, with either the owner's one-time code or the newest refresh token. */
 async function signIn(app: TikTokApp, grant: Record<string, string>): Promise<TikTokTokens> {
   const { status, body } = await ask("/v2/oauth/token/", {
@@ -116,68 +167,74 @@ export async function tiktokConnection(): Promise<{ connectedAt: Date; scopes: s
 /** Finishes the owner's sign-in with the one-time code TikTok sent back. Replaces any earlier connection. */
 export async function connectTikTok(app: TikTokApp, code: string): Promise<void> {
   const tokens = await signIn(app, { grant_type: "authorization_code", code, redirect_uri: tiktokReturnUrl() });
+  const { access, refresh } = tokens;
   // Without a refresh token it would stop working within hours.
-  if (tokens.refresh === null) throw new TikTokError("unavailable");
-  await (await pool()).query(
-    `INSERT INTO tiktok_connection (id, tokens, scopes, access_until) VALUES (1, $1, $2, $3)
-     ON CONFLICT (id) DO UPDATE SET tokens = EXCLUDED.tokens, scopes = EXCLUDED.scopes, access_until = EXCLUDED.access_until, connected_at = now(), updated_at = now()`,
-    [seal(app, { access: tokens.access, refresh: tokens.refresh }), tokens.scopes, until(tokens)],
+  if (refresh === null) throw new TikTokError("unavailable");
+  await withRow((client) =>
+    client.query(
+      `INSERT INTO tiktok_connection (id, tokens, scopes, access_until) VALUES (1, $1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET tokens = EXCLUDED.tokens, scopes = EXCLUDED.scopes, access_until = EXCLUDED.access_until, connected_at = now(), updated_at = now()`,
+      [seal(app, { access, refresh }), tokens.scopes, until(tokens)],
+    ),
   );
 }
 
-/** Ends the connection at TikTok and forgets the tokens. False when TikTok didn't confirm; they are forgotten anyway. */
-export async function disconnectTikTok(): Promise<boolean> {
-  const app = tiktokApp();
-  let confirmed = false;
+/**
+ * Forgets the tokens, then ends that same connection at TikTok. The row is taken out first, so a sign-in that
+ * finishes meanwhile is left alone, and whatever TikTok answers can't keep the tokens here.
+ */
+export async function disconnectTikTok(): Promise<TikTokNotice> {
+  let row: Row | undefined;
   try {
-    if (app !== null) {
-      const { token } = await tiktokAccess(app);
-      const { status, body } = await ask("/v2/oauth/revoke/", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_key: app.key, client_secret: app.secret, token }).toString(),
-      });
-      const code = errorCode(body);
-      confirmed = status === 200 && (code === null || code === "ok");
-      if (!confirmed) console.error(`TikTok refused to disconnect: status ${status}, code ${code ?? "none"}`);
-    }
-  } catch (error) {
-    if (!(error instanceof TikTokError)) throw error;
+    row = await withRow(async (client) => (await client.query<Row>("DELETE FROM tiktok_connection WHERE id = 1 RETURNING tokens, scopes, access_until")).rows[0]);
+  } catch {
+    console.error("TikTok's saved connection could not be removed");
+    return "still-connected";
   }
-  await (await pool()).query("DELETE FROM tiktok_connection WHERE id = 1");
-  return confirmed;
+  if (!row) return "already-disconnected";
+  return (await revoke(row)) ? "disconnected" : "disconnected-here";
+}
+
+/** True only when TikTok plainly confirmed it. */
+async function revoke(row: Row): Promise<boolean> {
+  const app = tiktokApp();
+  const saved = app === null ? null : open(app, row.tokens);
+  if (app === null || saved === null) return false;
+  try {
+    const token = row.access_until.getTime() > Date.now() + EARLY_MS ? saved.access : (await signIn(app, { grant_type: "refresh_token", refresh_token: saved.refresh })).access;
+    const { status, body, empty } = await ask("/v2/oauth/revoke/", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_key: app.key, client_secret: app.secret, token }).toString(),
+    });
+    const code = errorCode(body);
+    if (status === 200 && (empty || code === "ok")) return true;
+    console.error(`TikTok didn't confirm disconnecting: status ${status}, code ${code ?? "none"}`);
+    return false;
+  } catch (error) {
+    if (error instanceof TikTokError) return false;
+    throw error;
+  }
 }
 
 /**
  * A working access token and what it may read. Pass the token TikTok just refused to get a new one.
  * The row stays locked while refreshing, so two servers can't use the same refresh token at once.
  */
-export async function tiktokAccess(app: TikTokApp, refused?: string): Promise<{ token: string; scopes: string[] }> {
-  const client = await (await pool()).connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL lock_timeout = '10s'");
+export function tiktokAccess(app: TikTokApp, refused?: string): Promise<{ token: string; scopes: string[] }> {
+  return withRow(async (client) => {
     const row = (await client.query<Row>("SELECT tokens, scopes, access_until FROM tiktok_connection WHERE id = 1 FOR UPDATE")).rows[0];
     if (!row) throw new TikTokError("not-connected");
     const saved = open(app, row.tokens);
     // The app's secret changed, so what was saved can't be read any more.
     if (saved === null) throw new TikTokError("expired");
-    if (saved.access !== refused && row.access_until.getTime() > Date.now() + EARLY_MS) {
-      await client.query("COMMIT");
-      return { token: saved.access, scopes: row.scopes };
-    }
+    if (saved.access !== refused && row.access_until.getTime() > Date.now() + EARLY_MS) return { token: saved.access, scopes: row.scopes };
     const tokens = await signIn(app, { grant_type: "refresh_token", refresh_token: saved.refresh });
     await client.query("UPDATE tiktok_connection SET tokens = $1, scopes = $2, access_until = $3, updated_at = now() WHERE id = 1", [
       seal(app, { access: tokens.access, refresh: tokens.refresh ?? saved.refresh }),
       tokens.scopes,
       until(tokens),
     ]);
-    await client.query("COMMIT");
     return { token: tokens.access, scopes: tokens.scopes };
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }

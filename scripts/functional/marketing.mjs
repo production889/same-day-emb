@@ -75,14 +75,14 @@ export async function runMarketingChecks({ origin, ownerCookie, submit, as, visi
   // The owner's browser: to TikTok, and back with what TikTok sends.
   const start = async (label) => {
     const { response } = await submit(connection, label);
-    const state = response.headers.getSetCookie().find((value) => value.startsWith("sde_tiktok_state="));
+    const state = response.headers.getSetCookie().find((value) => value.startsWith("sde_tiktok_state_"));
     const back = await fetch(response.headers.get("location"), { redirect: "manual" });
     return { to: new URL(response.headers.get("location")), state, back: new URL(back.headers.get("location")) };
   };
-  const comeBack = (url, state) => as([ownerCookie, ...(state ? [state.split(";")[0]] : [])].join("; ")).get(`${url.pathname}${url.search}`);
+  const comeBack = (url, states) => as([ownerCookie, ...[states].flat().filter(Boolean).map((state) => state.split(";")[0])].join("; ")).get(`${url.pathname}${url.search}`);
   const tiktokFirst = await start("Connect TikTok");
   check("connecting asks TikTok for the three read-only permissions, with no secret in the address", tiktokFirst.to.searchParams.get("scope") === "user.info.basic,user.info.stats,video.list" && tiktokFirst.to.searchParams.get("redirect_uri") === `${origin}${connection}/return` && tiktokFirst.to.searchParams.get("response_type") === "code" && !tiktokFirst.to.href.includes("secret"));
-  check("the value that ties the sign-in to this browser is long, private and short-lived", /^sde_tiktok_state=[\w-]{43};/.test(tiktokFirst.state) && /HttpOnly/i.test(tiktokFirst.state) && /SameSite=lax/i.test(tiktokFirst.state) && /Max-Age=600/i.test(tiktokFirst.state));
+  check("the value that ties the sign-in to this browser is long, private and short-lived", /^sde_tiktok_state_[0-9a-f]{16}=[\w-]{43};/.test(tiktokFirst.state) && /HttpOnly/i.test(tiktokFirst.state) && /SameSite=lax/i.test(tiktokFirst.state) && /Max-Age=600/i.test(tiktokFirst.state));
   const tokenRequests = () => standIns.tiktokRequests.filter((request) => request.url.endsWith("/token/")).length;
   const forged = new URL(tiktokFirst.back);
   forged.searchParams.set("state", "someone-elses");
@@ -94,13 +94,19 @@ export async function runMarketingChecks({ origin, ownerCookie, submit, as, visi
   check("TikTok being down connects nothing", (await comeBack(tiktokFirst.back, tiktokFirst.state)).headers.get("location")?.endsWith("?notice=failed") && (await one("SELECT 1 FROM tiktok_connection")) === undefined);
   standIns.settings.tiktok = "ok";
   const finished = await comeBack(tiktokFirst.back, tiktokFirst.state);
-  check("coming back from TikTok connects the account, clears the value, and leaves no code in the address", finished.headers.get("location")?.endsWith(`${connection}?notice=connected`) && finished.headers.getSetCookie().some((value) => value.startsWith("sde_tiktok_state=;")) && (await one("SELECT 1 FROM tiktok_connection")) !== undefined);
+  check("coming back from TikTok connects the account, clears the value, and leaves no code in the address", finished.headers.get("location")?.endsWith(`${connection}?notice=connected`) && finished.headers.getSetCookie().some((value) => /^sde_tiktok_state_[0-9a-f]{16}=;/.test(value)) && (await one("SELECT 1 FROM tiktok_connection")) !== undefined);
   check("the same code can't be used again", (await comeBack(tiktokFirst.back, tiktokFirst.state)).headers.get("location")?.endsWith("?notice=refused"));
   const connectedPage = await page(`${connection}?notice=connected`);
   check("the connection page shows which account it is, and no token", connectedPage.includes("Shop Stand-in") && connectedPage.includes("TikTok is connected.") && connectedPage.includes("Connect again") && !connectedPage.includes("functional-test-tiktok"));
+  check("the Connect button waits for the page's script, and says what is needed without it", /<button[^>]*disabled=""[^>]*>Connect TikTok<\/button>/.test(ownerPage) && ownerPage.includes("Turn on JavaScript to connect TikTok"));
   // Connecting again starts a fresh read, so the states below aren't hidden by kept numbers.
   const tiktokAgain = await start("Connect again");
-  await comeBack(tiktokAgain.back, tiktokAgain.state);
+  const tiktokTab = await start("Connect again");
+  const bothTabs = [tiktokAgain.state, tiktokTab.state];
+  const stray = await comeBack(new URL(`${tiktokAgain.back.origin}${tiktokAgain.back.pathname}?code=x&state=x`), bothTabs);
+  check("a return that matches nothing leaves the sign-ins under way alone", stray.headers.get("location")?.endsWith("?notice=mismatch") && stray.headers.getSetCookie().length === 0);
+  const tabs = [await comeBack(tiktokTab.back, bothTabs), await comeBack(tiktokAgain.back, bothTabs)].map((response) => response.headers.get("location"));
+  check("with two tabs, each return is matched to its own sign-in", tabs.every((location) => location?.endsWith("?notice=connected")), JSON.stringify(tabs));
   for (const state of ["down", "approval", "expired"]) {
     standIns.settings.tiktok = state;
     await runOut();
@@ -130,8 +136,48 @@ export async function runMarketingChecks({ origin, ownerCookie, submit, as, visi
   standIns.settings.tiktok = "ok";
   const tiktokLast = await start("Connect TikTok");
   await comeBack(tiktokLast.back, tiktokLast.state);
+  await database.query("ALTER TABLE tiktok_connection RENAME TO tiktok_connection_away");
+  let without;
+  try {
+    without = await text(await mia.get("/admin/marketing"));
+  } finally {
+    await database.query("ALTER TABLE tiktok_connection_away RENAME TO tiktok_connection");
+  }
+  check("a database problem with TikTok's row leaves the board and Instagram up", without.includes("TikTok&#x27;s numbers couldn&#x27;t be loaded") && without.includes("By month") && without.includes("98,765"));
+
+  await database.query("BEGIN");
+  await database.query("SELECT 1 FROM tiktok_connection FOR UPDATE");
+  const revokes = () => standIns.tiktokRequests.filter((request) => request.url.endsWith("/revoke/"));
+  const revokesBefore = revokes().length;
+  let stuck;
+  try {
+    stuck = await disconnect();
+  } finally {
+    await database.query("ROLLBACK");
+  }
+  check("when the saved tokens can't be removed, the page doesn't say disconnected", stuck?.endsWith("?notice=still-connected") && revokes().length === revokesBefore && (await one("SELECT 1 FROM tiktok_connection")) !== undefined, String(stuck));
+
+  // A sign-in finishes in another tab while TikTok is still answering the disconnect.
+  const during = await start("Connect again");
+  standIns.settings.tiktokRevokeDelay = 1500;
+  const slow = disconnect();
+  while (revokes().length === revokesBefore) await new Promise((resolve) => setTimeout(resolve, 20));
+  const meanwhile = await comeBack(during.back, during.state);
+  const slowEnded = await slow;
+  standIns.settings.tiktokRevokeDelay = 0;
+  check("disconnecting leaves alone a sign-in that finishes meanwhile", meanwhile.headers.get("location")?.endsWith("?notice=connected") && slowEnded?.endsWith("?notice=disconnected") && (await one("SELECT 1 FROM tiktok_connection")) !== undefined && (await text(await mia.get("/admin/marketing"))).includes("Shop Stand-in"), String(slowEnded));
+
+  standIns.settings.tiktokRevoke = "<html>";
+  check("an answer that confirms nothing isn't taken as disconnected at TikTok", (await disconnect())?.endsWith("?notice=disconnected-here"));
+  standIns.settings.tiktokRevoke = "";
+  const fourth = await start("Connect TikTok");
+  await comeBack(fourth.back, fourth.state);
+  const disconnectForm = formOn(await page(connection), "Disconnect");
   const ended = await disconnect();
   check("disconnecting tells TikTok, forgets the tokens, and the numbers stop showing at once", ended?.endsWith("?notice=disconnected") && standIns.tiktokRequests.at(-1).url === "/tiktok/v2/oauth/revoke/" && (await one("SELECT 1 FROM tiktok_connection")) === undefined && (await text(await mia.get("/admin/marketing"))).includes("TikTok isn&#x27;t connected yet"));
+
+  const again = await as(ownerCookie).post(connection, disconnectForm);
+  check("disconnecting a second time says it was already done", again.headers.get("location")?.endsWith("?notice=already-disconnected"));
 
   // --- Adding and moving ------------------------------------------------------------------------------
   const add = async (fields) => {

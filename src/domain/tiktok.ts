@@ -73,6 +73,8 @@ export const TIKTOK_NOTICES = {
   refused: { good: false, text: "Nothing was connected. TikTok refused the sign-in. Check the app's permissions, return address, key and secret, then start again." },
   failed: { good: false, text: "Nothing was connected, because something went wrong. Start again in a few minutes." },
   disconnected: { good: true, text: "TikTok is disconnected." },
+  "already-disconnected": { good: true, text: "TikTok was already disconnected." },
+  "still-connected": { good: false, text: "TikTok wasn't disconnected, because its saved sign-in couldn't be reached. Try again in a minute." },
   "disconnected-here": { good: false, text: "TikTok is disconnected here, but TikTok didn't confirm it. Also remove the app in the TikTok account's settings." },
 } as const;
 export type TikTokNotice = keyof typeof TIKTOK_NOTICES;
@@ -112,16 +114,17 @@ function postedOn(value: unknown): string | null {
   return seconds === null || seconds === 0 || seconds > 8.64e12 ? null : businessToday(new Date(seconds * 1000));
 }
 
-/** The videos, newest first as TikTok lists them. Null when the answer isn't a list. */
+/** The videos, in the order TikTok lists them. Null when it isn't a list, or has videos but none can be read. */
 export function readVideos(body: unknown): TikTokVideo[] | null {
   const videos = record(record(body)?.data)?.videos;
   if (!Array.isArray(videos)) return null;
-  return videos.flatMap((item) => {
+  const readable = videos.flatMap((item) => {
     const video = record(item);
     const id = text(video?.id);
     if (video === null || id === null) return [];
     return [{ id, title: text(video.title) ?? text(video.video_description) ?? "Untitled video", postedOn: postedOn(video.create_time), link: tiktokLink(video.share_url), counts: readCounts(video, TIKTOK_VIDEO_COUNTS) }];
   });
+  return readable.length === 0 && videos.length > 0 ? null : readable;
 }
 
 /** TikTok's error name, such as `access_token_invalid`. Null when the answer carries none. `ok` means no error. */
@@ -152,6 +155,7 @@ export interface TikTokTokens {
   access: string;
   /** Null when TikTok sent none, so the one just used still stands. */
   refresh: string | null;
+  /** How long the access token lasts. 0 when TikTok didn't say, so it is replaced before the next use. */
   seconds: number;
   scopes: string[];
 }
@@ -160,7 +164,8 @@ export interface TikTokTokens {
 export function readTokens(body: unknown): TikTokTokens | null {
   const found = record(body);
   const access = text(found?.access_token);
-  const seconds = count(found?.expires_in);
-  if (found === null || access === null || seconds === null) return null;
+  if (found === null || access === null) return null;
+  // The tokens are kept even without a lifetime: the refresh token before these may already have stopped working.
+  const seconds = Math.min(count(found.expires_in) ?? 0, 365 * 86_400);
   return { access, refresh: text(found.refresh_token), seconds, scopes: (text(found.scope) ?? "").split(",").map((scope) => scope.trim()).filter(Boolean) };
 }

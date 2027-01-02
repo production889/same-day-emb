@@ -7,18 +7,24 @@ vi.mock("./auth", () => ({ requireMarketing }));
 /** Stands in for the one saved row. Undone when the site rolls back, as Postgres would. */
 type Row = { tokens: string; scopes: string[]; access_until: Date; connected_at: Date };
 let row: Row | undefined;
+/** Someone else holds the row for too long. */
+let stuck = false;
 const query = vi.fn(async (sql: string, values: unknown[] = []) => {
   if (sql === "BEGIN") before = row && { ...row };
   if (sql === "ROLLBACK") row = before;
   const saved = { tokens: String(values[0]), scopes: values[1] as string[], access_until: values[2] as Date };
   if (sql.startsWith("INSERT")) row = { ...saved, connected_at: new Date() };
   if (sql.startsWith("UPDATE") && row) row = { ...row, ...saved };
+  if (stuck && sql.startsWith("DELETE")) throw Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+  const found = row;
   if (sql.startsWith("DELETE")) row = undefined;
-  return { rows: sql.startsWith("SELECT") && row ? [row] : [] };
+  return { rows: /^(SELECT|DELETE)/.test(sql) && found ? [found] : [] };
 });
 let before: Row | undefined;
 const release = vi.fn();
-const connect = vi.fn(async () => ({ query, release }));
+const listeners = new Set<(error: Error) => void>();
+const client = { query, release, on: (_: string, listener: (error: Error) => void) => listeners.add(listener), off: (_: string, listener: (error: Error) => void) => listeners.delete(listener) };
+const connect = vi.fn(async () => client);
 vi.mock("./db", () => ({ pool: async () => ({ connect, query }) }));
 
 // Made-up app, tokens, account and numbers. Nothing here reaches TikTok.
@@ -69,6 +75,9 @@ const grants = () => request.mock.calls.filter(([url]) => url.endsWith("/token/"
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date("2027-01-02T12:00:00Z"), toFake: ["Date"] });
   row = undefined;
+  stuck = false;
+  connect.mockReset().mockImplementation(async () => client);
+  release.mockReset();
   serial = 0;
   scope = ALL;
   refresh = "none-yet";
@@ -136,7 +145,7 @@ describe("disconnecting", () => {
   };
 
   it("tells TikTok and forgets the tokens", async () => {
-    expect(await disconnect()).toBe(true);
+    expect(await disconnect()).toBe("disconnected");
     expect(paths()).toEqual(["/v2/oauth/revoke/"]);
     expect(row).toBeUndefined();
     expect(await read()).toEqual({ ok: false, problem: "not-connected" });
@@ -144,12 +153,54 @@ describe("disconnecting", () => {
 
   it("forgets them even when TikTok can't be told, and says so", async () => {
     request.mockRejectedValueOnce(new Error("down"));
-    expect(await disconnect()).toBe(false);
+    expect(await disconnect()).toBe("disconnected-here");
     expect(row).toBeUndefined();
     await connectShop();
     vi.stubEnv("TIKTOK_CLIENT_SECRET", "");
-    expect(await disconnect()).toBe(false);
+    expect(await disconnect()).toBe("disconnected-here");
     expect(row).toBeUndefined();
+  });
+
+  it("gets a working token first when the saved one has run out", async () => {
+    later();
+    expect(await disconnect()).toBe("disconnected");
+    expect(paths()).toEqual(["/v2/oauth/token/", "/v2/oauth/revoke/"]);
+  });
+
+  it("leaves alone a sign-in that finishes while TikTok is being told", async () => {
+    vi.resetModules();
+    const { connectTikTok, disconnectTikTok, tiktokApp } = await import("./tiktok-connection");
+    request.mockImplementationOnce(async (url, options) => {
+      await connectTikTok(tiktokApp()!, code);
+      return tiktok(new URL(url), options);
+    });
+    tiktok.mockImplementation((url, options) => (url.pathname.endsWith("/revoke/") ? new Response("") : normally(url, options)));
+    expect(await disconnectTikTok()).toBe("disconnected");
+    expect(row).toBeDefined();
+    expect(await read()).toMatchObject({ ok: true });
+  });
+
+  it("counts only an empty answer or a plain ok as confirmed", async () => {
+    const answers: [string, number, string][] = [["", 200, "disconnected"], ['{"error":{"code":"ok"}}', 200, "disconnected"], ["<html>", 200, "disconnected-here"], ['{"error":{"code":"Invalid1"}}', 200, "disconnected-here"], ["{}", 200, "disconnected-here"], ["", 500, "disconnected-here"]];
+    for (const [body, status, result] of answers) {
+      tiktok.mockImplementation((url, options) => (url.pathname.endsWith("/revoke/") ? new Response(body, { status }) : normally(url, options)));
+      await connectShop();
+      expect([body, status, await disconnect()]).toEqual([body, status, result]);
+    }
+  });
+
+  it("says so when there was nothing to disconnect, without asking TikTok", async () => {
+    await disconnect();
+    request.mockClear();
+    expect(await disconnect()).toBe("already-disconnected");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("never says it is disconnected when the saved tokens couldn't be removed", async () => {
+    stuck = true;
+    expect(await disconnect()).toBe("still-connected");
+    expect(request).not.toHaveBeenCalled();
+    expect(row).toBeDefined();
   });
 });
 
@@ -206,8 +257,35 @@ describe("reading the numbers", () => {
     scope = "user.info.basic";
     await connectShop();
     request.mockClear();
-    expect(await read()).toEqual({ ok: false, problem: "approval" });
-    expect(request).not.toHaveBeenCalled();
+    // The name still comes back, so the owner can tell which account it is.
+    expect(await read()).toEqual({ ok: false, problem: "approval", name: "Shop Example" });
+    expect(request.mock.calls.map(([url]) => url)).toEqual(["https://open.tiktokapis.com/v2/user/info/?fields=display_name"]);
+  });
+
+  it("reads the account's name when only the name and videos are allowed", async () => {
+    scope = "user.info.basic,video.list";
+    await connectShop();
+    expect(await read()).toMatchObject({ ok: true, summary: { name: "Shop Example", totals: null, videos: [{ title: "Made-up hat" }] } });
+  });
+
+  it("never asks for a field its permissions don't cover", async () => {
+    // TikTok moved these out of user.info.basic. The profile ones need user.info.profile, which the site never asks for.
+    const PROFILE = ["username", "profile_deep_link", "profile_web_link", "bio_description", "is_verified"];
+    const STATS = ["follower_count", "following_count", "likes_count", "video_count"];
+    const { TIKTOK_PERMISSIONS } = await import("@/domain/tiktok");
+    expect(TIKTOK_PERMISSIONS.map((permission) => permission.scope)).toEqual(["user.info.basic", "user.info.stats", "video.list"]);
+    const asked: Record<string, string[]> = {};
+    for (scope of [ALL, "user.info.basic", "user.info.basic,user.info.stats", "user.info.stats", "user.info.basic,video.list", "video.list", ""]) {
+      await connectShop();
+      request.mockClear();
+      await read();
+      const fields = request.mock.calls.filter(([url]) => url.includes("/user/info/")).flatMap(([url]) => new URL(url).searchParams.get("fields")!.split(","));
+      asked[scope] = fields;
+      expect(fields.filter((field) => PROFILE.includes(field))).toEqual([]);
+      if (scope !== "" && !scope.includes("user.info.stats")) expect(fields.filter((field) => STATS.includes(field))).toEqual([]);
+      if (scope !== "" && !scope.includes("user.info.basic")) expect(fields).not.toContain("display_name");
+    }
+    expect(asked[ALL]!.toSorted()).toEqual(["display_name", ...STATS].toSorted());
   });
 
   it("keeps good numbers for ten minutes, and shares one read between people arriving together", async () => {
@@ -253,6 +331,42 @@ describe("keeping the sign-in", () => {
     expect(serial).toBe(3);
   });
 
+  it("keeps the replacement when TikTok leaves out how long it lasts", async () => {
+    later();
+    tiktok.mockImplementationOnce(() => {
+      serial = 2;
+      refresh = "refresh-2";
+      return answer({ access_token: "access-2", refresh_token: "refresh-2", scope: ALL });
+    });
+    expect(await read()).toMatchObject({ ok: true });
+    expect(await read()).toMatchObject({ ok: true });
+    expect(grants()).toEqual(["refresh-1", "refresh-2"]);
+  });
+
+  it("uses one database connection at a time, and survives losing it while waiting on TikTok", async () => {
+    vi.resetModules();
+    const { tiktokAccess, tiktokApp } = await import("./tiktok-connection");
+    later();
+    let open = 0;
+    let most = 0;
+    connect.mockImplementation(async () => {
+      most = Math.max(most, ++open);
+      return client;
+    });
+    release.mockImplementation(() => void (open -= 1));
+    const lost = new Error("connection ended");
+    request.mockImplementationOnce(async (url, options) => {
+      expect(listeners.size).toBe(1);
+      for (const listener of listeners) listener(lost);
+      return tiktok(new URL(url), options);
+    });
+    await Promise.all([1, 2, 3].map(() => tiktokAccess(tiktokApp()!)));
+    expect(most).toBe(1);
+    expect(grants()).toEqual(["refresh-1"]);
+    expect(release.mock.calls[0]).toEqual([lost]);
+    expect(listeners.size).toBe(0);
+  });
+
   it("asks the owner to connect again when the app's secret has changed", async () => {
     vi.stubEnv("TIKTOK_CLIENT_SECRET", "another-made-up-secret");
     expect(await read()).toEqual({ ok: false, problem: "expired" });
@@ -286,6 +400,12 @@ describe("when something is wrong", () => {
     expect(await problem()).toBe("unavailable");
     connect.mockRejectedValueOnce(new Error("failed with refresh-1"));
     expect(await problem()).toBe("unavailable");
+  });
+
+  it("keeps a database problem to itself, even before TikTok is asked", async () => {
+    query.mockRejectedValueOnce(new Error("relation does not exist"));
+    expect(await read()).toEqual({ ok: false, problem: "unavailable" });
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("never logs a token, the secret or TikTok's message", async () => {

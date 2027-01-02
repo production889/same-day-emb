@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0, instagram: "expired", tiktok: "down" };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0, instagram: "expired", tiktok: "down", tiktokRevoke: "", tiktokRevokeDelay: 0 };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Text conversations the site asked to have read for an invoice. */
@@ -132,6 +132,8 @@ export async function startStandIns() {
   const tiktokRequests = [];
   let tiktokSerial = 0;
   let tiktokCode = 0;
+  const tiktokCodes = new Set();
+  let tiktokScope = "";
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
@@ -156,29 +158,35 @@ export async function startStandIns() {
         // TikTok's own sign-in page. It agrees at once and sends the browser back with a one-time code.
         if (url.startsWith("/tiktok/v2/auth/authorize/?")) {
           const asked = new URL(url, "http://127.0.0.1").searchParams;
-          tiktokCode += 1;
+          const code = `functional-test-tiktok-code*${++tiktokCode}!`;
+          tiktokCodes.add(code);
           response.statusCode = 302;
-          response.setHeader("Location", `${asked.get("redirect_uri")}?${new URLSearchParams({ code: `functional-test-tiktok-code*${tiktokCode}!`, scopes: asked.get("scope"), state: asked.get("state") })}`);
+          response.setHeader("Location", `${asked.get("redirect_uri")}?${new URLSearchParams({ code, scopes: asked.get("scope"), state: asked.get("state") })}`);
           return response.end();
         }
         if (settings.tiktok === "down") return refuse(503, "internal_error");
         if (url === "/tiktok/v2/oauth/token/") {
           const sent = new URLSearchParams(body);
           // A code works once, and the refresh token before the newest no longer works.
-          const good = sent.get("grant_type") === "authorization_code" ? sent.get("code") === `functional-test-tiktok-code*${tiktokCode}!` && sent.get("redirect_uri")?.endsWith("/admin/marketing/tiktok/return") : sent.get("refresh_token") === `functional-test-tiktok-refresh-${tiktokSerial}`;
+          const good = sent.get("grant_type") === "authorization_code" ? tiktokCodes.has(sent.get("code")) && sent.get("redirect_uri")?.endsWith("/admin/marketing/tiktok/return") : sent.get("refresh_token") === `functional-test-tiktok-refresh-${tiktokSerial}`;
           if (settings.tiktok === "expired" || !good) return reply(400, { error: "invalid_grant", error_description: "tiktok stand-in detail that must not be shown" });
-          if (sent.has("code")) tiktokCode += 1;
+          tiktokCodes.delete(sent.get("code"));
           tiktokSerial += 1;
-          const scope = { approval: "user.info.basic", "no-videos": "user.info.basic,user.info.stats" }[settings.tiktok] ?? "user.info.basic,user.info.stats,video.list";
-          return reply(200, { access_token: `functional-test-tiktok-access-${tiktokSerial}`, refresh_token: `functional-test-tiktok-refresh-${tiktokSerial}`, expires_in: 7200, scope, token_type: "Bearer" });
+          tiktokScope = { approval: "user.info.basic", "no-videos": "user.info.basic,user.info.stats" }[settings.tiktok] ?? "user.info.basic,user.info.stats,video.list";
+          return reply(200, { access_token: `functional-test-tiktok-access-${tiktokSerial}`, refresh_token: `functional-test-tiktok-refresh-${tiktokSerial}`, expires_in: 7200, scope: tiktokScope, token_type: "Bearer" });
         }
         if (url === "/tiktok/v2/oauth/revoke/") {
-          if (new URLSearchParams(body).get("token") !== `functional-test-tiktok-access-${tiktokSerial}`) return reply(400, { error: "invalid_request" });
-          tiktokSerial += 1;
-          return response.end();
+          if (!/^functional-test-tiktok-access-\d+$/.test(new URLSearchParams(body).get("token") ?? "")) return reply(400, { error: "invalid_request" });
+          // A test can make this slow, or have it answer something that confirms nothing.
+          setTimeout(() => response.end(settings.tiktokRevoke), settings.tiktokRevokeDelay);
+          return;
         }
         if (settings.tiktok === "expired" || request.headers.authorization !== `Bearer functional-test-tiktok-access-${tiktokSerial}`) return refuse(401, "access_token_invalid");
         const error = { code: "ok", message: "", log_id: "0" };
+        // Like TikTok, it refuses the whole request when one field needs a permission that wasn't given.
+        const needs = { username: "user.info.profile", profile_deep_link: "user.info.profile", profile_web_link: "user.info.profile", bio_description: "user.info.profile", is_verified: "user.info.profile", follower_count: "user.info.stats", following_count: "user.info.stats", likes_count: "user.info.stats", video_count: "user.info.stats", display_name: "user.info.basic" };
+        const fields = new URL(url, "http://127.0.0.1").searchParams.get("fields")?.split(",") ?? [];
+        if (url.startsWith("/tiktok/v2/user/info/?") && fields.some((field) => !tiktokScope.split(",").includes(needs[field]))) return refuse(401, "scope_not_authorized");
         if (url.startsWith("/tiktok/v2/user/info/?")) return reply(200, { data: { user: { display_name: "Shop Stand-in", follower_count: 2468, likes_count: 13579, video_count: 0 } }, error });
         const video = (id, title, view_count, create_time) => ({ id, title, view_count, like_count: 7, comment_count: 0, create_time, share_url: `https://www.tiktok.com/@shop.stand.in/video/${id}` });
         return reply(200, { data: { videos: [video("7000000000000000002", "Made-up cap video", 86420, 1798000000), video("7000000000000000001", "Made-up jacket video", 75319, 1797000000)], cursor: 0, has_more: false }, error });

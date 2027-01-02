@@ -22,6 +22,11 @@ numbers. Only the owner can open the connection page.
 | `POST /v2/oauth/token/` | the app's key and secret | the first tokens from the owner's sign-in, then a new pair each time |
 | `POST /v2/oauth/revoke/` | the app's key and secret | nothing. Ends the connection when the owner presses Disconnect |
 
+TikTok moved these fields out of `user.info.basic`: the counts need `user.info.stats`, and `username`,
+`profile_deep_link`, `bio_description` and `is_verified` need `user.info.profile`
+([scope migration](https://developers.tiktok.com/bulletin/user-info-scope-migration)). The site asks for none of the
+profile ones. One field without its permission makes TikTok refuse the whole request.
+
 Don't ask for more. Posting, messages and ads permissions aren't used.
 
 ## What the panel can say
@@ -30,10 +35,10 @@ Don't ask for more. Posting, messages and ads permissions aren't used.
 |---|---|
 | Isn't connected yet | A setting below is missing, or the owner hasn't connected the account. |
 | TikTok needs to approve this | The sign-in works, but neither the totals nor the videos are allowed. If only one is, the other still shows. |
-| Has expired or was turned off | TikTok refused the refresh token. The owner has to connect again. |
+| Has expired or was turned off | TikTok refused the refresh token, or the app's secret was changed. The owner has to connect again. |
 | Doesn't accept the app's details | The key or secret is wrong. |
-| Is limiting requests | The site waits 10 minutes before asking again. |
-| Couldn't be loaded | TikTok is down or sent something unexpected. |
+| Is limiting requests | Each server process waits 10 minutes before asking again, unless the account is connected again. |
+| Couldn't be loaded | TikTok is down or sent something unexpected, or the saved sign-in couldn't be read. The video board still works. |
 
 "No figure" means TikTok sent nothing for that count. It isn't zero.
 
@@ -58,7 +63,7 @@ Don't ask for more. Posting, messages and ads permissions aren't used.
    put the secret in a chat, an email or this repository.
 6. Sign in to the site as the owner, at the same address as in step 2. Open Marketing, then **Connect TikTok**. Sign in
    with the shop's account and agree.
-7. Check the account's name on the connection page. If it's the wrong one, press **Connect again** after switching
+7. Check the account's name on the connection page. If the name can't be read, the page says so. If it's the wrong one, press **Connect again** after switching
    accounts on TikTok.
 
 Nobody has to copy a token. Leave `TIKTOK_BASE_URL` unset. It is for tests, and is ignored unless it points at the same
@@ -70,7 +75,9 @@ If TikTok shows its own error page instead of its sign-in, the return address or
 
 - Opening the page, starting, finishing and disconnecting each check for the owner.
 - Starting puts a random value in an HttpOnly cookie for 10 minutes. TikTok sends the same value back. If they don't
-  match, nothing is sent to TikTok or saved, so a link can't connect someone else's account.
+  match, nothing is sent to TikTok or saved, so a link can't connect someone else's account. Each sign-in has its own
+  cookie, so two tabs don't undo each other. If both finish, the last one counts.
+- The Connect button needs JavaScript. Without it the site's security policy blocks going on to TikTok.
 - The one-time code goes from the server to TikTok with the app's secret. The browser is then sent to a clean address.
 - A refused or failed sign-in leaves an earlier connection as it was.
 
@@ -82,13 +89,14 @@ goes by the time TikTok sends with each token.) So the newest has to be saved.
 
 - The newest tokens are in the `tiktok_connection` table, one row, encrypted (AES-256-GCM) with a key made from
   `TIKTOK_CLIENT_SECRET`. A copy of the database alone doesn't give access.
-- The row is locked during a refresh, so two servers can't use the same refresh token at once.
+- The row is locked during a refresh, so two servers can't use the same refresh token at once. If a server
+  stops halfway, the database ends its transaction after 10 seconds.
 - Changing `TIKTOK_CLIENT_SECRET` makes the saved tokens unreadable. Connect again afterwards.
 - It refreshes only when someone opens Marketing. If nobody does for as long as a refresh token lasts, or the answer to
   a refresh is lost on the way, the panel says it has expired and the owner has to connect again.
-- To turn it off, press **Disconnect** on the connection page. It asks TikTok to end the connection and deletes the saved
-  tokens. If TikTok doesn't confirm, the tokens are still deleted and the page says to remove the app in the TikTok
-  account's settings too.
+- To turn it off, press **Disconnect** on the connection page. It deletes the saved tokens, then asks TikTok to end that
+  connection. If TikTok doesn't plainly confirm, the page says to remove the app in the TikTok account's settings too.
+  If the database can't delete them, the page says TikTok wasn't disconnected.
 
 ## Limits
 
@@ -96,7 +104,9 @@ goes by the time TikTok sends with each token.) So the newest has to be saved.
   anything for a chosen period.
 - TikTok's separate **API for Business** (Accounts API) has daily account figures. It is another app with its own access
   application, and isn't built here.
-- Good numbers are kept in the server's memory for 10 minutes.
+- Good numbers, and an answer that TikTok is limiting requests, are kept in each server process's memory for 10 minutes.
+- Connecting a different account doesn't end the earlier one at TikTok. Press **Disconnect** first, or remove the app in
+  that account's settings.
 - Videos on the board aren't matched to their TikTok posts.
 
 ## Checked against TikTok's docs on 2027-01-02

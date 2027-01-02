@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 
-import { Button } from "@/components/ui/button";
 import { businessToday } from "@/domain/pricing";
 import { TIKTOK_NOTICES, TIKTOK_PERMISSIONS, TIKTOK_PROBLEMS } from "@/domain/tiktok";
 import { requireOwner } from "@/server/auth";
@@ -11,6 +11,7 @@ import { tiktokApp, tiktokConnection, tiktokReturnUrl } from "@/server/tiktok-co
 import { AdminShell } from "../../admin-shell";
 import { shortDay } from "../../production-ui";
 import { connectAction, disconnectAction } from "./actions";
+import { ConnectButton } from "./connect-button";
 import { DisconnectButton } from "./disconnect-button";
 
 export const metadata: Metadata = { title: "TikTok connection" };
@@ -18,13 +19,21 @@ export const dynamic = "force-dynamic";
 
 const card = "mt-6 rounded-xl border border-line bg-charcoal p-4";
 
-function ConnectButton({ label }: { label: string }) {
+/** Which account it is. Waits for TikTok on its own, so Disconnect is there even when TikTok is slow. */
+async function Account() {
+  const result = await readTikTok();
+  const name = result.ok ? result.summary.name : (result.name ?? null);
   return (
-    <form action={connectAction}>
-      <Button type="submit" size="md">
-        {label}
-      </Button>
-    </form>
+    <>
+      {name !== null ? (
+        <p className="mt-3 text-sm break-words">
+          <span className="font-semibold">{name}</span>. Check that this is the shop&apos;s account.
+        </p>
+      ) : (
+        <p className="mt-3 text-sm text-notice">The account&apos;s name couldn&apos;t be read, so this page can&apos;t show which account is connected.</p>
+      )}
+      {!result.ok ? <p className="mt-2 text-sm text-notice">{TIKTOK_PROBLEMS[result.problem]}</p> : null}
+    </>
   );
 }
 
@@ -35,7 +44,6 @@ export default async function TikTokConnectionPage({ searchParams }: { searchPar
   const notice = name !== undefined && Object.hasOwn(TIKTOK_NOTICES, name) ? TIKTOK_NOTICES[name as keyof typeof TIKTOK_NOTICES] : null;
   const ready = tiktokApp() !== null;
   const connection = await tiktokConnection();
-  const result = connection !== null && ready ? await readTikTok() : null;
 
   return (
     <AdminShell active="marketing">
@@ -52,11 +60,15 @@ export default async function TikTokConnectionPage({ searchParams }: { searchPar
 
         {connection !== null ? (
           <section aria-labelledby="account" className={card}>
-            <h2 id="account" className="font-semibold break-words">
-              {result?.ok && result.summary.name ? result.summary.name : "Connected account"}
+            <h2 id="account" className="font-semibold">
+              Connected account
             </h2>
-            <p className="mt-1 text-sm text-slate">{`Connected ${shortDay(businessToday(connection.connectedAt))}. Check that this is the shop's account.`}</p>
-            {result !== null && !result.ok ? <p className="mt-3 text-sm text-notice">{TIKTOK_PROBLEMS[result.problem]}</p> : null}
+            <p className="mt-1 text-sm text-slate">{`Connected ${shortDay(businessToday(connection.connectedAt))}.`}</p>
+            {ready ? (
+              <Suspense fallback={<p className="mt-3 text-sm text-slate">Asking TikTok which account this is…</p>}>
+                <Account />
+              </Suspense>
+            ) : null}
             {connection.scopes.length > 0 ? (
               <dl className="mt-4 flex flex-col gap-2 text-sm">
                 {TIKTOK_PERMISSIONS.map(({ scope, label }) => {
@@ -71,7 +83,7 @@ export default async function TikTokConnectionPage({ searchParams }: { searchPar
               </dl>
             ) : null}
             <div className="mt-5 flex flex-wrap gap-2">
-              {ready ? <ConnectButton label="Connect again" /> : null}
+              {ready ? <ConnectButton action={connectAction} label="Connect again" /> : null}
               <DisconnectButton action={disconnectAction} />
             </div>
           </section>
@@ -82,7 +94,7 @@ export default async function TikTokConnectionPage({ searchParams }: { searchPar
             </h2>
             <p className="mt-2 text-sm text-slate">TikTok opens and asks you to sign in and agree. Use the shop&apos;s account. The site can read its name, totals and public videos. It can&apos;t post or change anything.</p>
             <div className="mt-4">
-              <ConnectButton label="Connect TikTok" />
+              <ConnectButton action={connectAction} label="Connect TikTok" />
             </div>
           </section>
         ) : null}

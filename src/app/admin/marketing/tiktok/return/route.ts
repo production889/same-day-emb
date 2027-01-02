@@ -8,7 +8,7 @@ import { readReturn, type TikTokNotice } from "@/domain/tiktok";
 import { requireOwner } from "@/server/auth";
 import { TikTokError, connectTikTok, tiktokApp } from "@/server/tiktok-connection";
 
-import { PAGE, STATE_COOKIE, stateCookie } from "../state";
+import { PAGE, stateCookie, stateCookieName } from "../state";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,11 +17,12 @@ const digest = (value: string) => createHash("sha256").update(value).digest();
 
 async function finish(params: URLSearchParams): Promise<TikTokNotice> {
   const jar = await cookies();
-  const expected = jar.get(STATE_COOKIE)?.value ?? "";
-  // Works once, whatever happens next.
-  jar.set(STATE_COOKIE, "", stateCookie(0));
+  const state = params.get("state") ?? "";
+  const expected = jar.get(stateCookieName(state))?.value ?? "";
   // Without this, a link could make the owner's browser connect someone else's TikTok account.
-  if (expected === "" || !timingSafeEqual(digest(expected), digest(params.get("state") ?? ""))) return "mismatch";
+  if (expected === "" || !timingSafeEqual(digest(expected), digest(state))) return "mismatch";
+  // Works once, whatever happens next. A return that matches nothing leaves other sign-ins alone.
+  jar.set(stateCookieName(state), "", stateCookie(0));
   const answer = readReturn(params);
   if ("notice" in answer) return answer.notice;
   const app = tiktokApp();

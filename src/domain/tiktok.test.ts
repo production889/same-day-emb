@@ -44,7 +44,9 @@ describe("reading the videos", () => {
 
   it("tells no videos from an answer that isn't a list", () => {
     expect(readVideos({ data: { videos: [] } })).toEqual([]);
-    expect(readVideos({ data: { videos: [null, { title: "No id" }] } })).toEqual([]);
+    // Videos that can't be read must not look like an account without any.
+    expect(readVideos({ data: { videos: [null, { title: "No id" }, { id: 7 }] } })).toBeNull();
+    expect(readVideos({ data: { videos: [{ title: "No id" }, video] } })).toHaveLength(1);
     for (const body of [null, {}, { data: {} }, { data: { videos: {} } }]) expect(readVideos(body)).toBeNull();
   });
 });
@@ -53,7 +55,12 @@ describe("TikTok's sign-in and errors", () => {
   it("reads a sign-in, with what was agreed to", () => {
     expect(readTokens({ access_token: "a", refresh_token: "r", expires_in: 7200, scope: "user.info.basic, video.list" })).toEqual({ access: "a", refresh: "r", seconds: 7200, scopes: ["user.info.basic", "video.list"] });
     expect(readTokens({ access_token: "a", expires_in: 7200 })).toEqual({ access: "a", refresh: null, seconds: 7200, scopes: [] });
-    for (const body of [null, {}, { access_token: "a" }, { expires_in: 7200 }, { error: "invalid_grant" }]) expect(readTokens(body)).toBeNull();
+    for (const body of [null, {}, { expires_in: 7200 }, { error: "invalid_grant" }]) expect(readTokens(body)).toBeNull();
+  });
+
+  it("keeps the tokens when TikTok leaves out how long they last", () => {
+    for (const expires_in of [undefined, null, "7200", -1]) expect(readTokens({ access_token: "a", refresh_token: "r", expires_in })).toMatchObject({ refresh: "r", seconds: 0 });
+    expect(readTokens({ access_token: "a", refresh_token: "r", expires_in: 1e300 })?.seconds).toBe(365 * 86_400);
   });
 
   it("finds the error's name in both of TikTok's shapes, and nothing that isn't a plain name", () => {

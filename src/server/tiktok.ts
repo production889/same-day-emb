@@ -14,7 +14,7 @@ import { TikTokError, ask, tiktokAccess, tiktokApp, tiktokConnection, type TikTo
 
 const KEEP_MS = 10 * 60_000;
 
-export type TikTokResult = { ok: true; summary: TikTokSummary } | { ok: false; problem: TikTokProblem };
+export type TikTokResult = { ok: true; summary: TikTokSummary } | { ok: false; problem: TikTokProblem; name?: string | null };
 
 /** The last answer, kept in this server's memory only. The numbers are never written to the database. */
 let kept: { id: string; until: number; result: TikTokResult } | null = null;
@@ -52,23 +52,28 @@ async function part<T>(allowed: boolean, read: () => Promise<T | null>): Promise
 async function numbers({ token, scopes }: { token: string; scopes: string[] }): Promise<TikTokSummary> {
   // With no list of what was agreed to, ask, and let TikTok refuse.
   const may = (scope: string) => scopes.length === 0 || scopes.includes(scope);
-  const user = await part(may(TIKTOK_SCOPES.totals), async () => readUser(await get(token, "GET", "/v2/user/info/", [...(may(TIKTOK_SCOPES.name) ? ["display_name"] : []), ...TIKTOK_TOTALS.map(({ name }) => name)])));
+  const name = may(TIKTOK_SCOPES.name) ? ["display_name"] : [];
+  const account = (fields: string[]) => async () => readUser(await get(token, "GET", "/v2/user/info/", fields));
+  const user = await part(may(TIKTOK_SCOPES.totals), account([...name, ...TIKTOK_TOTALS.map((total) => total.name)]));
+  // The name shows the owner which account is connected, so it is read even when the totals aren't allowed.
+  const named = user ?? (await part(name.length > 0, account(name)));
   const videos = await part(may(TIKTOK_SCOPES.videos), async () =>
     readVideos(await get(token, "POST", "/v2/video/list/", ["id", "title", "video_description", "create_time", "share_url", ...TIKTOK_VIDEO_COUNTS.map(({ name }) => name)], { max_count: TIKTOK_VIDEOS })),
   );
-  if (user === null && videos === null) throw new TikTokError("approval");
-  return { name: user?.name ?? null, totals: user?.totals ?? null, videos };
+  return { name: named?.name ?? null, totals: user?.totals ?? null, videos };
 }
+
+const shown = (summary: TikTokSummary): TikTokResult => (summary.totals === null && summary.videos === null ? { ok: false, problem: "approval", name: summary.name } : { ok: true, summary });
 
 async function load(app: TikTokApp): Promise<TikTokResult> {
   try {
     const access = await tiktokAccess(app);
     try {
-      return { ok: true, summary: await numbers(access) };
+      return shown(await numbers(access));
     } catch (error) {
       if (!(error instanceof TikTokError) || error.problem !== "expired") throw error;
       // The token can stop working early. Get a new one and try once more.
-      return { ok: true, summary: await numbers(await tiktokAccess(app, access.token)) };
+      return shown(await numbers(await tiktokAccess(app, access.token)));
     }
   } catch (error) {
     if (error instanceof TikTokError) return { ok: false, problem: error.problem };
@@ -81,7 +86,14 @@ async function load(app: TikTokApp): Promise<TikTokResult> {
 export async function readTikTok(): Promise<TikTokResult> {
   await requireMarketing();
   const app = tiktokApp();
-  const connection = app === null ? null : await tiktokConnection();
+  let connection: Awaited<ReturnType<typeof tiktokConnection>> = null;
+  try {
+    if (app !== null) connection = await tiktokConnection();
+  } catch {
+    // The video board has its own data, so this must not take the page down.
+    console.error("TikTok's saved connection could not be read");
+    return { ok: false, problem: "unavailable" };
+  }
   if (app === null || connection === null) return { ok: false, problem: "not-connected" };
   // Connecting again makes a new id, so one account's numbers are never shown for another.
   const id = `${app.key} ${connection.connectedAt.getTime()}`;
