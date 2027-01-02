@@ -27,27 +27,38 @@ export interface InstagramSummary {
   totals: Record<InstagramMetric, number | null>;
 }
 
-export type InstagramProblem = "not-connected" | "expired" | "no-permission" | "busy" | "unavailable";
+export type InstagramProblem = "not-connected" | "expired" | "no-permission" | "no-account" | "busy" | "unavailable";
 
 export const INSTAGRAM_PROBLEMS: Record<InstagramProblem, string> = {
   "not-connected": "Instagram isn't connected yet. The owner can connect it with an access token from Meta.",
   expired: "Instagram's access token has expired or was turned off. The owner needs to make a new one in Meta.",
-  "no-permission": "Instagram is connected, but without permission to read insights. The owner needs to make a new access token that allows it.",
+  "no-permission": "Instagram is connected, but without permission to read these numbers. The owner needs to make a new access token that allows it.",
+  "no-account": "Instagram is connected, but it isn't clear which account to show. The owner needs to add the account's ID.",
   busy: "Instagram is limiting requests right now. Try again in a while.",
   unavailable: "Instagram's numbers couldn't be loaded. Try again in a few minutes.",
 };
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 
-/** The account from `/me`, given bare or as the only row of `data`. Null when it isn't an account. */
-export function readProfile(body: unknown): InstagramProfile | null {
-  const found = record(list(record(body)?.data)[0]) ?? record(body);
+/** True for an Instagram account id: digits only, so it can't change the address it is put in. */
+export function isAccountId(value: unknown): value is string {
   // Ids are longer than a JavaScript number can hold exactly, so only text is trusted.
-  if (found === null || typeof found.user_id !== "string" || !/^\d{1,30}$/.test(found.user_id)) return null;
+  return typeof value === "string" && /^\d{1,30}$/.test(value);
+}
+
+/** One account. Null when it isn't one. */
+export function readProfile(body: unknown): InstagramProfile | null {
+  const found = record(body);
+  if (found === null || !isAccountId(found.id)) return null;
   if (typeof found.username !== "string" || found.username === "") return null;
-  return { id: found.user_id, username: found.username, followers: count(found.followers_count) };
+  return { id: found.id, username: found.username, followers: count(found.followers_count) };
+}
+
+/** The accounts in a list of them, null for one that can't be read. Null for the whole answer when it isn't a list. */
+export function readProfiles(body: unknown): (InstagramProfile | null)[] | null {
+  const data = record(body)?.data;
+  return Array.isArray(data) ? data.map(readProfile) : null;
 }
 
 /** Each total from an insights answer. Null for the whole answer when it isn't one. */

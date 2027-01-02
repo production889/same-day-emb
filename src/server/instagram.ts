@@ -1,15 +1,16 @@
 import "server-only";
 
-import { INSTAGRAM_DAYS, INSTAGRAM_METRICS, errorCode, problemFor, readProfile, readTotals, type InstagramProblem, type InstagramSummary } from "@/domain/instagram";
+import { INSTAGRAM_DAYS, INSTAGRAM_METRICS, errorCode, isAccountId, problemFor, readProfile, readProfiles, readTotals, type InstagramProblem, type InstagramProfile, type InstagramSummary } from "@/domain/instagram";
 
 import { requireMarketing } from "./auth";
 
 /**
- * Reads the shop's own Instagram account totals (Instagram API with Instagram Login). Read only: nothing
- * here posts, replies or changes anything on Instagram. Setup: docs/INSTAGRAM.md.
+ * Reads the shop's own Instagram account totals (Instagram API with Unified Login). Read only: nothing here
+ * posts, replies or changes anything on Instagram. Setup: docs/INSTAGRAM.md.
  *
  * Needs INSTAGRAM_ACCESS_TOKEN. It is sent from the server only, in a header so it stays out of addresses
- * and logs. INSTAGRAM_BASE_URL exists for tests only.
+ * and logs. INSTAGRAM_ACCOUNT_ID is optional: without it, Meta is asked which account the token is for.
+ * INSTAGRAM_BASE_URL exists for tests only.
  */
 
 const API_VERSION = "v27.0";
@@ -20,7 +21,7 @@ const KEEP_MS = 10 * 60_000;
 export type InstagramResult = { ok: true; summary: InstagramSummary } | { ok: false; problem: InstagramProblem };
 
 /** The last answer, kept in this server's memory only. Never written to the database. */
-let kept: { token: string; until: number; result: InstagramResult } | null = null;
+let kept: { token: string; accountId: string; until: number; result: InstagramResult } | null = null;
 
 class InstagramError extends Error {
   constructor(readonly problem: InstagramProblem) {
@@ -29,7 +30,7 @@ class InstagramError extends Error {
 }
 
 async function get(token: string, path: string, params: Record<string, string>): Promise<unknown> {
-  const base = (process.env.INSTAGRAM_BASE_URL ?? "https://graph.instagram.com").replace(/\/+$/, "");
+  const base = (process.env.INSTAGRAM_BASE_URL ?? "https://graph.facebook.com").replace(/\/+$/, "");
   let response: Response;
   let body: unknown;
   try {
@@ -53,10 +54,26 @@ async function get(token: string, path: string, params: Record<string, string>):
   return body;
 }
 
-async function load(token: string): Promise<InstagramResult> {
+const FIELDS = "id,username,followers_count";
+
+async function account(token: string, accountId: string): Promise<InstagramProfile> {
+  if (accountId === "") {
+    const found = readProfiles(await get(token, "me/assigned_instagram_accounts", { fields: FIELDS }));
+    // None, or several: picking one could show the wrong account's numbers.
+    if (found !== null && found.length !== 1) throw new InstagramError("no-account");
+    const only = found?.[0];
+    if (!only) throw new InstagramError("unavailable");
+    return only;
+  }
+  if (!isAccountId(accountId)) throw new InstagramError("no-account");
+  const profile = readProfile(await get(token, accountId, { fields: FIELDS }));
+  if (profile === null) throw new InstagramError("unavailable");
+  return profile;
+}
+
+async function load(token: string, accountId: string): Promise<InstagramResult> {
   try {
-    const profile = readProfile(await get(token, "me", { fields: "user_id,username,followers_count" }));
-    if (profile === null) throw new InstagramError("unavailable");
+    const profile = await account(token, accountId);
     const until = Math.floor(Date.now() / 1000);
     const totals = readTotals(
       await get(token, `${profile.id}/insights`, {
@@ -79,9 +96,10 @@ export async function readInstagram(): Promise<InstagramResult> {
   await requireMarketing();
   const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
   if (!token) return { ok: false, problem: "not-connected" };
-  if (kept !== null && kept.token === token && kept.until > Date.now()) return kept.result;
-  const result = await load(token);
+  const accountId = process.env.INSTAGRAM_ACCOUNT_ID?.trim() ?? "";
+  if (kept !== null && kept.token === token && kept.accountId === accountId && kept.until > Date.now()) return kept.result;
+  const result = await load(token, accountId);
   // A limit is kept too, so reloading the page doesn't add to it.
-  if (result.ok || result.problem === "busy") kept = { token, until: Date.now() + KEEP_MS, result };
+  if (result.ok || result.problem === "busy") kept = { token, accountId, until: Date.now() + KEEP_MS, result };
   return result;
 }

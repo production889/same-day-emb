@@ -30,11 +30,11 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
 
   // --- Instagram's numbers -----------------------------------------------------------------------------
   const shows = {};
-  for (const state of ["expired", "no-permission", "down"]) {
+  for (const state of ["expired", "no-permission", "no-account", "down"]) {
     standIns.settings.instagram = state;
     shows[state] = await text(await mia.get("/admin/marketing"));
   }
-  check("an expired token, a missing permission and Instagram being down each say so, and the board still works", shows.expired.includes("has expired") && shows["no-permission"].includes("without permission") && shows.down.includes("couldn&#x27;t be loaded") && Object.values(shows).every((html) => html.includes("By month") && html.includes("New video")));
+  check("an expired token, a missing permission, no account and Instagram being down each say so, and the board still works", shows.expired.includes("has expired") && shows["no-permission"].includes("without permission") && shows["no-account"].includes("which account to show") && shows.down.includes("couldn&#x27;t be loaded") && Object.values(shows).every((html) => html.includes("By month") && html.includes("New video")));
   check("Instagram's own error text isn't shown", Object.values(shows).every((html) => !html.includes("stand-in detail")));
   const before = standIns.instagramRequests.length;
   await jenny.get("/admin/marketing");
@@ -44,6 +44,7 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
   const numbers = await text(await mia.get("/admin/marketing"));
   check("Instagram's numbers show, a zero as 0 and a missing one as no figure", ["@shop.stand.in", "1,234", "4,321", "98,765", "210", ">0</dd>", "No figure"].every((part) => numbers.includes(part)));
   const asked = standIns.instagramRequests;
+  check("Instagram is asked which account the token is for, then for that account's numbers", asked.at(-2).url.startsWith("/instagram/v27.0/me/assigned_instagram_accounts?") && asked.at(-1).url.startsWith("/instagram/v27.0/17841400000000001/insights?"));
   check("the token goes only in the header of read requests, and never to the browser", asked.every((request) => request.method === "GET" && request.authorization === "Bearer functional-test-instagram-token-not-real" && !request.url.includes("token")) && ![...Object.values(shows), numbers].some((html) => html.includes("functional-test-instagram-token")));
   const loaded = asked.length;
   standIns.settings.instagram = "down";

@@ -153,7 +153,7 @@ export async function startStandIns() {
           return;
         }
         const total = (name, value) => ({ name, period: "day", total_value: { value } });
-        response.end(JSON.stringify(insights ? { data: [total("reach", 4321), total("views", 98765), total("accounts_engaged", 210), total("total_interactions", 0)] } : { user_id: "17841400000000001", username: "shop.stand.in", followers_count: 1234 }));
+        response.end(JSON.stringify(insights ? { data: [total("reach", 4321), total("views", 98765), total("accounts_engaged", 210), total("total_interactions", 0)] } : { data: settings.instagram === "no-account" ? [] : [{ id: "17841400000000001", username: "shop.stand.in", followers_count: 1234 }] }));
         return;
       }
       if (url.endsWith("/chat/completions")) {

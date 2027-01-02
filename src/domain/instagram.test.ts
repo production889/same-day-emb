@@ -1,15 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import { errorCode, problemFor, readProfile, readTotals } from "./instagram";
+import { errorCode, isAccountId, problemFor, readProfile, readProfiles, readTotals } from "./instagram";
 
 // Every account, id and number here is made up.
 describe("reading the Instagram account", () => {
-  const account = { user_id: "17841400000000001", username: "shop.example", followers_count: 1234 };
+  const account = { id: "17841400000000001", username: "shop.example", followers_count: 1234 };
   const expected = { id: "17841400000000001", username: "shop.example", followers: 1234 };
 
-  it("reads it bare or inside data", () => {
+  it("reads one account, or each in a list", () => {
     expect(readProfile(account)).toEqual(expected);
-    expect(readProfile({ data: [account] })).toEqual(expected);
+    expect(readProfiles({ data: [account, {}] })).toEqual([expected, null]);
+    expect(readProfiles({ data: [] })).toEqual([]);
+  });
+
+  it("tells an answer that isn't a list from an empty one", () => {
+    for (const body of [null, {}, { data: {} }, account]) expect(readProfiles(body)).toBeNull();
+  });
+
+  it("takes only digits as an account id", () => {
+    expect(isAccountId("17841400000000001")).toBe(true);
+    for (const value of ["", "1/insights", "me", " 1", 1, null]) expect(isAccountId(value)).toBe(false);
   });
 
   it("keeps a missing follower count apart from zero", () => {
@@ -18,7 +28,7 @@ describe("reading the Instagram account", () => {
   });
 
   it("refuses anything that isn't an account, or an id that could change the address asked for", () => {
-    for (const body of [null, "text", [], {}, { data: [] }, { ...account, user_id: "1/../me" }, { ...account, user_id: 17841400000000001 }, { ...account, username: "" }]) expect(readProfile(body)).toBeNull();
+    for (const body of [null, "text", [], {}, { data: [] }, { ...account, id: "1/../me" }, { ...account, id: 17841400000000001 }, { ...account, username: "" }]) expect(readProfile(body)).toBeNull();
   });
 });
 
