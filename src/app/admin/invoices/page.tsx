@@ -112,8 +112,10 @@ export default async function InvoicesPage({
   const statusWord = view.status === "all" ? "" : `${STATUS_FILTER_LABELS[view.status].toLowerCase()} `;
 
   // The DecoNetwork-style view: the same invoices, search, filters and buttons, laid out like Business Hub's Orders listing.
+  // Group by, Text reminders and Order & due dates are the same remembered choices as on the standard page.
   if ((await backOfficeView()) === "deco") {
     const flat = groups.flatMap((section) => section.invoices);
+    const columns = view.details ? 11 : 9;
     return (
       <AdminShell active="invoices">
         <div className="deco-page">
@@ -167,8 +169,12 @@ export default async function InvoicesPage({
                     <th scope="col">Status</th>
                     <th scope="col">Value</th>
                     <th scope="col">Outstanding</th>
-                    <th scope="col">Order date</th>
-                    <th scope="col">Needed by</th>
+                    {view.details ? (
+                      <>
+                        <th scope="col">Order date</th>
+                        <th scope="col">Needed by</th>
+                      </>
+                    ) : null}
                     <th scope="col">
                       <span className="sr-only">Actions</span>
                     </th>
@@ -180,7 +186,7 @@ export default async function InvoicesPage({
                         <input type="search" name="q" form="deco-invoice-filters" defaultValue={q ?? ""} placeholder="Customer, number or item" className="deco-input" />
                       </label>
                     </th>
-                    <th colSpan={3} />
+                    <th colSpan={view.details ? 3 : 1} />
                     <th colSpan={3}>
                       <div className="flex items-center gap-2">
                         <label className="min-w-0 flex-1">
@@ -200,59 +206,81 @@ export default async function InvoicesPage({
                     </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {flat.length === 0 ? (
+                {flat.length === 0 ? (
+                  <tbody>
                     <tr>
-                      <td colSpan={11} className="py-10 text-center">
+                      <td colSpan={columns} className="py-10 text-center">
                         {query ? `No ${statusWord}invoices match.` : `No ${statusWord}invoices this month.`}
                       </td>
                     </tr>
-                  ) : (
-                    flat.map((invoice) => {
-                      const status = listStatus(invoice, now);
-                      const owed = balanceCents(invoice);
-                      const due = orderDueLabel(invoice.deadline, now, invoice.status === "void");
-                      return (
-                        <tr key={invoice.id}>
-                          <td className="whitespace-nowrap">
-                            <Link href={`/admin/invoices/${invoice.id}`} className="deco-link">
-                              INV{invoice.number}
-                            </Link>
-                          </td>
-                          <td className="text-sm">{SOURCE_LABELS[invoice.source]}</td>
-                          <td>{invoice.customer_name ?? "No customer yet"}</td>
-                          <td>{invoice.customer_company ?? ""}</td>
-                          <td className="whitespace-nowrap">{invoice.customer_phone ?? ""}</td>
-                          <td>
-                            <DecoStatus tone={DECO_TONES[status]}>{LIST_STATUS_LABELS[status]}</DecoStatus>
-                            {invoice.status === "draft" && invoice.needs_review ? <p className="text-xs font-semibold text-notice">Needs review</p> : null}
-                          </td>
-                          <td className="text-right whitespace-nowrap tabular-nums">{invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}</td>
-                          <td className="text-right whitespace-nowrap tabular-nums">{invoice.status === "draft" || invoice.status === "void" ? "" : formatCents(owed)}</td>
-                          <td className="text-sm whitespace-nowrap">{orderedLabel(invoice.created_at, now)}</td>
-                          <td className={`text-sm ${due?.soon ? "font-semibold text-danger" : ""}`}>{due ? due.text : "No due date"}</td>
-                          <td>
-                            <div className="flex items-center justify-end gap-2">
-                              {view.reminders && invoice.status === "open" ? (
-                                <Link href={`/admin/invoices/${invoice.id}/remind`} className="deco-link text-sm whitespace-nowrap">
-                                  Text reminder
-                                </Link>
-                              ) : null}
-                              <TrashButton
-                                id={invoice.id}
-                                label={`invoice INV${invoice.number}`}
-                                question={deleteQuestion(invoice)}
-                                month={query ? "" : selected}
-                                q={q ?? ""}
-                                action={removeInvoiceAction}
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
+                  </tbody>
+                ) : (
+                  groups.map((section) => (
+                    <tbody key={section.key}>
+                      <tr className="deco-group-row">
+                        <th scope="colgroup" colSpan={columns}>
+                          <span className="flex items-baseline justify-between gap-3">
+                            <span>{groupLabel(section.key, view.group, now)}</span>
+                            <span className="font-normal text-slate tabular-nums">
+                              {section.invoices.length} {section.invoices.length === 1 ? "invoice" : "invoices"} · {formatCents(section.totalCents)}
+                            </span>
+                          </span>
+                        </th>
+                      </tr>
+                      {section.invoices.map((invoice) => {
+                        const status = listStatus(invoice, now);
+                        const owed = balanceCents(invoice);
+                        const due = view.details ? orderDueLabel(invoice.deadline, now, invoice.status === "void") : null;
+                        const payBy = view.details ? paymentDueLabel(invoice, now) : null;
+                        return (
+                          <tr key={invoice.id}>
+                            <td className="whitespace-nowrap">
+                              <Link href={`/admin/invoices/${invoice.id}`} className="deco-link">
+                                INV{invoice.number}
+                              </Link>
+                            </td>
+                            <td className="text-sm">{SOURCE_LABELS[invoice.source]}</td>
+                            <td>{invoice.customer_name ?? "No customer yet"}</td>
+                            <td>{invoice.customer_company ?? ""}</td>
+                            <td className="whitespace-nowrap">{invoice.customer_phone ?? ""}</td>
+                            <td>
+                              <DecoStatus tone={DECO_TONES[status]}>{LIST_STATUS_LABELS[status]}</DecoStatus>
+                              {invoice.status === "draft" && invoice.needs_review ? <p className="text-xs font-semibold text-notice">Needs review</p> : null}
+                            </td>
+                            <td className="text-right whitespace-nowrap tabular-nums">{invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}</td>
+                            <td className="text-right whitespace-nowrap tabular-nums">{invoice.status === "draft" || invoice.status === "void" ? "" : formatCents(owed)}</td>
+                            {view.details ? (
+                              <>
+                                <td className="text-sm whitespace-nowrap">{orderedLabel(invoice.created_at, now)}</td>
+                                <td className="text-sm">
+                                  <span className={due?.soon ? "font-semibold text-danger" : ""}>{due ? due.text : "No due date"}</span>
+                                  {payBy ? <span className="block text-xs text-slate">{payBy}</span> : null}
+                                </td>
+                              </>
+                            ) : null}
+                            <td>
+                              <div className="flex items-center justify-end gap-2">
+                                {view.reminders && invoice.status === "open" ? (
+                                  <Link href={`/admin/invoices/${invoice.id}/remind`} className="deco-link text-sm whitespace-nowrap">
+                                    Text reminder
+                                  </Link>
+                                ) : null}
+                                <TrashButton
+                                  id={invoice.id}
+                                  label={`invoice INV${invoice.number}`}
+                                  question={deleteQuestion(invoice)}
+                                  month={query ? "" : selected}
+                                  q={q ?? ""}
+                                  action={removeInvoiceAction}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  ))
+                )}
               </table>
               <DecoFooter shown={flat.length} total={inScope.length} noun="invoices">
                 {query ? (
@@ -277,16 +305,21 @@ export default async function InvoicesPage({
                     Deleted invoices
                   </Link>
                 </li>
-                <li>
-                  <form action={setInvoiceListViewAction}>
-                    <input type="hidden" name="setting" value="reminders" />
-                    <input type="hidden" name="value" value={view.reminders ? "off" : "on"} />
-                    {back.month ? <input type="hidden" name="month" value={back.month} /> : null}
-                    {back.q ? <input type="hidden" name="q" value={back.q} /> : null}
-                    <button type="submit">{view.reminders ? "Hide text reminder links" : "Show text reminder links"}</button>
-                  </form>
-                </li>
               </ul>
+            </DecoActions>
+            <DecoActions title="List view">
+              <div className="flex flex-col gap-3 px-3.5 py-3">
+                <ChoiceGroup label="Group by" setting="group" options={LIST_GROUPS} labels={LIST_GROUP_LABELS} chosen={view.group} back={back} />
+                <div className="flex flex-col gap-1 border-t border-line pt-2" aria-label="List view">
+                  <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={back.month} q={back.q} />
+                  <ViewSwitch setting="details" label="Order & due dates" on={view.details} month={back.month} q={back.q} />
+                </div>
+                {isFiltered(view) ? (
+                  <ListChoice setting="reset" value="" back={back}>
+                    <span className="text-sm font-semibold text-lime hover:underline">Reset list view</span>
+                  </ListChoice>
+                ) : null}
+              </div>
             </DecoActions>
             <DecoActions title="Orders from email">
               {intake.ready ? (

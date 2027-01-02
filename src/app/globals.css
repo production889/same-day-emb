@@ -641,6 +641,15 @@ html:has(.deco-view) {
   font-weight: 400;
 }
 
+/* A group heading inside a listing (Invoices grouped by day, week or month). */
+.deco-table tr.deco-group-row th {
+  background: var(--sde-raised);
+  color: var(--sde-white);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: left;
+}
+
 .deco-table tbody tr:nth-child(even) {
   background: #f8f9fa;
 }

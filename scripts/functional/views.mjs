@@ -2,7 +2,7 @@
 // staff.mjs with the owner's helpers, a production login (Jenny), a front-office login (Maria) and signIn.
 // Only this run's made-up rows are used.
 
-export async function runViewChecks({ jenny, maria, signIn, check, page, post, formOn, one, database }) {
+export async function runViewChecks({ origin, ownerCookie, jenny, maria, signIn, check, page, post, formOn, one, database }) {
   await database.query("DELETE FROM view_preferences; DELETE FROM nav_preferences");
   const isDeco = (html) => html.includes('class="deco-view');
   const rows = async () => (await database.query("SELECT person, view FROM view_preferences ORDER BY person")).rows;
@@ -31,10 +31,19 @@ export async function runViewChecks({ jenny, maria, signIn, check, page, post, f
     if (!decoLinks.includes(href)) check(`the DecoNetwork-style sidebar has ${href}`, false, decoLinks.join(" "));
   }
   check("the DecoNetwork-style sidebar has the owner's sections and Arrange menu", decoLinks.length >= 10 && sections(decoToday).includes("/admin/menu"), decoLinks.join(" "));
-  await database.query("INSERT INTO nav_preferences (person, sections) VALUES ('owner', $1::jsonb)", [JSON.stringify(["invoices", "customers", "today", "quotes"])]);
-  const ordered = sections(await page("/admin/today"));
-  check("the person's own order is kept inside a group", ordered.indexOf("/admin/invoices") < ordered.indexOf("/admin/today") && ordered.indexOf("/admin/today") < ordered.indexOf("/admin"), ordered.join(" "));
-  await database.query("DELETE FROM nav_preferences");
+  // A saved Arrange menu order that crosses groups is kept exactly; headings follow it rather than re-sorting it.
+  const crossGroup = ["customers", "today", "inventory", "quotes", "invoices"];
+  const crossHrefs = ["/admin/customers", "/admin/today", "/admin/inventory", "/admin", "/admin/invoices"];
+  const inOrder = (list, wanted) => wanted.every((href, index) => index === 0 || (list.indexOf(wanted[index - 1]) !== -1 && list.indexOf(wanted[index - 1]) < list.indexOf(href)));
+  // Arrange menu always saves every section, so the stored list is complete.
+  await database.query("INSERT INTO nav_preferences (person, sections) VALUES ('owner', $1::jsonb)", [JSON.stringify([...crossGroup, "eos", "inbox", "texts", "messages", "floor", "digitizing", "blanks", "staff", "review", "spend", "pricing", "marketing"])]);
+  const crossPage = await page("/admin/today");
+  const ordered = sections(crossPage);
+  check("the DecoNetwork-style sidebar keeps a saved order across groups", inOrder(ordered, crossHrefs) && ordered.slice(0, 5).join() === crossHrefs.join(), ordered.join(" "));
+  const headings = [...crossPage.slice(crossPage.indexOf('class="deco-side')).matchAll(/class="deco-nav-heading"[^>]*>([^<]+)</g)].map((match) => match[1].replace(/&amp;/g, "&"));
+  check("headings follow that order, repeating a group the order splits", headings.slice(0, 4).join("|") === "Accounts|Sales & Service|Products|Sales & Service", headings.join("|"));
+  const headingIds = [...crossPage.matchAll(/<h2 id="(deco-nav-[^"]+)"/g)].map((match) => match[1]);
+  check("sidebar heading ids are unique on the page", headingIds.length > 0 && new Set(headingIds).size === headingIds.length, headingIds.join(" "));
 
   // Pages laid out after Business Hub keep their own controls and data.
   const quotes = await page("/admin?status=awaiting-approval");
@@ -50,6 +59,39 @@ export async function runViewChecks({ jenny, maria, signIn, check, page, post, f
   const beforeCount = (await one("SELECT count(*)::int AS n FROM invoices")).n;
   await post("/admin/invoices", formOn(invoices, "Create invoice"));
   check("Invoices: Create invoice still makes a draft", (await one("SELECT count(*)::int AS n FROM invoices")).n === beforeCount + 1);
+  // Group by, Text reminders and Order & due dates: the standard page's own remembered choices, with the same effect.
+  const listed = await page("/admin/invoices");
+  const monthName = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "America/Los_Angeles" }).format(new Date());
+  check(
+    "Invoices: Group by and both switches are there, grouped by month and without dates by default",
+    ["Group by", ">Daily<", ">Weekly<", ">Monthly<", "Text reminders", "Order &amp; due dates"].every((text) => listed.includes(text)) && listed.includes('class="deco-group-row"') && listed.replace(/<!-- -->/g, "").includes(`<span>${monthName}</span>`) && !listed.includes(">Order date<"),
+  );
+  const choice = async (setting, value) => {
+    const fields = formOn(listed, `name="setting" value="${setting}"`);
+    fields.set("value", value);
+    const response = await post("/admin/invoices", fields);
+    return response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  };
+  const datesOn = await choice("details", "on");
+  const daily = await choice("group", "daily");
+  const remindersOff = await choice("reminders", "off");
+  const chosen = (await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${ownerCookie}; ${datesOn}; ${daily}; ${remindersOff}` } })).text()).replace(/<!-- -->/g, "");
+  check(
+    "Invoices: the switches set the same remembered choices as the standard page",
+    datesOn.startsWith("invoice_list_details=on") && daily.startsWith("invoice_list_group=daily") && remindersOff.startsWith("invoice_list_reminders=off"),
+    `${datesOn} ${daily} ${remindersOff}`,
+  );
+  check("Invoices: Order & due dates adds the order and due date columns", chosen.includes(">Order date<") && chosen.includes(">Needed by<") && chosen.includes("Ordered ") && chosen.includes('aria-checked="true"'));
+  check("Invoices: Group by Daily groups the rows by day", /<span>(Sun|Mon|Tue|Wed|Thu|Fri|Sat), [^<]+<\/span>/.test(chosen));
+  check("Invoices: Text reminders off hides the reminder links, and Reset is offered", !chosen.includes(">Text reminder<") && chosen.includes('name="setting" value="reset"'));
+  const standardWithChoices = async () => {
+    await database.query("DELETE FROM view_preferences WHERE person = 'owner'");
+    const html = (await (await fetch(`${origin}/admin/invoices`, { headers: { cookie: `${ownerCookie}; ${datesOn}; ${daily}; ${remindersOff}` } })).text()).replace(/<!-- -->/g, "");
+    await database.query("INSERT INTO view_preferences (person, view) VALUES ('owner', 'deco')");
+    return html;
+  };
+  const standardChosen = await standardWithChoices();
+  check("the same choices show on the standard Invoices page", !standardChosen.includes('class="deco-view') && standardChosen.includes("Ordered ") && /aria-label="(Sun|Mon|Tue|Wed|Thu|Fri|Sat), /.test(standardChosen) && !standardChosen.includes(">Text reminder<"));
   const digitizing = await page("/admin/digitizing?tab=all");
   check("Digitizing: tabs, table and its actions", digitizing.includes("Digitizing actions") && digitizing.includes('href="/admin/digitizing/new"') && digitizing.includes('href="/admin/digitizing?tab=review"'));
   const floor = await page("/admin/floor?tab=all");
@@ -73,8 +115,19 @@ export async function runViewChecks({ jenny, maria, signIn, check, page, post, f
   await maria.post("/admin", formOn(mariaQuotes, switchTo("deco")));
   await post("/admin/today", formOn(await page("/admin/today"), switchTo("standard")));
   check("going back to the current view removes the owner's stored choice and leaves Maria's", !isDeco(await page("/admin/today")) && isDeco(await (await maria.get("/admin")).text()) && (await rows()).map((row) => row.person).join() !== "owner" && (await rows()).length === 1);
+  // Each sidebar link's address, whatever order the tag's attributes come in.
+  const standardLinks = (html) => [...new Set([...html.matchAll(/<a\b[^>]*>/g)].map(([tag]) => tag).filter((tag) => tag.includes('class="flex min-h-10')).map((tag) => tag.match(/\shref="(\/admin[^"]*)"/)?.[1]).filter(Boolean))];
+  const standardOrdered = standardLinks(await page("/admin/today"));
+  check("the standard sidebar shows the same saved order", standardOrdered.slice(0, 5).join() === crossHrefs.join(), standardOrdered.join(" "));
+  await database.query("DELETE FROM nav_preferences");
   const mariaDeco = await (await maria.get("/admin")).text();
   check("the front office's DecoNetwork-style sidebar leaves out owner-only sections", !/href="\/admin\/(spend|review|staff)"/.test(mariaDeco));
+  // A saved order naming a section the person can't open keeps the rest in order and still leaves it out.
+  const mariaId = (await one("SELECT id::text FROM staff WHERE username = 'maria'")).id;
+  await database.query("INSERT INTO nav_preferences (person, sections) VALUES ($1, $2::jsonb)", [mariaId, JSON.stringify(["customers", "staff", "today", "spend", "invoices", "quotes", "inbox", "texts", "messages", "blanks", "inventory", "pricing", "eos", "floor", "digitizing", "review", "marketing"])]);
+  const mariaOrdered = sections(await (await maria.get("/admin")).text());
+  check("a cross-group order keeps permission limits", !mariaOrdered.some((href) => /\/admin\/(spend|review|staff)$/.test(href)) && inOrder(mariaOrdered, ["/admin/customers", "/admin/today", "/admin/invoices"]), mariaOrdered.join(" "));
+  await database.query("DELETE FROM nav_preferences");
 
   // Production staff: the frame shows only their own sections; pages stay closed.
   await jenny.post("/admin/inbox", formOn(jennyInbox, switchTo("deco")));
