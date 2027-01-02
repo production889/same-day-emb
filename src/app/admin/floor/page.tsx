@@ -5,12 +5,18 @@ import { ArrowLeft, Check, CircleAlert, CreditCard, Download, PenTool, Shirt } f
 import { businessToday } from "@/domain/pricing";
 import {
   ACTIVE_DEPARTMENTS,
+  BLOCKER_LABELS,
+  BLOCKERS,
   DEPARTMENT_LABELS,
   WAITING_TEXT,
+  blockerCounts,
   byDue,
+  isBlocker,
   isDepartment,
   isOverdue,
+  matchesBlocker,
   matchesFilter,
+  type Blocker,
   type Department,
   type JobFilter,
   type JobView,
@@ -34,6 +40,12 @@ const NOTICES: Record<string, { text: string; good: boolean }> = {
   "not-found": { text: "That job isn't open any more.", good: false },
 };
 
+const NOTHING_WAITING_ON: Record<Blocker, string> = {
+  payment: "Nothing is waiting on payment.",
+  garments: "Nothing is waiting on garments.",
+  artwork: "Nothing is waiting on artwork or a proof.",
+};
+
 const REASON_ICONS: Record<WaitingReason, typeof Shirt> = {
   unpaid: CreditCard,
   "garments-not-ordered": Shirt,
@@ -48,7 +60,7 @@ const REASON_ICONS: Record<WaitingReason, typeof Shirt> = {
  * The shop-floor tablet: jobs ready to run and jobs waiting on something, soonest due first. Anyone signed
  * in can open it, production staff included; it shows no prices. Production staff see their own jobs first.
  */
-export default async function FloorPage({ searchParams }: { searchParams: Promise<{ dept?: string; person?: string; notice?: string }> }) {
+export default async function FloorPage({ searchParams }: { searchParams: Promise<{ dept?: string; person?: string; blocker?: string; notice?: string }> }) {
   const user = await requireStaff();
   const params = await searchParams;
   const today = businessToday();
@@ -59,19 +71,24 @@ export default async function FloorPage({ searchParams }: { searchParams: Promis
   const personParam = params.person ?? (user.role === "production" && user.staffId !== null ? user.staffId : "all");
   const person = personParam === "none" ? "none" : staff.some((option) => option.id === personParam) ? personParam : null;
   const filter: JobFilter = { department, person };
+  const blocker: Blocker | null = isBlocker(params.blocker) ? params.blocker : null;
 
   const mine = jobs.filter((job) => matchesFilter(job, filter)).sort(byDue);
   const ready = mine.filter((job) => job.phase === "ready" || job.phase === "running");
-  const waiting = mine.filter((job) => job.phase === "waiting");
+  // The blocker filter narrows only the waiting list; its counts follow the department and person chosen.
+  const counts = blockerCounts(mine);
+  const waiting = mine.filter((job) => matchesBlocker(job, blocker));
   const finished = mine.filter((job) => doneToday(job, today)).length;
   const personName = person === null ? null : person === "none" ? null : (staff.find((option) => option.id === person)?.name ?? null);
 
-  const query = (changes: { dept?: string | null; person?: string | null }) => {
+  const query = (changes: { dept?: string | null; person?: string | null; blocker?: string | null }) => {
     const next = new URLSearchParams();
     const dept = changes.dept === undefined ? department : changes.dept;
     const who = changes.person === undefined ? (person ?? "all") : changes.person;
+    const kind = changes.blocker === undefined ? blocker : changes.blocker;
     if (dept) next.set("dept", dept);
     if (who) next.set("person", who);
+    if (kind) next.set("blocker", kind);
     const text = next.toString();
     return text ? `/admin/floor?${text}` : "/admin/floor";
   };
@@ -114,6 +131,7 @@ export default async function FloorPage({ searchParams }: { searchParams: Promis
           </nav>
           <form method="get" action="/admin/floor" className="flex flex-wrap items-center gap-2">
             {department ? <input type="hidden" name="dept" value={department} /> : null}
+            {blocker ? <input type="hidden" name="blocker" value={blocker} /> : null}
             <label htmlFor="floor-person" className="sr-only">
               Person
             </label>
@@ -152,7 +170,23 @@ export default async function FloorPage({ searchParams }: { searchParams: Promis
               <span aria-hidden="true" className="size-3 rounded-full bg-notice" />
               Waiting on… <span className="text-base font-medium text-slate">{waiting.length}</span>
             </h2>
-            {waiting.length === 0 ? <Empty>Nothing is waiting.</Empty> : waiting.map((job) => <WaitingCard key={job.id} job={job} today={today} />)}
+            <nav aria-label="Waiting on filter" className="flex flex-wrap gap-2">
+              <Pick href={query({ blocker: null })} current={blocker === null} currentKind="true">
+                All · {counts.all}
+              </Pick>
+              {BLOCKERS.map((option) => (
+                <Pick key={option} href={query({ blocker: option })} current={blocker === option} currentKind="true">
+                  {BLOCKER_LABELS[option]} · {counts[option]}
+                </Pick>
+              ))}
+            </nav>
+            {counts.all === 0 ? (
+              <Empty>Nothing is waiting.</Empty>
+            ) : waiting.length === 0 && blocker !== null ? (
+              <Empty>{NOTHING_WAITING_ON[blocker]}</Empty>
+            ) : (
+              waiting.map((job) => <WaitingCard key={job.id} job={job} today={today} />)
+            )}
           </section>
         </div>
       </div>
@@ -160,11 +194,11 @@ export default async function FloorPage({ searchParams }: { searchParams: Promis
   );
 }
 
-function Pick({ href, current, children }: { href: string; current: boolean; children: React.ReactNode }) {
+function Pick({ href, current, children, currentKind = "page" }: { href: string; current: boolean; children: React.ReactNode; currentKind?: "page" | "true" }) {
   return (
     <Link
       href={href}
-      aria-current={current ? "page" : undefined}
+      aria-current={current ? currentKind : undefined}
       className={`inline-flex min-h-12 items-center rounded-xl px-5 text-base font-semibold ${current ? "bg-foreground text-ink" : "border border-line-strong text-foreground hover:bg-raised"}`}
     >
       {children}

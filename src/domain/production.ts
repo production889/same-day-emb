@@ -263,6 +263,58 @@ export function matchesFilter(job: Pick<JobView, "department" | "assigneeId">, f
 }
 
 // ---------------------------------------------------------------------------
+// What a waiting job is blocked on, for the floor's filter
+// ---------------------------------------------------------------------------
+
+/** The kinds of blocker the floor can filter waiting jobs by. No choice means all of them. */
+export const BLOCKERS = ["payment", "garments", "artwork"] as const;
+export type Blocker = (typeof BLOCKERS)[number];
+
+export const BLOCKER_LABELS: Record<Blocker, string> = {
+  payment: "Payment",
+  garments: "Garments",
+  artwork: "Artwork / proof",
+};
+
+/** Which kind of blocker each waiting reason is. A logo held until payment still lacks its DST, so it is artwork. */
+export const REASON_BLOCKER: Record<WaitingReason, Blocker> = {
+  unpaid: "payment",
+  "garments-not-ordered": "garments",
+  "garments-ordered": "garments",
+  "customer-garments": "garments",
+  "digitize-after-payment": "artwork",
+  "needs-dst": "artwork",
+  proof: "artwork",
+};
+
+export function isBlocker(value: unknown): value is Blocker {
+  return typeof value === "string" && (BLOCKERS as readonly string[]).includes(value);
+}
+
+/** The kinds of blocker a job is waiting on, once each, in BLOCKERS order. */
+export function blockersOf(job: Pick<JobView, "waiting">): Blocker[] {
+  const kinds = new Set(job.waiting.map((reason) => REASON_BLOCKER[reason]));
+  return BLOCKERS.filter((kind) => kinds.has(kind));
+}
+
+/**
+ * Whether a job belongs in the waiting list under a blocker filter. No filter keeps every waiting job; a filter
+ * keeps a job that waits on that kind of blocker, whatever else it waits on. Jobs that aren't waiting never match.
+ */
+export function matchesBlocker(job: Pick<JobView, "phase" | "waiting">, blocker: Blocker | null): boolean {
+  if (job.phase !== "waiting") return false;
+  return blocker === null || blockersOf(job).includes(blocker);
+}
+
+/** How many waiting jobs each filter choice would show. A job on several blockers counts under each of them. */
+export function blockerCounts(jobs: readonly Pick<JobView, "phase" | "waiting">[]): Record<Blocker | "all", number> {
+  const waiting = jobs.filter((job) => job.phase === "waiting");
+  const counts = { all: waiting.length, payment: 0, garments: 0, artwork: 0 };
+  for (const job of waiting) for (const kind of blockersOf(job)) counts[kind] += 1;
+  return counts;
+}
+
+// ---------------------------------------------------------------------------
 // The office's Today page
 // ---------------------------------------------------------------------------
 

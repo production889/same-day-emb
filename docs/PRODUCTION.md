@@ -33,6 +33,8 @@ own jobs and unassigned ones; the office can work any job.
   proofs waiting) and who has what on the floor.
 - **Floor** (`/admin/floor`, anyone signed in, production staff included): Ready to run and Waiting on…,
   soonest due first, filter by department and person. Production staff see their own board first. No prices.
+  Waiting on… can be narrowed to jobs waiting on payment, garments, or artwork / proof (All by default); a job
+  waiting on more than one shows under each, and the counts follow the department and person chosen.
   Reloads every 30 seconds. Open DST downloads the newest DST on the job.
 
 ## Settings the owner hasn't decided (`/admin/today/settings`, owner only)
