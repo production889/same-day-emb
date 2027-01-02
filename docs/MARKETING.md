@@ -26,6 +26,11 @@ checks who is asking), `src/app/admin/marketing` (pages). Functional checks: `sc
 The top of the board shows the shop's own account totals, requested for the last 28 days. It is read only and
 separate from the videos. Setup, permissions and limits: [INSTAGRAM.md](INSTAGRAM.md).
 
+## TikTok
+
+Below it, the shop's own TikTok account: totals to date and its newest public videos. Also read only and separate from
+the videos on the board. These are never figures for a period. Setup and limits: [TIKTOK.md](TIKTOK.md).
+
 ## Bringing in the sheet
 
 **Import from the sheet** takes one Content Planner tab downloaded as CSV. Month headings become the planned month,

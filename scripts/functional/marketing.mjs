@@ -51,6 +51,34 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
   standIns.settings.instagram = "down";
   check("the numbers are kept for a while instead of asked for on every page", (await text(await maria.get("/admin/marketing"))).includes("98,765") && asked.length === loaded);
 
+  // --- TikTok's numbers --------------------------------------------------------------------------------
+  const tiktok = {};
+  const runOut = () => database.query("UPDATE tiktok_connection SET access_until = now()");
+  await database.query("DELETE FROM tiktok_connection");
+  for (const state of ["down", "approval", "expired"]) {
+    standIns.settings.tiktok = state;
+    await runOut();
+    tiktok[state] = await text(await mia.get("/admin/marketing"));
+  }
+  check("TikTok being down, needing approval and having expired each say so", tiktok.down.includes("TikTok&#x27;s numbers couldn&#x27;t be loaded") && tiktok.approval.includes("TikTok needs to approve this") && tiktok.expired.includes("TikTok&#x27;s connection has expired"));
+  check("the board and Instagram still work when TikTok doesn't", Object.values(tiktok).every((html) => html.includes("By month") && html.includes("New video") && html.includes("98,765")));
+  check("TikTok's own error text isn't shown, and no numbers are made up", Object.values(tiktok).every((html) => !html.includes("stand-in detail") && !html.includes("Likes on all videos")));
+  const tiktokBefore = standIns.tiktokRequests.length;
+  await jenny.get("/admin/marketing");
+  await visitor.get("/admin/marketing");
+  check("production staff and visitors cause no request to TikTok", standIns.tiktokRequests.length === tiktokBefore);
+  standIns.settings.tiktok = "ok";
+  const tiktokNumbers = await text(await mia.get("/admin/marketing"));
+  const signIns = standIns.tiktokRequests.filter((request) => request.url.endsWith("/token/") && request.body.includes("refresh-1"));
+  check("after TikTok replaces the refresh token, the site signs in with the new one", tiktokNumbers.includes("Shop Stand-in") && signIns.length > 0);
+  check("TikTok's totals and newest videos show, a zero as 0 and a missing one as no figure", ["2,468", "13,579", ">0</dd>", "No figure", "Made-up cap video", "86,420", "75,319", "https://www.tiktok.com/@shop.stand.in/video/7000000000000000002"].every((part) => tiktokNumbers.includes(part)));
+  check("TikTok's numbers are called totals to date, not 28 days", tiktokNumbers.includes("Shop Stand-in · totals to date") && tiktokNumbers.includes("not figures for a period"));
+  const savedTikTok = await one("SELECT * FROM tiktok_connection");
+  check("TikTok's tokens are saved encrypted, kept out of addresses, and never reach the browser", savedTikTok.tokens.length > 50 && !JSON.stringify(savedTikTok).includes("functional-test") && standIns.tiktokRequests.every((request) => !request.url.includes("functional-test")) && ![...Object.values(tiktok), tiktokNumbers].some((html) => html.includes("functional-test-tiktok")));
+  const tiktokLoaded = standIns.tiktokRequests.length;
+  standIns.settings.tiktok = "down";
+  check("TikTok's numbers are kept for a while too", (await text(await maria.get("/admin/marketing"))).includes("86,420") && standIns.tiktokRequests.length === tiktokLoaded);
+
   // --- Adding and moving ------------------------------------------------------------------------------
   const add = async (fields) => {
     const form = formOn(await text(await mia.get("/admin/marketing/new")), "Add video");

@@ -645,6 +645,16 @@ ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_since TIMESTAMPTZ;
 UPDATE marketing_videos SET stage_since = updated_at WHERE stage_since IS NULL;
 ALTER TABLE marketing_videos ALTER COLUMN stage_since SET DEFAULT now();
 ALTER TABLE marketing_videos ADD COLUMN IF NOT EXISTS stage_exact BOOLEAN NOT NULL DEFAULT false;
+-- The shop's TikTok sign-in (tiktok-connection.ts), one row. tokens is encrypted. TikTok replaces the refresh token
+-- each time it is used, so the newest has to be kept. No TikTok numbers are saved.
+CREATE TABLE IF NOT EXISTS tiktok_connection (
+  id SMALLINT PRIMARY KEY CHECK (id = 1),
+  first_token_hash TEXT NOT NULL,
+  tokens TEXT,
+  scopes TEXT[] NOT NULL DEFAULT '{}',
+  access_until TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- EOS tools for the owner and the Integrator (eos-db.ts). who, raised_by and updated_by are a staff id, or 'owner'.
 CREATE TABLE IF NOT EXISTS eos_measurables (
   id UUID PRIMARY KEY,
