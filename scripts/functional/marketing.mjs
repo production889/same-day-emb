@@ -1,7 +1,7 @@
 // Functional checks for the marketing videos: what a marketing login can and can't reach, adding, moving,
 // posting, deleting, and bringing in the planner sheet. Called by staff.mjs. Made-up videos only.
 
-export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, formOn, one, database }) {
+export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, formOn, one, database, standIns }) {
   await database.query("DELETE FROM marketing_videos");
   const text = async (response) => (await response.text()).replace(/<!-- -->/g, "");
   const video = (title) => one("SELECT *, id::text, to_char(month, 'YYYY-MM') AS month, posted_on::text, due::text AS due_on FROM marketing_videos WHERE title = $1", [title]);
@@ -27,6 +27,27 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
   const away = await jenny.get("/admin/marketing");
   check("production staff and visitors can't open marketing", !(await text(away)).includes("Not started") && !(await text(await visitor.get("/admin/marketing"))).includes("Not started"));
   check("the front office can open marketing", (await text(await maria.get("/admin/marketing"))).includes("Not started"));
+
+  // --- Instagram's numbers -----------------------------------------------------------------------------
+  const shows = {};
+  for (const state of ["expired", "no-permission", "down"]) {
+    standIns.settings.instagram = state;
+    shows[state] = await text(await mia.get("/admin/marketing"));
+  }
+  check("an expired token, a missing permission and Instagram being down each say so, and the board still works", shows.expired.includes("has expired") && shows["no-permission"].includes("without permission") && shows.down.includes("couldn&#x27;t be loaded") && Object.values(shows).every((html) => html.includes("By month") && html.includes("New video")));
+  check("Instagram's own error text isn't shown", Object.values(shows).every((html) => !html.includes("stand-in detail")));
+  const before = standIns.instagramRequests.length;
+  await jenny.get("/admin/marketing");
+  await visitor.get("/admin/marketing");
+  check("production staff and visitors cause no request to Instagram", standIns.instagramRequests.length === before);
+  standIns.settings.instagram = "ok";
+  const numbers = await text(await mia.get("/admin/marketing"));
+  check("Instagram's numbers show, a zero as 0 and a missing one as no figure", ["@shop.stand.in", "1,234", "4,321", "98,765", "210", ">0</dd>", "No figure"].every((part) => numbers.includes(part)));
+  const asked = standIns.instagramRequests;
+  check("the token goes only in the header of read requests, and never to the browser", asked.every((request) => request.method === "GET" && request.authorization === "Bearer functional-test-instagram-token-not-real" && !request.url.includes("token")) && ![...Object.values(shows), numbers].some((html) => html.includes("functional-test-instagram-token")));
+  const loaded = asked.length;
+  standIns.settings.instagram = "down";
+  check("the numbers are kept for a while instead of asked for on every page", (await text(await maria.get("/admin/marketing"))).includes("98,765") && asked.length === loaded);
 
   // --- Adding and moving ------------------------------------------------------------------------------
   const add = async (fields) => {

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import { ExternalLink } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { listVideos, type Video } from "@/server/marketing-db";
 import { AdminShell } from "../admin-shell";
 import { Pill, shortDay } from "../production-ui";
 import { moveVideoAction } from "./actions";
+import { InstagramLoading, InstagramPanel } from "./instagram-panel";
 
 export const metadata: Metadata = { title: "Marketing" };
 export const dynamic = "force-dynamic";
@@ -81,6 +83,10 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
             {NOTICES[params.notice]}
           </p>
         ) : null}
+
+        <Suspense fallback={<InstagramLoading />}>
+          <InstagramPanel />
+        </Suspense>
 
         <form method="get" className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1.5 text-sm text-slate">

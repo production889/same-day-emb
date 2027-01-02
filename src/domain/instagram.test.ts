@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+
+import { errorCode, problemFor, readProfile, readTotals } from "./instagram";
+
+// Every account, id and number here is made up.
+describe("reading the Instagram account", () => {
+  const account = { user_id: "17841400000000001", username: "shop.example", followers_count: 1234 };
+  const expected = { id: "17841400000000001", username: "shop.example", followers: 1234 };
+
+  it("reads it bare or inside data", () => {
+    expect(readProfile(account)).toEqual(expected);
+    expect(readProfile({ data: [account] })).toEqual(expected);
+  });
+
+  it("keeps a missing follower count apart from zero", () => {
+    expect(readProfile({ ...account, followers_count: undefined })?.followers).toBeNull();
+    expect(readProfile({ ...account, followers_count: 0 })?.followers).toBe(0);
+  });
+
+  it("refuses anything that isn't an account, or an id that could change the address asked for", () => {
+    for (const body of [null, "text", [], {}, { data: [] }, { ...account, user_id: "1/../me" }, { ...account, user_id: 17841400000000001 }, { ...account, username: "" }]) expect(readProfile(body)).toBeNull();
+  });
+});
+
+describe("reading the totals", () => {
+  it("takes each total by name, whatever the order", () => {
+    const totals = readTotals({ data: [{ name: "views", total_value: { value: 50 } }, { name: "reach", total_value: { value: 20 } }, { name: "something_new", total_value: { value: 9 } }] });
+    expect(totals).toEqual({ reach: 20, views: 50, accounts_engaged: null, total_interactions: null, profile_links_taps: null });
+  });
+
+  it("never turns a missing or broken figure into zero", () => {
+    expect(readTotals({ data: [] })?.reach).toBeNull();
+    for (const row of [{ name: "reach" }, { name: "reach", total_value: {} }, { name: "reach", total_value: { value: "20" } }, { name: "reach", total_value: { value: -1 } }]) expect(readTotals({ data: [row, null] })?.reach).toBeNull();
+    expect(readTotals({ data: [{ name: "reach", total_value: { value: 0 } }] })?.reach).toBe(0);
+  });
+
+  it("refuses an answer with no list", () => {
+    for (const body of [null, {}, { data: {} }, "text"]) expect(readTotals(body)).toBeNull();
+  });
+});
+
+describe("Instagram's errors", () => {
+  it("finds Meta's error number", () => {
+    expect(errorCode({ error: { code: 190 } })).toBe(190);
+    for (const body of [null, {}, { error: "no" }, { error: { code: "190" } }]) expect(errorCode(body)).toBeNull();
+  });
+
+  it("sorts them by what someone has to do", () => {
+    expect(problemFor(400, 190)).toBe("expired");
+    expect(problemFor(401, null)).toBe("expired");
+    for (const code of [10, 200, 299]) expect(problemFor(400, code)).toBe("no-permission");
+    expect(problemFor(403, null)).toBe("no-permission");
+    for (const code of [4, 17, 32, 613, 80002]) expect(problemFor(400, code)).toBe("busy");
+    expect(problemFor(403, 4)).toBe("busy");
+    expect(problemFor(429, null)).toBe("busy");
+    for (const code of [1, 2, 100, 300, null]) expect(problemFor(500, code)).toBe("unavailable");
+  });
+});

@@ -1,4 +1,4 @@
-// Local stand-ins for OpenAI, Resend, Stripe, Gmail and Twilio, used only by the functional tests.
+// Local stand-ins for OpenAI, Resend, Stripe, Gmail, Twilio and Instagram, used only by the functional tests.
 // Nothing here calls a real service.
 import { createHmac } from "node:crypto";
 import http from "node:http";
@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0 };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0, instagram: "expired" };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Text conversations the site asked to have read for an invoice. */
@@ -126,6 +126,8 @@ export async function startStandIns() {
   const twilioMediaRequests = [];
   // S&S Activewear: every lookup the site made.
   const ssRequests = [];
+  // Instagram: every request the site made, with the header it signed in with.
+  const instagramRequests = [];
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
@@ -137,6 +139,21 @@ export async function startStandIns() {
         settings.stripeFailingReads -= 1;
         response.statusCode = 503;
         response.end(JSON.stringify({ error: { type: "api_error" } }));
+        return;
+      }
+      // Instagram's account and insights, with made-up numbers. It answers as the test has set it to.
+      if (url.startsWith("/instagram/")) {
+        instagramRequests.push({ method: request.method, url, authorization: request.headers.authorization });
+        const refusals = { expired: [400, 190], "no-permission": [403, 10], down: [503, 2] };
+        const insights = url.includes("/insights?");
+        if (refusals[settings.instagram] && (settings.instagram !== "no-permission" || insights)) {
+          const [status, code] = refusals[settings.instagram];
+          response.statusCode = status;
+          response.end(JSON.stringify({ error: { message: "stand-in detail that must not be shown", type: "OAuthException", code } }));
+          return;
+        }
+        const total = (name, value) => ({ name, period: "day", total_value: { value } });
+        response.end(JSON.stringify(insights ? { data: [total("reach", 4321), total("views", 98765), total("accounts_engaged", 210), total("total_interactions", 0)] } : { user_id: "17841400000000001", username: "shop.stand.in", followers_count: 1234 }));
         return;
       }
       if (url.endsWith("/chat/completions")) {
@@ -511,6 +528,7 @@ export async function startStandIns() {
     checkouts,
     settings,
     ssRequests,
+    instagramRequests,
     /** Stands in for a customer completing Stripe's payment page. */
     pay: (id) => {
       checkouts.get(id).paid = true;
