@@ -21,6 +21,11 @@ checks who is asking), `src/app/admin/marketing` (pages). Functional checks: `sc
 - The owner, the front office and **Marketing** logins can all add, change and delete videos. A Marketing login
   opens nothing else.
 
+## Instagram
+
+The top of the board shows the shop's own account totals, requested for the last 28 days. It is read only and
+separate from the videos. Setup, permissions and limits: [INSTAGRAM.md](INSTAGRAM.md).
+
 ## Bringing in the sheet
 
 **Import from the sheet** takes one Content Planner tab downloaded as CSV. Month headings become the planned month,

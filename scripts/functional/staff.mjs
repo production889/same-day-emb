@@ -103,7 +103,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
   await runInventoryChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
-  await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database });
+  await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database, standIns });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
   await runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database });
 
