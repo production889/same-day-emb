@@ -803,6 +803,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS inventory_imports_saved_once ON inventory_impo
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS import_id UUID REFERENCES inventory_imports (id);
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS source_ref TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS inventory_items_source_ref ON inventory_items (lower(source_ref)) WHERE source_ref IS NOT NULL;
+-- Each person's own order for the back office sidebar (nav-preferences.ts): a list of section names. Only
+-- the order: which items they see still comes from their role. person is a staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS nav_preferences (
+  person TEXT PRIMARY KEY,
+  sections JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.
