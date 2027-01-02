@@ -15,7 +15,7 @@ describe("latestSaver", () => {
   it("runs one save at a time and skips values replaced while waiting", async () => {
     const store = fakeStore();
     const results: { ok: boolean; confirmed: string }[] = [];
-    const saver = latestSaver("a", store.send, (result) => results.push(result));
+    const saver = latestSaver<string>("a", store.send, (result) => results.push(result));
     saver.save("b");
     saver.save("c");
     saver.save("d");
@@ -32,7 +32,7 @@ describe("latestSaver", () => {
   it("keeps a later success after an earlier failure", async () => {
     const store = fakeStore();
     const results: { ok: boolean; confirmed: string }[] = [];
-    const saver = latestSaver("a", store.send, (result) => results.push(result));
+    const saver = latestSaver<string>("a", store.send, (result) => results.push(result));
     saver.save("b");
     saver.save("c");
     store.calls[0]!.finish(false);
@@ -45,7 +45,7 @@ describe("latestSaver", () => {
   it("falls back to the last stored value when the newest save fails", async () => {
     const store = fakeStore();
     const results: { ok: boolean; confirmed: string }[] = [];
-    const saver = latestSaver("a", store.send, (result) => results.push(result));
+    const saver = latestSaver<string>("a", store.send, (result) => results.push(result));
     saver.save("b");
     saver.save("c");
     store.calls[0]!.finish(true);
@@ -57,7 +57,7 @@ describe("latestSaver", () => {
 
   it("treats a save that throws as failed", async () => {
     const results: { ok: boolean; confirmed: string }[] = [];
-    const saver = latestSaver("a", () => Promise.reject(new Error("offline")), (result) => results.push(result));
+    const saver = latestSaver<string>("a", () => Promise.reject(new Error("offline")), (result) => results.push(result));
     saver.save("b");
     await tick();
     expect(results).toEqual([{ ok: false, confirmed: "a" }]);
