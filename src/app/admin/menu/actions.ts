@@ -39,16 +39,3 @@ export async function saveNavOrderAction(sections: unknown): Promise<ArrangeResu
   return { ok: true };
 }
 
-/** Puts the signed-in person's sidebar back in the default order. */
-export async function resetNavOrderAction(): Promise<ArrangeResult> {
-  const user = await currentUser();
-  if (user === null) return { ok: false };
-  try {
-    await clearNavOrder(user);
-  } catch (error) {
-    console.error("sidebar order could not be reset:", error instanceof Error ? error.name : "unknown error");
-    return { ok: false };
-  }
-  redrawSidebar();
-  return { ok: true };
-}

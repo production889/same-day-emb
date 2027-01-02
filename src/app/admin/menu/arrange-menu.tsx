@@ -1,12 +1,13 @@
 "use client";
 
 import { ArrowDown, ArrowUp, RotateCcw } from "lucide-react";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { latestSaver } from "@/domain/latest-save";
 import { isDefaultOrder, moveSection } from "@/domain/nav-order";
 
-import { resetNavOrderAction, saveNavOrderAction } from "./actions";
+import { saveNavOrderAction } from "./actions";
 
 interface Entry {
   section: string;
@@ -22,15 +23,30 @@ const moveButton =
  * The person's menu as a numbered list, each item with Move up and Move down buttons. Plain buttons, so Tab,
  * Enter and Space work as everywhere else. After a move, focus stays on the same button of the item that moved
  * (or its other button at either end), and a status line says where the item is now.
+ *
+ * Saves run one at a time, newest order last, so quick clicks cannot land out of order. If the newest save
+ * fails, the list goes back to the last order that was stored, so what is shown is what the sidebar will show.
  */
 export function ArrangeMenu({ items, defaults }: { items: Entry[]; defaults: Entry[] }) {
   const labels = new Map(defaults.map((entry) => [entry.section, entry.label]));
   const defaultOrder = defaults.map((entry) => entry.section);
   const [order, setOrder] = useState(() => items.map((entry) => entry.section));
-  const [saved, setSaved] = useState(order);
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
-  const [saving, startSaving] = useTransition();
+  const [saving, setSaving] = useState(false);
+  const [saver] = useState(() =>
+    latestSaver(
+      order,
+      (next: string[]) => saveNavOrderAction(next).then((result) => result.ok),
+      ({ ok, confirmed }) => {
+        setSaving(false);
+        if (ok) return;
+        setOrder(confirmed);
+        setFailed(true);
+        setStatus("Your menu order could not be saved. It is back to your last saved order. Please try again.");
+      },
+    ),
+  );
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const focusNext = useRef<{ section: string; direction: Direction } | null>(null);
   const isDefault = isDefaultOrder(order, defaultOrder);
@@ -47,20 +63,11 @@ export function ArrangeMenu({ items, defaults }: { items: Entry[]; defaults: Ent
   }, [order]);
 
   function save(next: string[], message: string) {
-    const previous = saved;
     setOrder(next);
     setFailed(false);
     setStatus(message);
-    startSaving(async () => {
-      const result = await saveNavOrderAction(next).catch(() => ({ ok: false }));
-      if (result.ok) {
-        setSaved(next);
-      } else {
-        setOrder(previous);
-        setFailed(true);
-        setStatus("Your menu order could not be saved. It is back to how it was. Please try again.");
-      }
-    });
+    setSaving(true);
+    saver.save(next);
   }
 
   function move(section: string, direction: Direction) {
@@ -71,21 +78,9 @@ export function ArrangeMenu({ items, defaults }: { items: Entry[]; defaults: Ent
     save(next, `${labels.get(section) ?? section} moved to position ${position} of ${next.length}.`);
   }
 
+  // The default order saves like any other; the server then keeps no preference for this person.
   function reset() {
-    const previous = saved;
-    setOrder(defaultOrder);
-    setFailed(false);
-    setStatus("Menu is back in the default order.");
-    startSaving(async () => {
-      const result = await resetNavOrderAction().catch(() => ({ ok: false }));
-      if (result.ok) {
-        setSaved(defaultOrder);
-      } else {
-        setOrder(previous);
-        setFailed(true);
-        setStatus("The default order could not be restored. Your order is unchanged. Please try again.");
-      }
-    });
+    save(defaultOrder, "Menu is back in the default order.");
   }
 
   const ref = (key: string) => (element: HTMLButtonElement | null) => {
@@ -142,7 +137,9 @@ export function ArrangeMenu({ items, defaults }: { items: Entry[]; defaults: Ent
           {status}
         </p>
       </div>
-      <p className="mt-4 text-sm text-slate">Changes save as you go. The menu shows your order on every page and every device you sign in on.</p>
+      <p className="mt-4 text-sm text-slate">
+        {saving ? "Saving…" : "Changes save as you go."} The menu shows your order on every page and every device you sign in on.
+      </p>
     </div>
   );
 }
