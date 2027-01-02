@@ -1,7 +1,10 @@
 import type { AdminSection, NavItem } from "../nav-items";
 
 export interface NavGroup {
+  /** Unique within one sidebar; a group can appear more than once when the person's order splits it. */
   key: string;
+  /** Which of the groups below this is. */
+  group: string;
   /** Null for the items shown above the first heading. */
   title: string | null;
   items: NavItem[];
@@ -28,11 +31,23 @@ function groupOf(section: AdminSection): string {
 }
 
 /**
- * Puts the person's items into groups. Each group keeps the items in the person's own order (from Arrange
- * menu); empty groups are left out. Nothing is added or removed: the items are exactly the ones given.
+ * Puts the person's items under group headings without changing their order. The items are walked in the
+ * person's own order (from Arrange menu); a new heading starts whenever an item belongs to a different group
+ * than the one before it. With the default order each group appears once; if the person moves a section out
+ * of its group, it gets its own heading where they put it, and a group can then appear more than once.
+ * Nothing is added or removed: the items are exactly the ones given, in the order given.
  */
 export function groupNavItems(items: readonly NavItem[]): NavGroup[] {
-  return GROUPS.map((group) => ({ key: group.key, title: group.title, items: items.filter((item) => groupOf(item.section) === group.key) })).filter(
-    (group) => group.items.length > 0,
-  );
+  const groups: NavGroup[] = [];
+  for (const item of items) {
+    const key = groupOf(item.section);
+    const last = groups.at(-1);
+    if (last !== undefined && last.group === key) {
+      last.items.push(item);
+    } else {
+      const title = GROUPS.find((group) => group.key === key)?.title ?? null;
+      groups.push({ key: `${key}-${groups.length}`, group: key, title, items: [item] });
+    }
+  }
+  return groups;
 }

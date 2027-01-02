@@ -18,14 +18,17 @@ function isCurrent(item: NavItem, active: AdminSection | null): boolean {
   return item.section === active || (active === "inbox" && item.section === "quotes");
 }
 
-/** The grouped sidebar list: a heading per group, the person's items under it in their own order. */
-function DecoNav({ items, active }: { items: NavItem[]; active: AdminSection | null }) {
+/**
+ * The grouped sidebar list: the person's items in their own Arrange menu order, under group headings (a heading
+ * repeats when their order splits a group). `place` keeps heading ids unique, as the list is drawn twice.
+ */
+function DecoNav({ items, active, place }: { items: NavItem[]; active: AdminSection | null; place: "side" | "menu" }) {
   return (
     <div className="flex flex-col gap-3 py-3">
       {groupNavItems(items).map((group) => (
-        <section key={group.key} aria-labelledby={group.title ? `deco-nav-${group.key}` : undefined}>
+        <section key={group.key} aria-labelledby={group.title ? `deco-nav-${place}-${group.key}` : undefined}>
           {group.title ? (
-            <h2 id={`deco-nav-${group.key}`} className="deco-nav-heading">
+            <h2 id={`deco-nav-${place}-${group.key}`} className="deco-nav-heading">
               {group.title}
             </h2>
           ) : null}
@@ -143,7 +146,7 @@ export function DecoShell({ user, items, active, children }: { user: CurrentUser
           >
             <div className="deco-side flex flex-col pb-4">
               <nav aria-label="Back office sections">
-                <DecoNav items={items} active={active} />
+                <DecoNav items={items} active={active} place="menu" />
               </nav>
               <div className="flex flex-col gap-1 border-t border-line pt-2">
                 <ArrangeLink active={active} />
@@ -166,7 +169,7 @@ export function DecoShell({ user, items, active, children }: { user: CurrentUser
         <aside className="deco-side hidden print:hidden lg:block">
           <div className="sticky top-14 flex h-[calc(100vh-3.5rem)] flex-col">
             <nav aria-label="Back office sections" className="flex-1 overflow-y-auto">
-              <DecoNav items={items} active={active} />
+              <DecoNav items={items} active={active} place="side" />
             </nav>
             <div className="border-t border-line py-2">
               <ArrangeLink active={active} />
