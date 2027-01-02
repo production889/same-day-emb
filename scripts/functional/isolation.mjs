@@ -80,5 +80,8 @@ export function isolatedEnvironment(env, standInOrigin, siteOrigin) {
     SS_API_KEY: "functional-test-ss-key-not-real",
     SS_BASE_URL: standInOrigin,
     SS_IMAGE_BASE_URL: standInOrigin,
+    // Instagram: a made-up access token, pointed at the stand-in.
+    INSTAGRAM_ACCESS_TOKEN: "functional-test-instagram-token-not-real",
+    INSTAGRAM_BASE_URL: `${standInOrigin}/instagram`,
   };
 }
