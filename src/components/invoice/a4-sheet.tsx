@@ -44,6 +44,9 @@ export function A4Sheet({ children, zoom = 1, largest = 1.3, fitScreen = false }
     const observer = new ResizeObserver(fit);
     if (frame.current) observer.observe(frame.current);
     if (content.current) observer.observe(content.current);
+    // The bar below can change height (what it shows, the screen's width); the page is fitted above it.
+    const bar = fitScreen ? document.querySelector<HTMLElement>("[data-screen-bar]") : null;
+    if (bar) observer.observe(bar);
     window.addEventListener("resize", fit);
     document.addEventListener("fullscreenchange", fit);
     return () => {
