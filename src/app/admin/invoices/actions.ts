@@ -29,6 +29,8 @@ import {
 import {
   finalizeInvoice,
   recordPayment,
+  setAsidePayment,
+  type RecordPaymentResult,
   removeInvoice,
   sendInvoice,
   sendPaymentReminder,
@@ -288,9 +290,36 @@ export async function recordPaymentAction(formData: FormData): Promise<void> {
   if (formData.get("confirm") !== "yes") redirect(`${back}?error=pay-confirm#payment`);
   const note = text(formData, "note", 120).replace(/\s+/g, " ") || null;
   const result = await recordPayment(id.data, { key: key.data, amountCents, method, note });
-  redirect(
-    `${back}?${result === "ok" ? "notice=deposit-recorded" : result === "paid-in-full" ? "notice=payment-recorded" : result === "amount" ? "error=pay-too-much#payment" : result === "stripe-failed" ? "error=pay-stripe-failed" : `error=${result}`}`,
-  );
+  redirect(`${back}?${paymentRedirect(result)}`);
+}
+
+function paymentRedirect(result: RecordPaymentResult): string {
+  switch (result) {
+    case "ok":
+      return "notice=deposit-recorded";
+    case "paid-in-full":
+      return "notice=payment-recorded";
+    case "pay-set-aside":
+      return "notice=payment-set-aside";
+    case "amount":
+      return "error=pay-too-much";
+    case "stripe-failed":
+      return "error=pay-stripe-failed";
+    default:
+      return `error=${result}`;
+  }
+}
+
+/** Sets aside a payment Stripe never confirmed, so a new one can be recorded. It finishes it instead if Stripe has it. */
+export async function setAsidePaymentAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = uuid.safeParse(formData.get("id"));
+  if (!id.success) redirect("/admin/invoices");
+  const back = `/admin/invoices/${id.data}`;
+  const key = uuid.safeParse(formData.get("paymentKey"));
+  if (!key.success) redirect(`${back}?error=pay-again`);
+  if (formData.get("confirm") !== "yes") redirect(`${back}?error=set-aside-confirm`);
+  redirect(`${back}?${paymentRedirect(await setAsidePayment(id.data, key.data))}`);
 }
 
 export async function voidInvoiceAction(formData: FormData): Promise<void> {

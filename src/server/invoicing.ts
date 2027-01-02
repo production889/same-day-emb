@@ -1,5 +1,7 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+
 import { canFinalize, formatCents, paidNote, totals } from "@/domain/invoice";
 
 import { getQuote, markQuotePaidByOwner } from "./db";
@@ -20,6 +22,13 @@ import {
   updateCustomer,
   setPaidNote,
   addInvoicePayment,
+  claimPaymentOperation,
+  finishPaymentOperation,
+  getPaymentOperation,
+  releasePaymentOperation,
+  setOperationRecord,
+  startPaymentOperation,
+  type PaymentOperation,
   listInvoicePayments,
   releaseFinalize,
   setStripeCustomer,
@@ -38,7 +47,10 @@ import {
   finalizeStripeInvoice,
   getStripeInvoice,
   payStripeInvoiceOutOfBand,
-  recordStripePartPayment,
+  attachStripePayment,
+  findStripePaymentRecord,
+  isStripePaymentAttached,
+  reportStripePayment,
   sendStripeInvoice,
   StripeInvoiceError,
   updateStripeCustomer,
@@ -329,55 +341,229 @@ export async function removeInvoice(id: string): Promise<RemoveResult> {
   return voided ? "voided-and-hidden" : "hidden";
 }
 
-export type RecordPaymentResult = "ok" | "paid-in-full" | "not-open" | "amount" | "stripe-failed";
+export type RecordPaymentResult =
+  | "ok"
+  | "paid-in-full"
+  | "not-open"
+  | "amount"
+  | "stripe-failed"
+  | "pay-pending"
+  | "pay-busy"
+  | "pay-changed"
+  | "pay-set-aside";
+
+/** How long one request may talk to Stripe about a payment before another may take over. */
+const PAYMENT_LEASE_SECONDS = 180;
+/** How long a second request for the same payment (a double click) waits for the first to finish. */
+const PAYMENT_WAIT_MS = 25_000;
 
 /**
- * Records a payment the customer made outside Stripe: cash at the counter, Zelle, tap to pay. It can be
- * the whole balance or part of it (a deposit). Stripe is told, and charges nothing: the whole balance as
- * paid outside Stripe, a part as a payment attached to the invoice. The invoice turns Paid only when
- * Stripe says so. `key` is made when the form is shown, so a second click records nothing more.
+ * Records a payment the customer made outside Stripe: cash at the counter, Zelle, tap to pay. It can be the
+ * whole balance or part of it (a deposit). Stripe is told, and charges nothing: the whole balance as paid
+ * outside Stripe, a part as a payment record attached to the invoice. The invoice turns Paid only when
+ * Stripe says so.
+ *
+ * `key` is made when the form is shown and names this one payment. It is written down before Stripe hears
+ * of the payment, so a double click, two requests at once, a lost answer and a retry all settle the same
+ * payment, and Stripe gets one payment record for it at most. A payment Stripe has not confirmed stays
+ * unfinished and blocks new payments on the invoice until staff finish it or set it aside.
  */
 export async function recordPayment(
   id: string,
   payment: { key: string; amountCents: number; method: string; note: string | null },
 ): Promise<RecordPaymentResult> {
-  const first = await getInvoice(id);
-  if (first === null || first.stripe_invoice_id === null) return "not-open";
-  const stripeId = first.stripe_invoice_id;
-  if ((await listInvoicePayments(id)).some((kept) => kept.id === payment.key)) return first.status === "paid" ? "paid-in-full" : "ok";
-  if (first.status !== "open") return "not-open";
-  // What is left, as Stripe has it now: a payment may have come in online since the page was opened.
-  try {
-    await refreshFromStripe(stripeId, true);
-  } catch (error) {
-    logFailure("invoice status check failed", error);
+  const kept = await listInvoicePayments(id);
+  if (kept.some((row) => row.id === payment.key)) {
+    // Kept already (a double click after it finished); closes the operation if a crash left it open.
+    await finishPaymentOperation(payment.key, "done");
+    return (await getInvoice(id))?.status === "paid" ? "paid-in-full" : "ok";
   }
-  const invoice = await getInvoice(id);
-  if (invoice === null || invoice.status !== "open") return "not-open";
-  const paidBefore = invoice.amount_paid_cents ?? 0;
-  const left = (invoice.total_cents ?? 0) - paidBefore;
-  if (!Number.isInteger(payment.amountCents) || payment.amountCents <= 0 || payment.amountCents > left) return "amount";
-  const label = [payment.method, payment.note].filter(Boolean).join(": ").slice(0, 160);
+  let operation = await getPaymentOperation(payment.key);
+  if (operation === null) {
+    const invoice = await getInvoice(id);
+    if (invoice === null || invoice.stripe_invoice_id === null || invoice.status !== "open") return "not-open";
+    // What is left, as Stripe has it now: a payment may have come in online since the page was opened.
+    try {
+      await refreshFromStripe(invoice.stripe_invoice_id, true);
+    } catch (error) {
+      logFailure("invoice status check failed", error);
+    }
+    const fresh = await getInvoice(id);
+    if (fresh === null || fresh.stripe_invoice_id === null || fresh.status !== "open") return "not-open";
+    const left = (fresh.total_cents ?? 0) - (fresh.amount_paid_cents ?? 0);
+    if (!Number.isInteger(payment.amountCents) || payment.amountCents <= 0 || payment.amountCents > left) return "amount";
+    const started = await startPaymentOperation({
+      key: payment.key,
+      invoiceId: id,
+      stripeInvoiceId: fresh.stripe_invoice_id,
+      kind: payment.amountCents === left ? "full" : "part",
+      amountCents: payment.amountCents,
+      method: payment.method,
+      note: payment.note,
+    });
+    if (started === "blocked") return "pay-pending";
+    operation = await getPaymentOperation(payment.key);
+    if (operation === null) return "stripe-failed";
+  }
+  if (operation.invoice_id !== id || operation.amount_cents !== payment.amountCents || operation.method !== payment.method || (operation.note ?? null) !== payment.note) {
+    return "pay-changed";
+  }
+  return settleClaimed(operation);
+}
+
+/**
+ * Finishes an unfinished payment if Stripe has it, or else sets it aside so a new payment can be recorded.
+ * A payment record already made in Stripe is left there, unattached; its id stays on the row.
+ */
+export async function setAsidePayment(id: string, key: string): Promise<RecordPaymentResult> {
+  const operation = await getPaymentOperation(key);
+  if (operation === null || operation.invoice_id !== id) return "not-open";
+  if (operation.state === "set_aside") return "pay-set-aside";
+  if (operation.state === "done") return (await getInvoice(id))?.status === "paid" ? "paid-in-full" : "ok";
+  if (!(await claimPaymentOperation(key, PAYMENT_LEASE_SECONDS))) return "pay-busy";
   try {
-    if (payment.amountCents === left) await payStripeInvoiceOutOfBand(stripeId);
-    else await recordStripePartPayment(stripeId, payment.amountCents, label, payment.key);
+    let outcome;
+    try {
+      outcome = await checkWithStripe(operation, false);
+    } catch (error) {
+      logFailure("checking a payment in Stripe failed", error);
+      return "stripe-failed";
+    }
+    if (outcome === "settled") return await afterSettled(operation);
+    if (outcome === "gone") return "pay-set-aside";
+    if (outcome === "unsure") return "stripe-failed";
+    await finishPaymentOperation(key, "set_aside", "set aside by staff");
+    return "pay-set-aside";
+  } finally {
+    await releasePaymentOperation(key, null);
+  }
+}
+
+/** Waits for the lease on a payment (a double click waits for the first click), then settles it. */
+async function settleClaimed(operation: PaymentOperation): Promise<RecordPaymentResult> {
+  const deadline = Date.now() + PAYMENT_WAIT_MS;
+  while (!(await claimPaymentOperation(operation.key, PAYMENT_LEASE_SECONDS))) {
+    const now = await getPaymentOperation(operation.key);
+    if (now === null) return "stripe-failed";
+    if (now.state === "done") return (await getInvoice(now.invoice_id))?.status === "paid" ? "paid-in-full" : "ok";
+    if (now.state === "set_aside") return "pay-set-aside";
+    if (Date.now() > deadline) return "pay-busy";
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  let lastError: string | null = null;
+  try {
+    const current = (await getPaymentOperation(operation.key)) ?? operation;
+    if (current.state !== "pending") return current.state === "done" ? "ok" : "pay-set-aside";
+    const outcome = await checkWithStripe(current, true);
+    if (outcome === "settled") return await afterSettled(current);
+    if (outcome === "gone") return "not-open";
+    lastError = "Stripe has not confirmed this payment";
+    return "stripe-failed";
   } catch (error) {
     logFailure("recording a payment in Stripe failed", error);
+    lastError = error instanceof Error ? error.message.slice(0, 300) : "unknown error";
+    return "stripe-failed";
+  } finally {
+    await releasePaymentOperation(operation.key, lastError);
+  }
+}
+
+/**
+ * Asks Stripe where this payment stands and, when `act` is true, does what is still missing: reports the
+ * payment record (after looking for one whose answer was lost), attaches it, or marks the invoice paid
+ * outside Stripe. "settled": Stripe has it. "open": Stripe doesn't, and nothing more can be done now.
+ * "gone": the invoice can no longer take it (paid online or void); the payment is set aside. "unsure":
+ * Stripe could not be asked. Called only while holding the lease.
+ */
+async function checkWithStripe(operation: PaymentOperation, act: boolean): Promise<"settled" | "open" | "gone" | "unsure"> {
+  let stripe;
+  try {
+    stripe = await getStripeInvoice(operation.stripe_invoice_id);
+  } catch (error) {
+    logFailure("invoice status check failed", error);
+    return "unsure";
+  }
+  if (operation.kind === "full") {
+    if (stripe.status === "paid") {
+      if (stripe.paidOutOfBand) return "settled";
+      await finishPaymentOperation(operation.key, "set_aside", "the customer paid online first");
+      return "gone";
+    }
+    if (stripe.status !== "open") {
+      await finishPaymentOperation(operation.key, "set_aside", `the invoice is ${stripe.status}`);
+      return "gone";
+    }
+    if (!act) return "open";
+    // Only if the balance is still this payment: otherwise marking it paid would cover more than was taken.
+    if (stripe.totalCents - stripe.amountPaidCents !== operation.amount_cents) {
+      await finishPaymentOperation(operation.key, "set_aside", "the balance changed before it was recorded");
+      return "gone";
+    }
+    try {
+      await payStripeInvoiceOutOfBand(operation.stripe_invoice_id);
+    } catch (error) {
+      logFailure("recording a payment in Stripe failed", error);
+    }
+    const after = await getStripeInvoice(operation.stripe_invoice_id).catch(() => null);
+    if (after === null) return "unsure";
+    return after.status === "paid" && after.paidOutOfBand ? "settled" : "open";
+  }
+  // A deposit: a payment record for the invoice's own Stripe customer, attached to the invoice.
+  let recordId = operation.stripe_payment_record;
+  if (recordId === null) {
+    // The report may have reached Stripe although its answer did not reach us.
+    recordId = await findStripePaymentRecord(operation.key, operation.created_unix - 300);
+    if (recordId !== null) await setOperationRecord(operation.key, recordId);
+  }
+  if (recordId !== null && (await isStripePaymentAttached(operation.stripe_invoice_id, recordId))) return "settled";
+  if (stripe.status !== "open") {
+    await finishPaymentOperation(operation.key, "set_aside", `the invoice is ${stripe.status}`);
+    return "gone";
+  }
+  if (!act) return "open";
+  if (recordId === null) {
+    if (stripe.customerId === null) throw new Error("The Stripe invoice has no customer to record the payment for");
+    const label = [operation.method, operation.note].filter(Boolean).join(": ").slice(0, 160);
+    recordId = await reportStripePayment(stripe.customerId, operation.amount_cents, label, operation.key);
+    await setOperationRecord(operation.key, recordId);
   }
   try {
-    await refreshFromStripe(stripeId, true);
+    // A new idempotency key for each try: Stripe keeps a refusal under its key for 24 hours, so reusing it
+    // would repeat a refusal after its cause was fixed. Attaching twice is not possible (Stripe refuses a
+    // record already on the invoice, and we look first), so this can't attach a payment twice.
+    await attachStripePayment(operation.stripe_invoice_id, recordId, `${operation.key}-${randomUUID()}`);
+    return "settled";
+  } catch (error) {
+    // An attach whose answer was lost may have worked.
+    if (await isStripePaymentAttached(operation.stripe_invoice_id, recordId).catch(() => false)) return "settled";
+    throw error;
+  }
+}
+
+/** Stripe has the payment: keep it on the invoice, and say so once nothing is left. */
+async function afterSettled(operation: PaymentOperation): Promise<RecordPaymentResult> {
+  const recordId = (await getPaymentOperation(operation.key))?.stripe_payment_record ?? null;
+  await addInvoicePayment({
+    id: operation.key,
+    invoiceId: operation.invoice_id,
+    amountCents: operation.amount_cents,
+    method: operation.method,
+    note: operation.note,
+    stripePaymentRecord: recordId,
+  });
+  await finishPaymentOperation(operation.key, "done");
+  try {
+    await refreshFromStripe(operation.stripe_invoice_id, true);
   } catch (error) {
     logFailure("invoice status check failed", error);
   }
-  const after = await getInvoice(id);
-  const paidInFull = after?.status === "paid";
-  if (!paidInFull && (after?.amount_paid_cents ?? 0) < paidBefore + payment.amountCents) return "stripe-failed";
-  await addInvoicePayment({ id: payment.key, invoiceId: id, amountCents: payment.amountCents, method: payment.method, note: payment.note });
-  if (paidInFull) {
-    const payments = await listInvoicePayments(id);
-    await setPaidNote(id, paidNote(payments.map((kept) => ({ amountCents: kept.amount_cents, method: kept.method, note: kept.note }))));
+  const after = await getInvoice(operation.invoice_id);
+  if (after?.status === "paid") {
+    const payments = await listInvoicePayments(operation.invoice_id);
+    await setPaidNote(operation.invoice_id, paidNote(payments.map((row) => ({ amountCents: row.amount_cents, method: row.method, note: row.note }))));
+    return "paid-in-full";
   }
-  return paidInFull ? "paid-in-full" : "ok";
+  return "ok";
 }
 
 /** A paid invoice made from a quote also closes that quote, so its other payment link stops working. */

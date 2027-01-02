@@ -31,6 +31,10 @@ export interface StripeInvoice {
   totalCents: number;
   breakdown: { subtotalCents: number | null; discountCents: number; taxCents: number; lineCount: number | null };
   amountPaidCents: number;
+  /** The Stripe customer the invoice is for. */
+  customerId: string | null;
+  /** Marked paid outside Stripe (by staff), not paid on Stripe's page. */
+  paidOutOfBand: boolean;
 }
 
 export class StripeInvoiceError extends Error {
@@ -100,6 +104,7 @@ interface RawInvoice {
   subtotal?: number | null;
   amount_paid?: number | null;
   paid_out_of_band?: boolean | null;
+  customer?: string | { id?: string } | null;
   total_discount_amounts?: Array<{ amount?: number }> | null;
   total_taxes?: Array<{ amount?: number }> | null;
   total_tax_amounts?: Array<{ amount?: number }> | null;
@@ -124,6 +129,8 @@ function toInvoice(raw: RawInvoice): StripeInvoice {
     },
     // An invoice marked paid outside Stripe may report only the deposits in amount_paid, or nothing, so it is the total.
     amountPaidCents: raw.status === "paid" && raw.paid_out_of_band ? (raw.total ?? 0) : (raw.amount_paid ?? 0),
+    customerId: typeof raw.customer === "string" ? raw.customer : (raw.customer?.id ?? null),
+    paidOutOfBand: raw.paid_out_of_band === true,
   };
 }
 
@@ -255,47 +262,91 @@ export async function payStripeInvoiceOutOfBand(stripeInvoiceId: string): Promis
  */
 const PAYMENT_RECORDS_VERSION = "2026-09-30.endive";
 
+/** Adds which Stripe call was refused to its error, for the log. */
+function step<T>(name: string, request: Promise<T>): Promise<T> {
+  return request.catch((error: unknown) => {
+    if (error instanceof Error) error.message = `${name}: ${error.message}`;
+    throw error;
+  });
+}
+
 /**
- * Records part of an invoice as paid outside Stripe (a deposit in cash or by Zelle, say): Stripe is told a
- * payment of that amount was made, and it is attached to the invoice, which lowers what is left to pay.
- * No money moves. `key` makes a repeated click record it once.
+ * Tells Stripe a payment was made outside Stripe (a deposit in cash or by Zelle, say), for the invoice's
+ * customer: Stripe attaches a payment to an invoice only when both name the same customer. Returns the
+ * payment record's id. No money moves. `key` makes a repeated request report it once.
  */
-export async function recordStripePartPayment(stripeInvoiceId: string, amountCents: number, method: string, key: string): Promise<StripeInvoice> {
-  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+export async function reportStripePayment(stripeCustomerId: string, amountCents: number, method: string, key: string): Promise<string> {
+  if (!/^cus_[A-Za-z0-9_]+$/.test(stripeCustomerId)) throw new Error("Invalid Stripe customer id");
   if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("A payment needs a positive amount");
   const now = String(Math.floor(Date.now() / 1000));
-  // Says in the log which of the two calls Stripe refused.
-  const step = <T>(name: string, request: Promise<T>): Promise<T> =>
-    request.catch((error: unknown) => {
-      if (error instanceof Error) error.message = `${name}: ${error.message}`;
-      throw error;
-    });
-  const record = await step("report_payment", call<{ id?: string }>(
-    "POST",
-    "/payment_records/report_payment",
-    new URLSearchParams({
-      "amount_requested[value]": String(amountCents),
-      "amount_requested[currency]": "usd",
-      initiated_at: now,
-      outcome: "guaranteed",
-      "guaranteed[guaranteed_at]": now,
-      "payment_method_details[type]": "custom",
-      "payment_method_details[custom][display_name]": method,
-      "processor_details[type]": "custom",
-      "processor_details[custom][payment_reference]": key,
-      description: `${method}, recorded by staff`,
-      "metadata[sde_payment]": key,
-    }),
-    `sde-payment-record-${key}`,
-    PAYMENT_RECORDS_VERSION,
-  ));
-  if (!record.id) throw new Error("Stripe response had no payment record id");
+  const record = await step(
+    "report_payment",
+    call<{ id?: string }>(
+      "POST",
+      "/payment_records/report_payment",
+      new URLSearchParams({
+        "amount_requested[value]": String(amountCents),
+        "amount_requested[currency]": "usd",
+        "customer_details[customer]": stripeCustomerId,
+        initiated_at: now,
+        outcome: "guaranteed",
+        "guaranteed[guaranteed_at]": now,
+        "payment_method_details[type]": "custom",
+        "payment_method_details[custom][display_name]": method,
+        "processor_details[type]": "custom",
+        "processor_details[custom][payment_reference]": key,
+        description: `${method}, recorded by staff`,
+        "metadata[sde_payment]": key,
+      }),
+      `sde-payment-record-${key}`,
+      PAYMENT_RECORDS_VERSION,
+    ),
+  );
+  if (!record.id || !/^[A-Za-z0-9_]+$/.test(record.id)) throw new Error("Stripe response had no payment record id");
+  return record.id;
+}
+
+/** Attaches a reported payment to the invoice, which lowers what is left to pay. `key` is one per try. */
+export async function attachStripePayment(stripeInvoiceId: string, paymentRecordId: string, key: string): Promise<StripeInvoice> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
   return toInvoice(
     await step(
       "attach_payment",
-      call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/attach_payment`, new URLSearchParams({ payment_record: record.id }), `sde-attach-${key}`, PAYMENT_RECORDS_VERSION),
+      call<RawInvoice>("POST", `/invoices/${stripeInvoiceId}/attach_payment`, new URLSearchParams({ payment_record: paymentRecordId }), `sde-attach-${key}`, PAYMENT_RECORDS_VERSION),
     ),
   );
+}
+
+/**
+ * The payment record this site reported for one payment, found by the `sde_payment` metadata it carries.
+ * Used when the answer to a report was lost: the record may exist although its id never came back, and
+ * Stripe keeps an idempotency key for only 24 hours, so a later retry must look before reporting again.
+ * Looks through records created since `sinceUnix`, at most 1,000.
+ */
+export async function findStripePaymentRecord(key: string, sinceUnix: number): Promise<string | null> {
+  let startingAfter: string | null = null;
+  for (let page = 0; page < 10; page += 1) {
+    const query = new URLSearchParams({ created_after: String(Math.max(0, Math.floor(sinceUnix))), limit: "100" });
+    if (startingAfter) query.set("starting_after", startingAfter);
+    const list = await step(
+      "payment_records",
+      call<{ data?: Array<{ id?: string; metadata?: Record<string, string> | null }>; has_more?: boolean }>("GET", `/payment_records?${query}`, undefined, undefined, PAYMENT_RECORDS_VERSION),
+    );
+    const found = (list.data ?? []).find((record) => record.metadata?.sde_payment === key && typeof record.id === "string");
+    if (found?.id) return found.id;
+    const last = list.data?.at(-1)?.id;
+    if (!list.has_more || !last) return null;
+    startingAfter = last;
+  }
+  throw new Error("Too many Stripe payment records to look through");
+}
+
+/** Whether Stripe has this payment record on the invoice already: an attach whose answer was lost may have worked. */
+export async function isStripePaymentAttached(stripeInvoiceId: string, paymentRecordId: string): Promise<boolean> {
+  if (!isInvoiceId(stripeInvoiceId)) throw new Error("Invalid Stripe invoice id");
+  const query = new URLSearchParams({ invoice: stripeInvoiceId, "payment[type]": "payment_record", "payment[payment_record]": paymentRecordId, limit: "10" });
+  const list = await step("invoice_payments", call<{ data?: Array<{ status?: string }> }>("GET", `/invoice_payments?${query}`, undefined, undefined, PAYMENT_RECORDS_VERSION));
+  return (list.data ?? []).some((entry) => entry.status !== "canceled");
 }
 
 export async function voidStripeInvoice(stripeInvoiceId: string): Promise<StripeInvoice> {

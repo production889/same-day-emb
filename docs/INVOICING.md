@@ -76,9 +76,26 @@ person finalizing it. Typing `@invoice` in a text reply makes a draft from the c
      These two calls send `Stripe-Version: 2026-09-30.endive`.
    No charge is made either way. Stripe holds the amounts: the invoice keeps what Stripe says was
    paid (`amount_paid_cents`, also while it is open) and turns Paid only when Stripe reports it paid.
-   Each recorded payment (amount, method, note) is kept in `invoice_payments`, once per showing of the
-   form, so a double click records it once. The methods go into `paid_note` for the receipt.
-   An amount over what is left is refused.
+   A deposit's payment record names the Stripe invoice's own customer (`customer_details[customer]`):
+   Stripe attaches a payment only when both name the same customer.
+   **One payment, one Stripe record.** The form carries a key made when it is shown. The payment is
+   written to `invoice_payment_operations` under that key before Stripe hears of it, so a double click,
+   two requests at once, a lost answer and a retry all settle that same payment:
+   - Before reporting a deposit, the site looks in Stripe for a record carrying the key in its
+     `sde_payment` metadata, so a report whose answer was lost is not made again, even after Stripe's
+     24-hour idempotency keys run out.
+   - Before and after attaching, it asks Stripe (`/v1/invoice_payments`) whether the record is on the
+     invoice already. Each attach try uses a fresh idempotency key, because Stripe keeps a refusal
+     under its key for 24 hours.
+   - One request at a time works on a payment (a 3-minute lease in `claimed_until`); a second waits
+     up to 25 seconds for it.
+   - A payment Stripe hasn't confirmed stays unfinished. After a reload the Payment box shows it with
+     **Finish recording** (the same key) and hides the new-payment form; a new payment on that invoice
+     is refused until it is finished or **set aside**. Setting aside checks Stripe first and finishes
+     it instead if Stripe has it; otherwise any record already made stays in Stripe, unattached, and
+     its id stays on the row.
+   Each recorded payment (amount, method, note, Stripe record) is kept in `invoice_payments`, and the
+   methods go into `paid_note` for the receipt. An amount over what is left is refused.
 
 Finalizing is blocked, with the reason shown, until: there is a customer name; every line has a price;
 every line read from an email has a style confirmed by staff; pickup or shipping, tax treatment and

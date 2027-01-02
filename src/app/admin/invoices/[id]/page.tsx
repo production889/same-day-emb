@@ -36,10 +36,12 @@ import {
   listCustomers,
   listEmailsForInvoice,
   listInvoicePayments,
+  pendingPaymentOperation,
   replacementOf,
   revisionDraftOf,
   toDraft,
   type InvoiceRow,
+  type PaymentOperation,
 } from "@/server/invoice-db";
 import { ensureInvoiceLinks, isBillingOn, isStripeTestMode, syncInvoice } from "@/server/invoicing";
 import { isStripeConfigured } from "@/server/stripe";
@@ -56,6 +58,7 @@ import {
   finalizeInvoiceAction,
   markReviewedAction,
   recordPaymentAction,
+  setAsidePaymentAction,
   saveInvoiceAction,
   saveInvoiceDetailsAction,
   textInvoiceAction,
@@ -103,7 +106,12 @@ const ERRORS: Record<string, string> = {
   "pay-confirm": "Tick the box to confirm you have the money before recording the payment.",
   "pay-amount": "Type the amount the customer paid, like 50 or 120.00.",
   "pay-too-much": "That is more than is left to pay. Nothing was recorded. Check the amount, or reload: a payment may have come in.",
-  "pay-stripe-failed": "Stripe did not record that payment, so nothing was marked paid and the customer was told nothing. The reason is in the site's log.",
+  "pay-stripe-failed":
+    "Stripe has not confirmed that payment, so nothing is marked paid and the customer was told nothing. It is kept as unfinished: open Payment to try it again (it stays the same payment) or set it aside. The reason is in the site's log.",
+  "pay-pending": "Another payment on this invoice isn't finished. Open Payment to finish it or set it aside before recording a new one. Nothing new was recorded.",
+  "pay-busy": "That payment is being checked with Stripe right now. Reload the page in a minute.",
+  "pay-changed": "That payment was already started with other details. Nothing new was recorded. Open Payment again.",
+  "set-aside-confirm": "Tick the box to confirm before setting the payment aside.",
   "pay-again": "The payment form was out of date. Open Payment again and record it once more.",
 };
 
@@ -117,6 +125,8 @@ const NOTICES: Record<string, string> = {
   sent: "Invoice emailed to the customer.",
   voided: "Invoice voided.",
   "payment-recorded": "Payment recorded. Nothing is left to pay, so Stripe shows this invoice as paid.",
+  "payment-set-aside":
+    "The unfinished payment was set aside. Nothing was marked paid for it. If Stripe made a payment record for it, that record stays in Stripe, not attached to the invoice.",
   "deposit-recorded": "Payment recorded in Stripe. The rest is still to pay, and the customer's link asks only for that.",
   revising: "Editing a revision. The customer still sees and can pay the original until you finalize this.",
   "revision-discarded": "Revision deleted. This invoice did not change.",
@@ -188,7 +198,7 @@ export default async function InvoicePage({
   const originalNumber = original ? (original.stripe_number ?? original.number) : null;
   // A finished invoice opens on the customer's copy: the invoice as the PDF shows it, and its link.
   const sheet = isDraft ? null : invoiceDocument(invoice);
-  const payments = isDraft ? [] : await listInvoicePayments(invoice.id);
+  const [payments, pendingPayment] = isDraft ? [[], null] : await Promise.all([listInvoicePayments(invoice.id), pendingPaymentOperation(invoice.id)]);
   const linkToken = invoice.status === "open" || invoice.status === "paid" ? await invoiceLinkToken(invoice.id) : null;
   const customerLink = linkToken ? customerInvoiceUrl(linkToken) : null;
   const [settings, nonce] = await Promise.all([getInvoiceSettings(), headers().then((list) => list.get("x-nonce") ?? "")]);
@@ -798,7 +808,14 @@ export default async function InvoicePage({
               </div>
 
               {invoice.status === "open" || invoice.status === "paid" ? (
-                <PaymentSheet invoice={invoice} totalCents={sheet.totalCents} paidCents={sheet.paidCents} leftCents={sheet.balanceCents} payments={payments} />
+                <PaymentSheet
+                  invoice={invoice}
+                  totalCents={sheet.totalCents}
+                  paidCents={sheet.paidCents}
+                  leftCents={sheet.balanceCents}
+                  payments={payments}
+                  pending={pendingPayment}
+                />
               ) : null}
 
               {invoice.status === "paid" ? (
@@ -997,7 +1014,9 @@ function PaymentSheet({
   paidCents,
   leftCents,
   payments,
+  pending,
 }: {
+  pending: PaymentOperation | null;
   invoice: InvoiceRow;
   totalCents: number;
   paidCents: number;
@@ -1040,7 +1059,39 @@ function PaymentSheet({
           ))}
         </ul>
       ) : null}
-      {invoice.status === "open" && leftCents > 0 ? (
+      {pending ? (
+        <div className="mt-4 flex flex-col gap-3 rounded-xl border border-notice/60 bg-notice/10 p-3 text-sm" role="status">
+          <p className="font-semibold">Not finished: {formatCents(pending.amount_cents)} {pending.method}{pending.note ? ` · ${pending.note}` : ""}</p>
+          <p className="text-slate">
+            Started {timestamp(pending.created_at)}. The site couldn&apos;t confirm this payment with Stripe. Stripe may already count it in
+            Paid above; it isn&apos;t in the list of payments yet.{" "}
+            {pending.busy ? "It is being checked with Stripe right now: reload in a minute." : "Finish it, or set it aside, before recording another payment."}
+          </p>
+          <form action={recordPaymentAction} className="flex flex-col gap-2">
+            <input type="hidden" name="id" value={invoice.id} />
+            <input type="hidden" name="paymentKey" value={pending.key} />
+            <input type="hidden" name="amount" value={(pending.amount_cents / 100).toFixed(2)} />
+            <input type="hidden" name="method" value={pending.method} />
+            <input type="hidden" name="note" value={pending.note ?? ""} />
+            <input type="hidden" name="confirm" value="yes" />
+            <Button type="submit" size="md" className="self-start">
+              Finish recording
+            </Button>
+            <span className="text-xs text-slate">Checks with Stripe first. It stays this one payment: Stripe never gets it twice.</span>
+          </form>
+          <form action={setAsidePaymentAction} className="flex flex-col gap-2 border-t border-line pt-2">
+            <input type="hidden" name="id" value={invoice.id} />
+            <input type="hidden" name="paymentKey" value={pending.key} />
+            <label className="flex items-start gap-2">
+              <input type="checkbox" name="confirm" value="yes" className="mt-1" />
+              <span>The customer didn&apos;t pay this, or it was entered wrong. If Stripe has it after all, it is finished instead.</span>
+            </label>
+            <button type="submit" className="self-start text-sm font-semibold text-danger hover:underline">
+              Set it aside
+            </button>
+          </form>
+        </div>
+      ) : invoice.status === "open" && leftCents > 0 ? (
         <form action={recordPaymentAction} className="mt-4 flex flex-col gap-3 border-t border-line pt-4">
           <input type="hidden" name="id" value={invoice.id} />
           {/* Made once per showing of the form, so a second click records the payment once. */}

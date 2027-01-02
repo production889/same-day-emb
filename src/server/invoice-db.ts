@@ -727,18 +727,114 @@ export interface InvoicePayment {
   amount_cents: number;
   method: string;
   note: string | null;
+  stripe_payment_record: string | null;
 }
 
 /** Keeps how a payment came in, once Stripe has it. The same id twice (a double click) is kept once. */
-export async function addInvoicePayment(payment: { id: string; invoiceId: string; amountCents: number; method: string; note: string | null }): Promise<void> {
+export async function addInvoicePayment(payment: {
+  id: string;
+  invoiceId: string;
+  amountCents: number;
+  method: string;
+  note: string | null;
+  stripePaymentRecord?: string | null;
+}): Promise<void> {
   await (await pool()).query(
-    "INSERT INTO invoice_payments (id, invoice_id, amount_cents, method, note) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
-    [payment.id, payment.invoiceId, payment.amountCents, payment.method, payment.note],
+    "INSERT INTO invoice_payments (id, invoice_id, amount_cents, method, note, stripe_payment_record) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING",
+    [payment.id, payment.invoiceId, payment.amountCents, payment.method, payment.note, payment.stripePaymentRecord ?? null],
+  );
+}
+
+export type PaymentOperationState = "pending" | "done" | "set_aside";
+
+export interface PaymentOperation {
+  key: string;
+  invoice_id: string;
+  stripe_invoice_id: string;
+  kind: "part" | "full";
+  amount_cents: number;
+  method: string;
+  note: string | null;
+  state: PaymentOperationState;
+  stripe_payment_record: string | null;
+  /** Someone is talking to Stripe about it right now. */
+  busy: boolean;
+  last_error: string | null;
+  created_at: string;
+  created_unix: number;
+}
+
+const OPERATION_COLUMNS = `key::text, invoice_id::text, stripe_invoice_id, kind, amount_cents, method, note, state, stripe_payment_record,
+  coalesce(claimed_until > now(), false) AS busy, last_error, created_at::text, extract(epoch FROM created_at)::int AS created_unix`;
+
+export async function getPaymentOperation(key: string): Promise<PaymentOperation | null> {
+  const result = await (await pool()).query<PaymentOperation>(`SELECT ${OPERATION_COLUMNS} FROM invoice_payment_operations WHERE key = $1`, [key]);
+  return result.rows[0] ?? null;
+}
+
+/** The payment on this invoice that Stripe has not confirmed yet, if there is one. */
+export async function pendingPaymentOperation(invoiceId: string): Promise<PaymentOperation | null> {
+  const result = await (await pool()).query<PaymentOperation>(`SELECT ${OPERATION_COLUMNS} FROM invoice_payment_operations o
+      WHERE invoice_id = $1 AND state = 'pending' AND NOT EXISTS (SELECT 1 FROM invoice_payments p WHERE p.id = o.key)`, [invoiceId]);
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Writes a new payment down before Stripe hears of it. "exists": this key was written already (a double
+ * click or a second tab). "blocked": another payment on the invoice is still unfinished.
+ */
+export async function startPaymentOperation(operation: {
+  key: string;
+  invoiceId: string;
+  stripeInvoiceId: string;
+  kind: "part" | "full";
+  amountCents: number;
+  method: string;
+  note: string | null;
+}): Promise<"started" | "exists" | "blocked"> {
+  try {
+    const result = await (await pool()).query(
+      `INSERT INTO invoice_payment_operations (key, invoice_id, stripe_invoice_id, kind, amount_cents, method, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (key) DO NOTHING`,
+      [operation.key, operation.invoiceId, operation.stripeInvoiceId, operation.kind, operation.amountCents, operation.method, operation.note],
+    );
+    return result.rowCount === 1 ? "started" : "exists";
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") return "blocked";
+    throw error;
+  }
+}
+
+/** Takes the lease on a pending payment for `seconds`. False while another request holds it. */
+export async function claimPaymentOperation(key: string, seconds: number): Promise<boolean> {
+  const result = await (await pool()).query(
+    `UPDATE invoice_payment_operations SET claimed_until = now() + make_interval(secs => $2)
+      WHERE key = $1 AND state = 'pending' AND (claimed_until IS NULL OR claimed_until < now())`,
+    [key, seconds],
+  );
+  return result.rowCount === 1;
+}
+
+export async function releasePaymentOperation(key: string, lastError: string | null): Promise<void> {
+  await (await pool()).query("UPDATE invoice_payment_operations SET claimed_until = NULL, last_error = coalesce($2, last_error) WHERE key = $1", [key, lastError]);
+}
+
+export async function setOperationRecord(key: string, recordId: string): Promise<void> {
+  await (await pool()).query("UPDATE invoice_payment_operations SET stripe_payment_record = $2 WHERE key = $1 AND stripe_payment_record IS NULL", [key, recordId]);
+}
+
+export async function finishPaymentOperation(key: string, state: "done" | "set_aside", lastError: string | null = null): Promise<void> {
+  await (await pool()).query(
+    "UPDATE invoice_payment_operations SET state = $2, finished_at = now(), claimed_until = NULL, last_error = coalesce($3, last_error) WHERE key = $1 AND state = 'pending'",
+    [key, state, lastError],
   );
 }
 
 export async function listInvoicePayments(invoiceId: string): Promise<InvoicePayment[]> {
-  const result = await (await pool()).query<InvoicePayment>("SELECT id::text, created_at::text, amount_cents, method, note FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at, id", [invoiceId]);
+  const result = await (await pool()).query<InvoicePayment>(
+    "SELECT id::text, created_at::text, amount_cents, method, note, stripe_payment_record FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at, id",
+    [invoiceId],
+  );
   return result.rows;
 }
 

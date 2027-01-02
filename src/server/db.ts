@@ -279,6 +279,30 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
   note TEXT
 );
 CREATE INDEX IF NOT EXISTS invoice_payments_invoice ON invoice_payments (invoice_id, created_at);
+-- The Stripe payment record behind a deposit, for looking it up in Stripe.
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS stripe_payment_record TEXT;
+-- One row per payment staff record (a deposit, the rest, or the whole amount), written before Stripe is
+-- called and keyed by the id made when the Payment form was shown. A double click, two tabs sending the
+-- same form, a lost answer and a retry all land on this one row, so Stripe gets one payment record at
+-- most. A payment Stripe has not confirmed stays 'pending' and blocks new payments on its invoice until
+-- staff finish it or set it aside ('set_aside': its Stripe record, if any, stays in Stripe, unattached).
+-- claimed_until is a short lease: while it is in the future one request is talking to Stripe about it.
+CREATE TABLE IF NOT EXISTS invoice_payment_operations (
+  key UUID PRIMARY KEY,
+  invoice_id UUID NOT NULL REFERENCES invoices (id) ON DELETE CASCADE,
+  stripe_invoice_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('part', 'full')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  method TEXT NOT NULL,
+  note TEXT,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'set_aside')),
+  stripe_payment_record TEXT,
+  claimed_until TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS invoice_payment_operations_one_pending ON invoice_payment_operations (invoice_id) WHERE state = 'pending';
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_pdf_url TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_number TEXT;
 -- Counts Stripe drafts thrown away for this invoice, so the next try uses fresh idempotency keys instead
