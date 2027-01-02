@@ -43,6 +43,7 @@ export async function runMarketingChecks({ as, visitor, jenny, maria, addPerson,
   standIns.settings.instagram = "ok";
   const numbers = await text(await mia.get("/admin/marketing"));
   check("Instagram's numbers show, a zero as 0 and a missing one as no figure", ["@shop.stand.in", "1,234", "4,321", "98,765", "210", ">0</dd>", "No figure"].every((part) => numbers.includes(part)));
+  check("the page says 28 days were requested, not that the numbers cover them", numbers.includes("28 days requested") && numbers.includes("they may cover less") && !numbers.includes("· last 28 days"));
   const asked = standIns.instagramRequests;
   check("Instagram is asked which account the token is for, then for that account's numbers", asked.at(-2).url.startsWith("/instagram/v27.0/me/assigned_instagram_accounts?") && asked.at(-1).url.startsWith("/instagram/v27.0/17841400000000001/insights?"));
   check("the token goes only in the header of read requests, and never to the browser", asked.every((request) => request.method === "GET" && request.authorization === "Bearer functional-test-instagram-token-not-real" && !request.url.includes("token")) && ![...Object.values(shows), numbers].some((html) => html.includes("functional-test-instagram-token")));

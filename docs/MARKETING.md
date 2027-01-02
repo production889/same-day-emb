@@ -23,8 +23,8 @@ checks who is asking), `src/app/admin/marketing` (pages). Functional checks: `sc
 
 ## Instagram
 
-The top of the board shows the shop's own account totals for the last 28 days. It is read only and separate from the
-videos. Setup, permissions and limits: [INSTAGRAM.md](INSTAGRAM.md).
+The top of the board shows the shop's own account totals, requested for the last 28 days. It is read only and
+separate from the videos. Setup, permissions and limits: [INSTAGRAM.md](INSTAGRAM.md).
 
 ## Bringing in the sheet
 

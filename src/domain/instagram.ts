@@ -1,7 +1,13 @@
 /** Reading Instagram's answers about the shop's own account. Pure rules: no requests, no secrets. */
 
-/** Days the totals cover. */
+/** Days the totals are asked for. Instagram's answer doesn't say which days it covered, so this is never shown as a fact. */
 export const INSTAGRAM_DAYS = 28;
+
+/** What the page may say about the period: what was asked for, not what came back. */
+export const INSTAGRAM_PERIOD = {
+  short: `${INSTAGRAM_DAYS} days requested`,
+  note: `These totals were requested for the last ${INSTAGRAM_DAYS} days. Instagram doesn't confirm which days it counted, so they may cover less.`,
+};
 
 /** Account totals Meta lists with `period=day` and `metric_type=total_value`, in the order they are shown. */
 export const INSTAGRAM_METRICS = [

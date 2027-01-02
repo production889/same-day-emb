@@ -1,8 +1,8 @@
 # Instagram numbers
 
 The Marketing page shows totals for the shop's own Instagram account: followers now, and accounts reached, views,
-accounts engaged, interactions and contact button taps for the last 28 days. Read only. Nothing is posted, and nothing
-is saved in the database.
+accounts engaged, interactions and contact button taps, requested for the last 28 days. Read only. Nothing is posted,
+and nothing is saved in the database.
 
 Code: `src/domain/instagram.ts` (reading the answers), `src/server/instagram.ts` (the requests),
 `src/app/admin/marketing/instagram-panel.tsx` (the panel). The same people who can open Marketing can see it.
@@ -47,6 +47,8 @@ or tell ahead of time, so set a reminder. Either way, the panel says so once the
 ## Limits
 
 - Meta's figures can be up to 48 hours behind. Accounts reached and engaged are Meta's estimates.
+- The page says "28 days requested", not "last 28 days". As documented, Meta's answer
+  gives a total without saying which days it covers, so the site can't tell if fewer were counted. Without dates in the request, Meta looks back only 24 hours.
 - "No figure" means Meta sent nothing for that total. It isn't zero.
 - Good numbers are kept in the server's memory for 10 minutes. After Meta limits requests, the site waits 10 minutes.
 - It asks for API version v27.0 (`API_VERSION` in `src/server/instagram.ts`). Meta retires versions over time.
@@ -65,7 +67,8 @@ and its insights by ID. Confirm these with the first real token:
   page shows it for a business user, not for this kind of token.
 - Meta's page for reading an account by ID also lists `pages_read_engagement`, for the older Facebook Login.
 - The token goes in the `Authorization` header. Meta shows that for publishing, and the token in the address for reads.
-- No maximum range was found for account totals. This asks for 28 days.
+- Meta's pages give no maximum range for account totals. Other developers report a limit of 30 days, with an error past
+  it. This asks for 28. Compare the totals with the Instagram app once.
 - The setup menu names above come from other developers' guides.
 
 Pages: [overview](https://developers.facebook.com/documentation/instagram-platform/overview),

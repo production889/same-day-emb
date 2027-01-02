@@ -1,4 +1,4 @@
-import { INSTAGRAM_DAYS, INSTAGRAM_METRICS, INSTAGRAM_PROBLEMS } from "@/domain/instagram";
+import { INSTAGRAM_METRICS, INSTAGRAM_PERIOD, INSTAGRAM_PROBLEMS } from "@/domain/instagram";
 import { readInstagram } from "@/server/instagram";
 
 const number = new Intl.NumberFormat("en-US");
@@ -38,7 +38,7 @@ export async function InstagramPanel() {
   const { username, followers, totals } = result.summary;
   const figures = [{ label: "Followers now", value: followers }, ...INSTAGRAM_METRICS.map((metric) => ({ label: metric.label, value: totals[metric.name] }))];
   return (
-    <Frame note={`@${username} · last ${INSTAGRAM_DAYS} days`}>
+    <Frame note={`@${username} · ${INSTAGRAM_PERIOD.short}`}>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3 xl:grid-cols-6">
         {figures.map((figure) => (
           <div key={figure.label} className="min-w-0">
@@ -47,7 +47,7 @@ export async function InstagramPanel() {
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-sm text-slate">Instagram&apos;s figures can be up to 48 hours behind. Accounts reached and engaged are its estimates.</p>
+      <p className="mt-3 text-sm text-slate">{INSTAGRAM_PERIOD.note} Its figures can be up to 48 hours behind. Accounts reached and engaged are its estimates.</p>
     </Frame>
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { errorCode, isAccountId, problemFor, readProfile, readProfiles, readTotals } from "./instagram";
+import { INSTAGRAM_PERIOD, errorCode, isAccountId, problemFor, readProfile, readProfiles, readTotals } from "./instagram";
 
 // Every account, id and number here is made up.
 describe("reading the Instagram account", () => {
@@ -46,6 +46,24 @@ describe("reading the totals", () => {
 
   it("refuses an answer with no list", () => {
     for (const body of [null, {}, { data: {} }, "text"]) expect(readTotals(body)).toBeNull();
+  });
+});
+
+describe("the period shown", () => {
+  it("says what was asked for, and never that the totals cover it", () => {
+    expect(INSTAGRAM_PERIOD.short).toBe("28 days requested");
+    expect(INSTAGRAM_PERIOD.note).toContain("requested for the last 28 days");
+    expect(INSTAGRAM_PERIOD.note).toContain("may cover less");
+  });
+
+  it("can't tell a shortened answer from a full one", () => {
+    // The same made-up total, with links for 28 days, for one day, and with none.
+    const row = { name: "reach", period: "day", total_value: { value: 20 } };
+    const links = (since: number, until: number) => ({ previous: `https://example.test/insights?since=${since}&until=${until}` });
+    const [full, short, bare] = [{ data: [row], paging: links(0, 28 * 86_400) }, { data: [row], paging: links(0, 86_400) }, { data: [row] }].map(readTotals);
+    expect(full?.reach).toBe(20);
+    expect(short).toEqual(full);
+    expect(bare).toEqual(full);
   });
 });
 

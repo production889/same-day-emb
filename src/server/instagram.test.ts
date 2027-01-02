@@ -50,7 +50,7 @@ describe("asking Instagram", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("finds the account, then reads its last 28 days, with the token in the header only", async () => {
+  it("finds the account, then asks for its last 28 days, with the token in the header only", async () => {
     request.mockResolvedValueOnce(answer(accounts)).mockResolvedValueOnce(answer(insights));
     expect(await read()).toMatchObject({ ok: true, summary: { username: "shop.example", followers: 12, totals: { reach: 34, views: null } } });
     const addresses = request.mock.calls.map(([url]) => new URL(String(url)));
