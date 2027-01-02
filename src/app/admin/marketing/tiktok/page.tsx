@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { businessToday } from "@/domain/pricing";
-import { TIKTOK_NOTICES, TIKTOK_PERMISSIONS, TIKTOK_PROBLEMS } from "@/domain/tiktok";
+import { TIKTOK_PERMISSIONS, TIKTOK_PROBLEMS, tiktokNotice } from "@/domain/tiktok";
 import { requireOwner } from "@/server/auth";
 import { readTikTok } from "@/server/tiktok";
 import { tiktokApp, tiktokConnection, tiktokReturnUrl } from "@/server/tiktok-connection";
@@ -41,9 +41,9 @@ async function Account() {
 export default async function TikTokConnectionPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   await requireOwner();
   const { notice: name } = await searchParams;
-  const notice = name !== undefined && Object.hasOwn(TIKTOK_NOTICES, name) ? TIKTOK_NOTICES[name as keyof typeof TIKTOK_NOTICES] : null;
   const ready = tiktokApp() !== null;
   const connection = await tiktokConnection();
+  const notice = tiktokNotice(name, connection !== null);
 
   return (
     <AdminShell active="marketing">

@@ -90,13 +90,15 @@ goes by the time TikTok sends with each token.) So the newest has to be saved.
 - The newest tokens are in the `tiktok_connection` table, one row, encrypted (AES-256-GCM) with a key made from
   `TIKTOK_CLIENT_SECRET`. A copy of the database alone doesn't give access.
 - The row is locked during a refresh, so two servers can't use the same refresh token at once. If a server
-  stops halfway, the database ends its transaction after 10 seconds.
+  stops halfway, the database ends its transaction after 10 seconds. If the database itself stops answering, each
+  attempt gives up after 40 seconds, so the next one gets a turn.
 - Changing `TIKTOK_CLIENT_SECRET` makes the saved tokens unreadable. Connect again afterwards.
-- It refreshes only when someone opens Marketing. If nobody does for as long as a refresh token lasts, or the answer to
+- It refreshes only when someone opens Marketing or the connection page, or disconnects. If nobody does for as long as a refresh token lasts, or the answer to
   a refresh is lost on the way, the panel says it has expired and the owner has to connect again.
 - To turn it off, press **Disconnect** on the connection page. It deletes the saved tokens, then asks TikTok to end that
   connection. If TikTok doesn't plainly confirm, the page says to remove the app in the TikTok account's settings too.
-  If the database can't delete them, the page says TikTok wasn't disconnected.
+  If the database can't delete them, the page says TikTok wasn't disconnected. Disconnecting when nothing is left says
+  so, and repeats that advice in case an earlier disconnect wasn't confirmed.
 
 ## Limits
 

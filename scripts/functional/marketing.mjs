@@ -172,6 +172,43 @@ export async function runMarketingChecks({ origin, ownerCookie, submit, as, visi
   standIns.settings.tiktokRevoke = "";
   const fourth = await start("Connect TikTok");
   await comeBack(fourth.back, fourth.state);
+
+  // Another server is refreshing: this one has to wait for the row, or both would use the same refresh token.
+  await runOut();
+  await database.query("BEGIN");
+  await database.query("SELECT 1 FROM tiktok_connection FOR UPDATE");
+  const grantsBefore = tokenRequests();
+  const waiting = mia.get("/admin/marketing");
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const grantsWhileLocked = tokenRequests() - grantsBefore;
+  await database.query("ROLLBACK");
+  check("a refresh waits for the one another server is making", (await text(await waiting)).includes("Shop Stand-in") && grantsWhileLocked === 0 && tokenRequests() - grantsBefore === 1, `${grantsWhileLocked} while locked`);
+
+  // A new connection, so nothing is kept and the page has to ask TikTok, which takes its time.
+  const fifth = await start("Connect again");
+  await comeBack(fifth.back, fifth.state);
+  standIns.settings.tiktokDelay = 3000;
+  const askedAt = Date.now();
+  let early = "";
+  let buttonsAfter = null;
+  for await (const chunk of (await as(ownerCookie).get(connection)).body.pipeThrough(new TextDecoderStream())) {
+    early += chunk;
+    if (buttonsAfter === null && /<button[^>]*>Disconnect<\/button>/.test(early)) buttonsAfter = Date.now() - askedAt;
+  }
+  const openedAfter = Date.now() - askedAt;
+  standIns.settings.tiktokDelay = 0;
+  check("the connection page shows its buttons before TikTok answers", buttonsAfter !== null && buttonsAfter < 2000 && openedAfter >= 2900 && early.includes("Shop Stand-in"), `${buttonsAfter} ms of ${openedAfter} ms`);
+
+  // Two presses at once, and TikTok refuses. Whichever page the owner ends on has to say what to do.
+  standIns.settings.tiktokRevoke = "<html>";
+  const pressed = (await Promise.all([disconnect(), disconnect()])).map((location) => location?.split("?notice=")[1]).sort();
+  standIns.settings.tiktokRevoke = "";
+  const advice = await Promise.all(pressed.map((notice) => page(`${connection}?notice=${notice}`)));
+  check("pressing Disconnect twice never hides that TikTok didn't confirm", pressed.join() === "already-disconnected,disconnected-here" && advice.every((html) => html.includes("also remove the app") || html.includes("Also remove the app")), pressed.join());
+
+  const sixth = await start("Connect TikTok");
+  await comeBack(sixth.back, sixth.state);
+  check("a connected page never says it is disconnected", !/disconnected\.|nothing left to disconnect/.test(await page(`${connection}?notice=disconnected`)) && !(await page(`${connection}?notice=already-disconnected`)).includes("nothing left to disconnect"));
   const disconnectForm = formOn(await page(connection), "Disconnect");
   const ended = await disconnect();
   check("disconnecting tells TikTok, forgets the tokens, and the numbers stop showing at once", ended?.endsWith("?notice=disconnected") && standIns.tiktokRequests.at(-1).url === "/tiktok/v2/oauth/revoke/" && (await one("SELECT 1 FROM tiktok_connection")) === undefined && (await text(await mia.get("/admin/marketing"))).includes("TikTok isn&#x27;t connected yet"));

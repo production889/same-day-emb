@@ -55,11 +55,20 @@ async function numbers({ token, scopes }: { token: string; scopes: string[] }): 
   const name = may(TIKTOK_SCOPES.name) ? ["display_name"] : [];
   const account = (fields: string[]) => async () => readUser(await get(token, "GET", "/v2/user/info/", fields));
   const user = await part(may(TIKTOK_SCOPES.totals), account([...name, ...TIKTOK_TOTALS.map((total) => total.name)]));
-  // The name shows the owner which account is connected, so it is read even when the totals aren't allowed.
-  const named = user ?? (await part(name.length > 0, account(name)));
-  const videos = await part(may(TIKTOK_SCOPES.videos), async () =>
+  // The name shows the owner which account is connected, so it is read even when the totals aren't allowed. It is only
+  // a label then: without it the videos still show. A token that stopped working still has to be replaced.
+  const label = async () => {
+    try {
+      return await part(name.length > 0, account(name));
+    } catch (error) {
+      if (error instanceof TikTokError && error.problem !== "expired") return null;
+      throw error;
+    }
+  };
+  const newest = part(may(TIKTOK_SCOPES.videos), async () =>
     readVideos(await get(token, "POST", "/v2/video/list/", ["id", "title", "video_description", "create_time", "share_url", ...TIKTOK_VIDEO_COUNTS.map(({ name }) => name)], { max_count: TIKTOK_VIDEOS })),
   );
+  const [named, videos] = await Promise.all([user ?? label(), newest]);
   return { name: named?.name ?? null, totals: user?.totals ?? null, videos };
 }
 

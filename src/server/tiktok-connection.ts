@@ -108,18 +108,42 @@ interface Row {
 /** One at a time in each server process, so waiting on TikTok never takes more than one of its few database connections. */
 let turn: Promise<unknown> = Promise.resolve();
 
+/** Longer than getting a connection, waiting for the row and waiting for TikTok can take together. */
+const TURN_MS = 40_000;
+
 /**
  * Runs `work` in a transaction on the saved row. The time limits matter because a refresh waits for TikTok with the
  * row locked: the database ends a transaction whose server stopped, before anyone waiting for the row gives up.
  */
 function withRow<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const mine = turn.then(async () => {
+  const mine = turn.then(() => oneTurn(work));
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+/** Gives up after TURN_MS, so a database that never answers can't hold up everyone waiting behind it. */
+async function oneTurn<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  let held: PoolClient | undefined;
+  let lost: Error | undefined;
+  let over = false;
+  // Without a listener, losing the connection while waiting on TikTok would be an uncaught error.
+  const onError = (error: Error) => {
+    lost = error;
+  };
+  const giveBack = () => {
+    const client = held;
+    held = undefined;
+    client?.off("error", onError);
+    client?.release(lost);
+  };
+
+  const transaction = async () => {
     const client = await (await pool()).connect();
-    let lost: Error | undefined;
-    // Without a listener, losing the connection while waiting on TikTok would be an uncaught error.
-    const onError = (error: Error) => {
-      lost = error;
-    };
+    if (over) {
+      client.release();
+      throw new Error("Got a database connection too late");
+    }
+    held = client;
     client.on("error", onError);
     try {
       await client.query("BEGIN");
@@ -134,12 +158,25 @@ function withRow<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
       });
       throw error;
     } finally {
-      client.off("error", onError);
-      client.release(lost);
+      giveBack();
     }
+  };
+
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      over = true;
+      // Closes the connection, which also undoes an unfinished transaction.
+      lost = new Error("The database took too long");
+      giveBack();
+      reject(lost);
+    }, TURN_MS);
   });
-  turn = mine.catch(() => {});
-  return mine;
+  try {
+    return await Promise.race([transaction(), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Asks TikTok for tokens, with either the owner's one-time code or the newest refresh token. */
@@ -184,15 +221,30 @@ export async function connectTikTok(app: TikTokApp, code: string): Promise<void>
  * finishes meanwhile is left alone, and whatever TikTok answers can't keep the tokens here.
  */
 export async function disconnectTikTok(): Promise<TikTokNotice> {
-  let row: Row | undefined;
+  let row = undefined as (Row & { connected_at: Date }) | undefined;
   try {
-    row = await withRow(async (client) => (await client.query<Row>("DELETE FROM tiktok_connection WHERE id = 1 RETURNING tokens, scopes, access_until")).rows[0]);
+    await withRow(async (client) => {
+      row = (await client.query<Row & { connected_at: Date }>("DELETE FROM tiktok_connection WHERE id = 1 RETURNING tokens, scopes, access_until, connected_at")).rows[0];
+    });
   } catch {
-    console.error("TikTok's saved connection could not be removed");
-    return "still-connected";
+    // The database may have done it and only its answer was lost. Then TikTok still has to be told.
+    if (!row || (await isStillSaved(row.connected_at))) {
+      console.error("TikTok's saved connection could not be removed");
+      return "still-connected";
+    }
   }
   if (!row) return "already-disconnected";
   return (await revoke(row)) ? "disconnected" : "disconnected-here";
+}
+
+/** Waits for the unfinished delete to settle either way. True as well when the database can't say. */
+async function isStillSaved(connectedAt: Date): Promise<boolean> {
+  try {
+    const saved = await withRow(async (client) => (await client.query<{ connected_at: Date }>("SELECT connected_at FROM tiktok_connection WHERE id = 1 FOR UPDATE")).rows[0]);
+    return saved?.connected_at.getTime() === connectedAt.getTime();
+  } catch {
+    return true;
+  }
 }
 
 /** True only when TikTok plainly confirmed it. */

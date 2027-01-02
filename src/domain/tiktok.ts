@@ -73,11 +73,25 @@ export const TIKTOK_NOTICES = {
   refused: { good: false, text: "Nothing was connected. TikTok refused the sign-in. Check the app's permissions, return address, key and secret, then start again." },
   failed: { good: false, text: "Nothing was connected, because something went wrong. Start again in a few minutes." },
   disconnected: { good: true, text: "TikTok is disconnected." },
-  "already-disconnected": { good: true, text: "TikTok was already disconnected." },
+  "already-disconnected": { good: false, text: "There was nothing left to disconnect here. If TikTok didn't confirm an earlier disconnect, also remove the app in the TikTok account's settings." },
   "still-connected": { good: false, text: "TikTok wasn't disconnected, because its saved sign-in couldn't be reached. Try again in a minute." },
   "disconnected-here": { good: false, text: "TikTok is disconnected here, but TikTok didn't confirm it. Also remove the app in the TikTok account's settings." },
 } as const;
 export type TikTokNotice = keyof typeof TIKTOK_NOTICES;
+
+/** What the page says, going by what is true now: another tab may have connected or disconnected since. */
+export function tiktokNotice(name: string | undefined, connected: boolean): { good: boolean; text: string } | null {
+  if (name === undefined || !Object.hasOwn(TIKTOK_NOTICES, name)) return null;
+  const notice = name as TikTokNotice;
+  if (connected) {
+    if (notice === "disconnected" || notice === "already-disconnected") return null;
+    if (notice === "disconnected-here") return { good: false, text: "TikTok didn't confirm ending the earlier connection. If that was a different account, also remove the app in its TikTok settings." };
+  } else {
+    if (notice === "connected") return null;
+    if (notice === "still-connected") return TIKTOK_NOTICES["already-disconnected"];
+  }
+  return TIKTOK_NOTICES[notice];
+}
 
 /** What came back from TikTok's sign-in page. Only used after checking that the sign-in was started here. */
 export function readReturn(params: URLSearchParams): { code: string } | { notice: TikTokNotice } {

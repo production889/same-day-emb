@@ -1,6 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import { TIKTOK_PERIOD, TIKTOK_PROBLEMS, errorCode, problemFor, readReturn, readTokens, readUser, readVideos, signInProblemFor } from "./tiktok";
+import { TIKTOK_PERIOD, TIKTOK_PROBLEMS, errorCode, problemFor, readReturn, readTokens, readUser, readVideos, signInProblemFor, tiktokNotice } from "./tiktok";
+
+describe("what the connection page says", () => {
+  it("never calls it disconnected while an account is connected", () => {
+    expect(tiktokNotice("disconnected", true)).toBeNull();
+    expect(tiktokNotice("already-disconnected", true)).toBeNull();
+    // Another tab connected since. That TikTok didn't confirm ending the earlier one still matters.
+    expect(tiktokNotice("disconnected-here", true)).toMatchObject({ good: false, text: expect.stringContaining("didn't confirm ending the earlier connection") });
+  });
+
+  it("never calls it connected when nothing is", () => {
+    expect(tiktokNotice("connected", false)).toBeNull();
+    expect(tiktokNotice("still-connected", false)?.text).toContain("nothing left to disconnect");
+  });
+
+  it("keeps the advice to remove the app when a second disconnect finds nothing", () => {
+    expect(tiktokNotice("already-disconnected", false)).toMatchObject({ good: false, text: expect.stringContaining("also remove the app") });
+  });
+
+  it("says the rest as they are, and nothing for a made-up one", () => {
+    expect(tiktokNotice("connected", true)?.text).toBe("TikTok is connected.");
+    expect(tiktokNotice("disconnected", false)?.text).toBe("TikTok is disconnected.");
+    expect(tiktokNotice("cancelled", true)?.text).toContain("Nothing was connected");
+    for (const name of [undefined, "", "toString", "<b>"]) expect(tiktokNotice(name, false)).toBeNull();
+  });
+});
 
 // Every account, id, token and number here is made up.
 describe("reading the TikTok account", () => {

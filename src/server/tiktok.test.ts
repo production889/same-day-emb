@@ -9,7 +9,7 @@ type Row = { tokens: string; scopes: string[]; access_until: Date; connected_at:
 let row: Row | undefined;
 /** Someone else holds the row for too long. */
 let stuck = false;
-const query = vi.fn(async (sql: string, values: unknown[] = []) => {
+const answerTo = async (sql: string, values: unknown[] = []) => {
   if (sql === "BEGIN") before = row && { ...row };
   if (sql === "ROLLBACK") row = before;
   const saved = { tokens: String(values[0]), scopes: values[1] as string[], access_until: values[2] as Date };
@@ -19,7 +19,8 @@ const query = vi.fn(async (sql: string, values: unknown[] = []) => {
   const found = row;
   if (sql.startsWith("DELETE")) row = undefined;
   return { rows: /^(SELECT|DELETE)/.test(sql) && found ? [found] : [] };
-});
+};
+const query = vi.fn(answerTo);
 let before: Row | undefined;
 const release = vi.fn();
 const listeners = new Set<(error: Error) => void>();
@@ -76,6 +77,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: new Date("2027-01-02T12:00:00Z"), toFake: ["Date"] });
   row = undefined;
   stuck = false;
+  query.mockReset().mockImplementation(answerTo);
   connect.mockReset().mockImplementation(async () => client);
   release.mockReset();
   serial = 0;
@@ -202,6 +204,23 @@ describe("disconnecting", () => {
     expect(request).not.toHaveBeenCalled();
     expect(row).toBeDefined();
   });
+
+  it("still tells TikTok when the tokens were removed and only the database's answer was lost", async () => {
+    query.mockImplementationOnce(answerTo).mockImplementationOnce(answerTo).mockImplementationOnce(answerTo).mockImplementationOnce(answerTo);
+    // BEGIN, two time limits and DELETE work. COMMIT is done, but its answer never comes; then the connection is gone.
+    query.mockRejectedValueOnce(new Error("connection ended")).mockRejectedValueOnce(new Error("connection ended"));
+    expect(await disconnect()).toBe("disconnected");
+    expect(paths()).toEqual(["/v2/oauth/revoke/"]);
+    expect(row).toBeUndefined();
+  });
+
+  it("doesn't tell TikTok when removing them was undone", async () => {
+    query.mockImplementationOnce(answerTo).mockImplementationOnce(answerTo).mockImplementationOnce(answerTo).mockImplementationOnce(answerTo);
+    query.mockRejectedValueOnce(new Error("could not commit"));
+    expect(await disconnect()).toBe("still-connected");
+    expect(request).not.toHaveBeenCalled();
+    expect(row).toBeDefined();
+  });
 });
 
 describe("who and when", () => {
@@ -266,6 +285,28 @@ describe("reading the numbers", () => {
     scope = "user.info.basic,video.list";
     await connectShop();
     expect(await read()).toMatchObject({ ok: true, summary: { name: "Shop Example", totals: null, videos: [{ title: "Made-up hat" }] } });
+  });
+
+  it("still shows the videos, or that approval is needed, when only the name can't be read", async () => {
+    const noName = (problem: () => Response) => tiktok.mockImplementation((url, options) => (url.pathname === "/v2/user/info/" ? problem() : normally(url, options)));
+    for (const problem of [() => refusal("internal_error", 500), () => refusal("rate_limit_exceeded", 429), () => new Response("<html>")]) {
+      noName(problem);
+      scope = "user.info.basic,video.list";
+      await connectShop();
+      expect(await read()).toMatchObject({ ok: true, summary: { name: null, totals: null, videos: [{ title: "Made-up hat" }] } });
+      scope = "user.info.basic";
+      await connectShop();
+      expect(await read()).toEqual({ ok: false, problem: "approval", name: null });
+    }
+  });
+
+  it("gets a new token when the name is what shows the saved one stopped working", async () => {
+    scope = "user.info.basic";
+    await connectShop();
+    request.mockClear();
+    tiktok.mockImplementationOnce(() => refusal("access_token_invalid"));
+    expect(await read()).toEqual({ ok: false, problem: "approval", name: "Shop Example" });
+    expect(grants()).toHaveLength(1);
   });
 
   it("never asks for a field its permissions don't cover", async () => {
@@ -365,6 +406,58 @@ describe("keeping the sign-in", () => {
     expect(grants()).toEqual(["refresh-1"]);
     expect(release.mock.calls[0]).toEqual([lost]);
     expect(listeners.size).toBe(0);
+  });
+
+  it("locks the row before using the refresh token, and limits each wait so the longer ones outlast the shorter", async () => {
+    later();
+    request.mockImplementationOnce(async (url, options) => {
+      const asked = query.mock.calls.map(([sql]) => sql);
+      expect(asked.at(-1)).toMatch(/^SELECT .* FROM tiktok_connection WHERE id = 1 FOR UPDATE$/);
+      const limit = (name: string) => Number(asked.find((sql) => sql.startsWith(`SET LOCAL ${name} = `))?.split(" = ")[1]);
+      const tiktokMs = timeout.mock.calls.at(-1)![0];
+      // A server that stopped mid-refresh is cut off before anyone waiting for the row gives up.
+      expect(limit("idle_in_transaction_session_timeout")).toBeGreaterThan(tiktokMs);
+      expect(limit("lock_timeout")).toBeGreaterThan(limit("idle_in_transaction_session_timeout"));
+      expect(limit("lock_timeout")).toBeLessThan(20_000);
+      return tiktok(new URL(url), options);
+    });
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    expect(await read()).toMatchObject({ ok: true });
+    expect(grants()).toEqual(["refresh-1"]);
+    timeout.mockRestore();
+  });
+
+  it("gives up on a database that never answers, so whoever is waiting behind it gets a turn", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.resetModules();
+    const { disconnectTikTok, tiktokAccess, tiktokApp } = await import("./tiktok-connection");
+    query.mockReturnValueOnce(new Promise(() => {}));
+    const hung = expect(tiktokAccess(tiktokApp()!)).rejects.toThrow("took too long");
+    const waiting = disconnectTikTok();
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await hung;
+    expect(await waiting).toBe("disconnected");
+    // The connection that never answered is closed, not handed back for someone else to use.
+    expect(release.mock.calls[0]![0]).toBeInstanceOf(Error);
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("hands back a connection that arrives after it gave up", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.resetModules();
+    const { tiktokAccess, tiktokApp } = await import("./tiktok-connection");
+    let arrive: (value: typeof client) => void = () => {};
+    connect.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+    const late = expect(tiktokAccess(tiktokApp()!)).rejects.toThrow("took too long");
+    await vi.advanceTimersByTimeAsync(41_000);
+    await late;
+    arrive(client);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(release.mock.calls).toEqual([[]]);
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("asks the owner to connect again when the app's secret has changed", async () => {

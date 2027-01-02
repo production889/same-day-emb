@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0, instagram: "expired", tiktok: "down", tiktokRevoke: "", tiktokRevokeDelay: 0 };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0, instagram: "expired", tiktok: "down", tiktokRevoke: "", tiktokRevokeDelay: 0, tiktokDelay: 0 };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Text conversations the site asked to have read for an invoice. */
@@ -187,7 +187,7 @@ export async function startStandIns() {
         const needs = { username: "user.info.profile", profile_deep_link: "user.info.profile", profile_web_link: "user.info.profile", bio_description: "user.info.profile", is_verified: "user.info.profile", follower_count: "user.info.stats", following_count: "user.info.stats", likes_count: "user.info.stats", video_count: "user.info.stats", display_name: "user.info.basic" };
         const fields = new URL(url, "http://127.0.0.1").searchParams.get("fields")?.split(",") ?? [];
         if (url.startsWith("/tiktok/v2/user/info/?") && fields.some((field) => !tiktokScope.split(",").includes(needs[field]))) return refuse(401, "scope_not_authorized");
-        if (url.startsWith("/tiktok/v2/user/info/?")) return reply(200, { data: { user: { display_name: "Shop Stand-in", follower_count: 2468, likes_count: 13579, video_count: 0 } }, error });
+        if (url.startsWith("/tiktok/v2/user/info/?")) return setTimeout(() => reply(200, { data: { user: { display_name: "Shop Stand-in", follower_count: 2468, likes_count: 13579, video_count: 0 } }, error }), settings.tiktokDelay);
         const video = (id, title, view_count, create_time) => ({ id, title, view_count, like_count: 7, comment_count: 0, create_time, share_url: `https://www.tiktok.com/@shop.stand.in/video/${id}` });
         return reply(200, { data: { videos: [video("7000000000000000002", "Made-up cap video", 86420, 1798000000), video("7000000000000000001", "Made-up jacket video", 75319, 1797000000)], cursor: 0, has_more: false }, error });
       }
