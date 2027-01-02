@@ -187,14 +187,50 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     noMethod.location?.includes("error=pay-method") && noConfirm.location?.includes("error=pay-confirm") && badAmount.location?.includes("error=pay-amount") && tooMuch.location?.includes("error=pay-too-much") && (await statusOf(walkInId)) === "open" && standIns.counts.outOfBandPays === 0 && standIns.counts.partPayments === 0,
   );
   // A deposit is a part payment in Stripe: reported as a payment record and attached to the invoice.
+  // Stripe attaches it only when the record names the invoice's own customer (the live account refused a
+  // record with none). The stand-in refuses a mismatch in the same words.
+  const walkInStripeCustomer = standIns.invoices.get(walkInStripeId)?.params.get("customer");
+  const strayRecord = await fetch(`${standIns.origin}/v1/payment_records/report_payment`, {
+    method: "POST",
+    body: new URLSearchParams({ "amount_requested[value]": "100", "amount_requested[currency]": "usd", initiated_at: "1", outcome: "guaranteed", "payment_method_details[type]": "custom" }),
+  }).then((response) => response.json());
+  const strayAttach = await fetch(`${standIns.origin}/v1/invoices/${walkInStripeId}/attach_payment`, { method: "POST", body: new URLSearchParams({ payment_record: strayRecord.id }) });
+  check(
+    "the Stripe stand-in refuses a payment record with no customer, as live Stripe did",
+    strayAttach.status === 400 && (await strayAttach.text()).includes("The customer field on the invoice must match the customer field on the payment."),
+  );
+  standIns.paymentRecords.delete(strayRecord.id);
+  // The site's customer row may point at another Stripe customer by now (edited or relinked); the deposit
+  // must still go to the customer on the Stripe invoice.
+  const walkInCustomerId = (await one("SELECT customer_id FROM invoices WHERE id = $1", [walkInId])).customer_id;
+  await database.query("UPDATE customers SET stripe_customer_id = 'cus_test_relinked' WHERE id = $1", [walkInCustomerId]);
+  check("the walk-in invoice has a customer row, so relinking it means something", walkInCustomerId !== null);
   standIns.settings.stripeRefusesPartPayments = true;
-  const refused = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", confirm: "yes" });
+  const refused = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", note: "conf 881", confirm: "yes" });
   standIns.settings.stripeRefusesPartPayments = false;
   check(
     "when Stripe won't take a deposit, nothing is recorded and the page says so",
     refused.location?.includes("error=pay-stripe-failed") && (await statusOf(walkInId)) === "open" && (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [walkInId])).n === 0,
   );
-  const deposit = await submit(walkInPath, "Record payment", { method: "Zelle", amount: "50", note: "conf 881", confirm: "yes" });
+  check(
+    "the refused try left one payment record, for the invoice's customer, and one unfinished payment on the invoice",
+    standIns.paymentRecords.size === 1 &&
+      [...standIns.paymentRecords.values()][0]?.customer === walkInStripeCustomer &&
+      (await one("SELECT count(*)::int AS n FROM invoice_payment_operations WHERE invoice_id = $1 AND state = 'pending' AND stripe_payment_record IS NOT NULL", [walkInId])).n === 1,
+  );
+  const unfinishedPage = (await page(walkInPath)).replace(/<!-- -->/g, "");
+  check(
+    "after a reload the unfinished payment is shown with Finish recording, and no new payment can be started",
+    unfinishedPage.includes("Not finished: $50.00 Zelle") && unfinishedPage.includes("Finish recording") && !unfinishedPage.includes("Record a payment"),
+  );
+  const sneaky = formOn(unfinishedPage, "Finish recording");
+  sneaky.set("paymentKey", randomUUID());
+  const newWhilePending = await post(walkInPath, sneaky);
+  check(
+    "a new payment sent anyway (an old tab) is refused while one is unfinished",
+    newWhilePending.headers.get("location")?.includes("error=pay-pending") && standIns.paymentRecords.size === 1 && (await one("SELECT count(*)::int AS n FROM invoice_payment_operations WHERE invoice_id = $1", [walkInId])).n === 1,
+  );
+  const deposit = await submit(walkInPath, "Finish recording");
   const afterDeposit = await one("SELECT status, amount_paid_cents, public_token FROM invoices WHERE id = $1", [walkInId]);
   const depositRecord = [...standIns.paymentRecords.values()].find((record) => record.attached);
   check(
@@ -202,6 +238,14 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
     deposit.location?.includes("notice=deposit-recorded") && afterDeposit.status === "open" && afterDeposit.amount_paid_cents === 5000 && depositRecord?.amount === 5000 && depositRecord?.version === "2026-09-30.endive" && depositRecord?.method === "Zelle: conf 881",
     JSON.stringify(afterDeposit),
   );
+  check(
+    "finishing used the record from the refused try: no second record in Stripe",
+    standIns.paymentRecords.size === 1 &&
+      depositRecord?.customer === walkInStripeCustomer &&
+      (await one("SELECT state FROM invoice_payment_operations WHERE invoice_id = $1", [walkInId])).state === "done" &&
+      (await one("SELECT stripe_payment_record FROM invoice_payments WHERE invoice_id = $1", [walkInId])).stripe_payment_record === [...standIns.paymentRecords.keys()][0],
+  );
+  await database.query("UPDATE customers SET stripe_customer_id = $2 WHERE id = $1", [walkInCustomerId, walkInStripeCustomer]);
   const partPage = (await page(walkInPath)).replace(/<!-- -->/g, "");
   check("the page shows what was paid and what is left, and the deposit", partPage.includes("Paid $50.00") && partPage.includes("$70.00 left") && partPage.includes("conf 881") && partPage.includes('value="70.00"') && partPage.includes("Part paid"));
   check("the customer's link asks for what is left", afterDeposit.public_token === null || (await (await fetch(`${origin}/i/${afterDeposit.public_token}`)).text()).replace(/<!-- -->/g, "").includes("Pay $70.00"));
@@ -220,6 +264,174 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
   await post(walkInPath, recorded.fields);
   await webhook(standIns.signedEvent({ id: "evt_test_walkin", type: "invoice.paid", data: { object: { id: walkInStripeId } } }));
   check("a second click or Stripe's own paid notice records nothing twice", standIns.counts.outOfBandPays === 1 && (await one("SELECT paid_note FROM invoices WHERE id = $1", [walkInId])).paid_note === "Zelle: conf 881 $50.00; Cash: receipt 12 $70.00");
+
+  // --- Deposits: one payment is one Stripe record, whatever goes wrong on the way ------------------
+  // A synthetic invoice ($100: 4 test hats at $25). Each payment form carries its own key, made when the
+  // page is shown; everything below is counted against the Stripe stand-in.
+  const lostCreated = await submit("/admin/invoices", "Create invoice");
+  const lostId = invoiceIdFrom(lostCreated.location);
+  const lostPath = `/admin/invoices/${lostId}`;
+  await submit(lostPath, "Save draft", { customerName: "Synthetic Deposit Test", desc_0: "test hats", style_0: "Richardson 112", qty_0: "4", price_0: "25", fulfillment: "pickup", paymentTerms: "deposit", chargeTax: null });
+  await submit(lostPath, "Finalize and get payment link");
+  const lostStripeId = (await one("SELECT stripe_invoice_id FROM invoices WHERE id = $1", [lostId])).stripe_invoice_id;
+  const lostCustomer = standIns.invoices.get(lostStripeId)?.params.get("customer");
+  const rowsOnTest = async () => (await one("SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1", [lostId])).n;
+  const paidOnTest = async () => (await one("SELECT amount_paid_cents FROM invoices WHERE id = $1", [lostId])).amount_paid_cents ?? 0;
+  const tally = () => ({ records: standIns.paymentRecords.size, reports: standIns.counts.reportedPayments, attaches: standIns.counts.partPayments, pays: standIns.counts.outOfBandPays });
+  const since = (before) => {
+    const now = tally();
+    return { records: now.records - before.records, reports: now.reports - before.reports, attaches: now.attaches - before.attaches, pays: now.pays - before.pays };
+  };
+  /** The fields of a freshly shown payment form, as a browser would send them. */
+  const freshForm = async (extra) => {
+    const fields = formOn(await page(lostPath), "Record payment");
+    for (const [name, value] of Object.entries({ confirm: "yes", ...extra })) fields.set(name, value);
+    return fields;
+  };
+  const sameAs = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  // Two separate $10 cash deposits, same amount and method: two payments, two Stripe records.
+  let before = tally();
+  const firstTen = await post(lostPath, await freshForm({ method: "Cash", amount: "10" }));
+  const secondTen = await post(lostPath, await freshForm({ method: "Cash", amount: "10" }));
+  check(
+    "two separate deposits of the same amount and method stay two payments",
+    firstTen.headers.get("location")?.includes("notice=deposit-recorded") && secondTen.headers.get("location")?.includes("notice=deposit-recorded") && (await rowsOnTest()) === 2 && (await paidOnTest()) === 2000 && sameAs(since(before), { records: 2, reports: 2, attaches: 2, pays: 0 }),
+    JSON.stringify(since(before)),
+  );
+  check("each deposit's record names the invoice's Stripe customer", [...standIns.paymentRecords.values()].slice(-2).every((record) => record.customer === lostCustomer));
+
+  // A double submit: the same form sent twice.
+  before = tally();
+  const doubleForm = await freshForm({ method: "Zelle", amount: "5" });
+  await post(lostPath, doubleForm);
+  const doubleAgain = await post(lostPath, doubleForm);
+  check(
+    "a double submit records one payment and one Stripe record",
+    doubleAgain.headers.get("location")?.includes("notice=deposit-recorded") && (await rowsOnTest()) === 3 && (await paidOnTest()) === 2500 && sameAs(since(before), { records: 1, reports: 1, attaches: 1, pays: 0 }),
+    JSON.stringify(since(before)),
+  );
+
+  // The same form sent twice at the same moment (two tabs, or a click and a keypress).
+  before = tally();
+  const raceForm = await freshForm({ method: "Check", amount: "5" });
+  const [raceA, raceB] = await Promise.all([post(lostPath, raceForm), post(lostPath, raceForm)]);
+  check(
+    "two requests at once for one payment settle as one payment and one Stripe record",
+    [raceA, raceB].every((response) => response.headers.get("location")?.includes("notice=deposit-recorded")) && (await rowsOnTest()) === 4 && (await paidOnTest()) === 3000 && sameAs(since(before), { records: 1, reports: 1, attaches: 1, pays: 0 }),
+    JSON.stringify({ a: raceA.headers.get("location"), b: raceB.headers.get("location"), ...since(before) }),
+  );
+
+  // The attach works but its answer is lost: Stripe is asked, and the payment is recorded once.
+  before = tally();
+  standIns.settings.stripeLosesAttachAnswer = true;
+  const lostAttach = await post(lostPath, await freshForm({ method: "Cash", amount: "10" }));
+  check(
+    "a lost answer to an attach that worked is recorded once",
+    lostAttach.headers.get("location")?.includes("notice=deposit-recorded") && (await rowsOnTest()) === 5 && (await paidOnTest()) === 4000 && sameAs(since(before), { records: 1, reports: 1, attaches: 1, pays: 0 }),
+    JSON.stringify(since(before)),
+  );
+
+  // Lost answer, and Stripe can't be read for a moment: the outcome is unknown, so it stays unfinished.
+  before = tally();
+  standIns.settings.stripeLosesAttachAnswer = true;
+  standIns.settings.stripeReadsFailAfterLostAnswer = 1;
+  const unsure = await post(lostPath, await freshForm({ method: "Tap to pay", amount: "10" }));
+  standIns.settings.stripeReadsFailAfterLostAnswer = 0;
+  standIns.settings.stripeFailingReads = 0;
+  check(
+    "when the outcome is unknown, nothing is counted and the payment stays unfinished",
+    unsure.headers.get("location")?.includes("error=pay-stripe-failed") && (await rowsOnTest()) === 5 && (await one("SELECT count(*)::int AS n FROM invoice_payment_operations WHERE invoice_id = $1 AND state = 'pending'", [lostId])).n === 1,
+    unsure.headers.get("location"),
+  );
+  // The browser is reloaded: the page shows the same payment to finish, not a new form.
+  const reloaded = (await page(lostPath)).replace(/<!-- -->/g, "");
+  const pendingKey = (await one("SELECT key::text FROM invoice_payment_operations WHERE invoice_id = $1 AND state = 'pending'", [lostId])).key;
+  check(
+    "after a reload the page offers to finish that same payment (same key) and hides the new-payment form",
+    reloaded.includes("Not finished: $10.00 Tap to pay") && reloaded.includes(`value="${pendingKey}"`) && !reloaded.includes("Record a payment"),
+  );
+  const finishUnsure = await submit(lostPath, "Finish recording");
+  check(
+    "finishing it finds the attach that worked: recorded once, nothing new sent to Stripe",
+    finishUnsure.location?.includes("notice=deposit-recorded") && (await rowsOnTest()) === 6 && (await paidOnTest()) === 5000 && sameAs(since(before), { records: 1, reports: 1, attaches: 1, pays: 0 }),
+    JSON.stringify(since(before)),
+  );
+  await post(lostPath, finishUnsure.fields);
+  check("sending Finish again after it finished changes nothing", (await rowsOnTest()) === 6 && sameAs(since(before), { records: 1, reports: 1, attaches: 1, pays: 0 }));
+
+  // The report reaches Stripe but its answer is lost, and Stripe's 24-hour idempotency memory has run out
+  // before staff retry: the site finds the record by its payment key instead of reporting it again.
+  before = tally();
+  standIns.settings.stripeLosesReportAnswer = true;
+  const lostReport = await post(lostPath, await freshForm({ method: "Cash", amount: "10" }));
+  standIns.forgetIdempotencyKeys();
+  const reportRetry = await submit(lostPath, "Finish recording");
+  check(
+    "a lost answer to a report is found again after a reload: one Stripe record, attached once",
+    lostReport.headers.get("location")?.includes("error=pay-stripe-failed") &&
+      reportRetry.location?.includes("notice=deposit-recorded") &&
+      (await rowsOnTest()) === 7 &&
+      (await paidOnTest()) === 6000 &&
+      sameAs(since(before), { records: 1, reports: 1, attaches: 1, pays: 0 }),
+    JSON.stringify({ first: lostReport.headers.get("location"), retry: reportRetry.location, ...since(before) }),
+  );
+
+  // Stripe refuses: staff set the payment aside. Its record stays in Stripe, unattached.
+  before = tally();
+  standIns.settings.stripeRefusesPartPayments = true;
+  await post(lostPath, await freshForm({ method: "Zelle", amount: "10" }));
+  standIns.settings.stripeRefusesPartPayments = false;
+  const asideNoTick = await submit(lostPath, "Set it aside", { confirm: null });
+  const aside = await submit(lostPath, "Set it aside", { confirm: "yes" });
+  const asideRow = await one("SELECT state, stripe_payment_record FROM invoice_payment_operations WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 1", [lostId]);
+  check(
+    "setting aside needs the tick; then the payment is set aside, nothing is counted, and its Stripe record is kept on the row",
+    asideNoTick.location?.includes("error=set-aside-confirm") &&
+      aside.location?.includes("notice=payment-set-aside") &&
+      asideRow.state === "set_aside" &&
+      standIns.paymentRecords.get(asideRow.stripe_payment_record)?.attached === false &&
+      (await rowsOnTest()) === 7 &&
+      (await paidOnTest()) === 6000 &&
+      (await page(lostPath)).includes("Record a payment"),
+    JSON.stringify({ aside: aside.location, asideRow }),
+  );
+
+  // Set aside when Stripe has it after all: it is finished instead.
+  standIns.settings.stripeLosesAttachAnswer = true;
+  standIns.settings.stripeReadsFailAfterLostAnswer = 1;
+  await post(lostPath, await freshForm({ method: "Cash", amount: "10" }));
+  standIns.settings.stripeReadsFailAfterLostAnswer = 0;
+  standIns.settings.stripeFailingReads = 0;
+  const asideButThere = await submit(lostPath, "Set it aside", { confirm: "yes" });
+  check(
+    "setting aside a payment Stripe does have finishes it instead",
+    asideButThere.location?.includes("notice=deposit-recorded") && (await rowsOnTest()) === 8 && (await paidOnTest()) === 7000,
+    asideButThere.location,
+  );
+
+  // The last $30, marked paid outside Stripe; the answer is lost and Stripe can't be read at once.
+  before = tally();
+  standIns.settings.stripeLosesPayAnswer = true;
+  standIns.settings.stripeReadsFailAfterLostAnswer = 1;
+  const lastPay = await post(lostPath, await freshForm({ method: "Cash", amount: "30" }));
+  standIns.settings.stripeReadsFailAfterLostAnswer = 0;
+  standIns.settings.stripeFailingReads = 0;
+  const lastFinish = await submit(lostPath, "Finish recording");
+  check(
+    "a full payment whose answer was lost is finished once after a reload, and the invoice turns Paid",
+    lastPay.headers.get("location")?.includes("error=pay-stripe-failed") &&
+      lastFinish.location?.includes("notice=payment-recorded") &&
+      (await statusOf(lostId)) === "paid" &&
+      (await rowsOnTest()) === 9 &&
+      sameAs(since(before), { records: 0, reports: 0, attaches: 0, pays: 1 }),
+    JSON.stringify({ first: lastPay.headers.get("location"), finish: lastFinish.location, ...since(before) }),
+  );
+  check(
+    "no payment on the synthetic invoice is left unfinished, and every recorded deposit is in Stripe once",
+    (await one("SELECT count(*)::int AS n FROM invoice_payment_operations WHERE invoice_id = $1 AND state = 'pending'", [lostId])).n === 0 &&
+      (await one("SELECT count(DISTINCT stripe_payment_record)::int AS n FROM invoice_payments WHERE invoice_id = $1 AND stripe_payment_record IS NOT NULL", [lostId])).n === 8,
+  );
 
   // --- Order slip for the bag -----------------------------------------------------------------
   const slipPath = `${walkInPath}/slip`;
@@ -628,8 +840,9 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
       injected.decoration === null,
     JSON.stringify(injected),
   );
-  // Four from the invoices above, and three from the revision checks: two finalized originals and one revision.
-  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 7);
+  // Four from the invoices above, the synthetic deposit invoice, and three from the revision checks: two
+  // finalized originals and one revision.
+  check("no price was ever sent to Stripe that staff did not enter", [...standIns.invoices.values()].length === 8);
   const emailSpend = await one("SELECT count(*)::int AS n FROM api_usage WHERE kind = 'email'");
   check("the cost of reading emails is recorded for the spend page", emailSpend.n >= 5);
 

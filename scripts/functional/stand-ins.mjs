@@ -15,7 +15,7 @@ export async function startStandIns() {
   const emails = [];
   /** How many customer messages the stand-in assistant waits for before calling the order complete. */
   let invoiceSerial = 0;
-  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false };
+  const settings = { turnsBeforeComplete: 1, followUpWithPrice: false, smsReplyWithPrice: false, brief: {}, pictureKind: "logo", textOrder: null, chatReply: null, mockupFails: false, mockupDelay: 0, ssDown: false, stripeExtraOnDraft: 0, stripeExtraIgnoresParams: false, stripeRefusesPartPayments: false, stripeLosesAttachAnswer: false, stripeLosesReportAnswer: false, stripeLosesPayAnswer: false, stripeReadsFailAfterLostAnswer: 0, stripeFailingReads: 0 };
   /** The system prompts of text-message chat turns, so tests can check the rules sent to the model. */
   const smsPrompts = [];
   /** Text conversations the site asked to have read for an invoice. */
@@ -41,7 +41,7 @@ export async function startStandIns() {
   const customers = new Map();
   /** Responses by Idempotency-Key, as Stripe keeps them: the same key gives the same answer and makes nothing new. */
   const idempotent = new Map();
-  const counts = { invoiceSends: 0, replays: 0, outOfBandPays: 0, partPayments: 0 };
+  const counts = { invoiceSends: 0, replays: 0, outOfBandPays: 0, partPayments: 0, invoicePaymentLookups: 0, reportedPayments: 0 };
   // Stripe payment records reported by the site: amount and the API version it asked for.
   const paymentRecords = new Map();
   const invoiceJson = (id) => {
@@ -55,6 +55,7 @@ export async function startStandIns() {
       // which is all Stripe reports even once the rest is marked paid outside Stripe.
       amount_paid: invoice.status === "paid" && !invoice.paidOutOfBand ? invoice.lines.reduce((sum, line) => sum + line.amount, 0) : (invoice.recordedCents ?? 0),
       paid_out_of_band: Boolean(invoice.paidOutOfBand),
+      customer: invoice.params.get("customer"),
       hosted_invoice_url: invoice.status === "draft" ? null : `https://invoice.stand-in.test/${id}`,
       invoice_pdf: invoice.status === "draft" ? null : `https://pay.stand-in.test/${id}/pdf`,
       number: invoice.status === "draft" ? null : `TEST-${id.split("_").at(-1).padStart(4, "0")}`,
@@ -131,6 +132,13 @@ export async function startStandIns() {
     request.on("end", () => {
       response.setHeader("content-type", "application/json");
       const url = request.url ?? "";
+      // Stands in for Stripe being unreachable for a moment: the next few invoice reads fail.
+      if (request.method === "GET" && url.startsWith("/v1/invoice") && settings.stripeFailingReads > 0) {
+        settings.stripeFailingReads -= 1;
+        response.statusCode = 503;
+        response.end(JSON.stringify({ error: { type: "api_error" } }));
+        return;
+      }
       if (url.endsWith("/chat/completions")) {
         const schemaName = JSON.parse(body).response_format?.json_schema?.name;
         if (schemaName === "email_order") {
@@ -271,10 +279,35 @@ export async function startStandIns() {
           return;
         }
         const id = `pr_test_${paymentRecords.size + 1}`;
-        paymentRecords.set(id, { amount, attached: false, version: request.headers["stripe-version"] ?? null, method: params.get("payment_method_details[custom][display_name]") });
+        paymentRecords.set(id, {
+          amount,
+          attached: false,
+          customer: params.get("customer_details[customer]"),
+          created: Math.floor(Date.now() / 1000),
+          paymentKey: params.get("metadata[sde_payment]"),
+          version: request.headers["stripe-version"] ?? null,
+          method: params.get("payment_method_details[custom][display_name]"),
+        });
+        counts.reportedPayments += 1;
         const answer = JSON.stringify({ id, object: "payment_record" });
         if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        // Stands in for the answer being lost on the way back: the record exists all the same.
+        if (settings.stripeLosesReportAnswer) {
+          settings.stripeLosesReportAnswer = false;
+          response.statusCode = 502;
+          response.end(JSON.stringify({ error: { type: "api_error" } }));
+          return;
+        }
         response.end(answer);
+      } else if (request.method === "GET" && /\/v1\/payment_records\?/.test(url)) {
+        const query = new URL(url, "http://stand-in").searchParams;
+        const after = Number(query.get("created_after") ?? 0);
+        // Newest first, as Stripe lists; one page of up to `limit`.
+        const all = [...paymentRecords.entries()].filter(([, record]) => record.created > after).reverse();
+        const from = query.get("starting_after") ? all.findIndex(([recordId]) => recordId === query.get("starting_after")) + 1 : 0;
+        const limit = Number(query.get("limit") ?? 10);
+        const slice = all.slice(from, from + limit);
+        response.end(JSON.stringify({ object: "list", has_more: from + limit < all.length, data: slice.map(([recordId, record]) => ({ id: recordId, object: "payment_record", created: record.created, metadata: record.paymentKey ? { sde_payment: record.paymentKey } : {} })) }));
       } else if (request.method === "POST" && /\/v1\/invoices\/in_test_\d+\/attach_payment$/.test(url)) {
         const id = url.match(/(in_test_\d+)/)[1];
         const invoice = invoices.get(id);
@@ -285,6 +318,12 @@ export async function startStandIns() {
           response.end(JSON.stringify({ error: { code: "invoice_payment_invalid" } }));
           return;
         }
+        // As the live account answered on 2027-01-01: no code and no field, only a message.
+        if (record.customer !== invoice.params.get("customer")) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ error: { type: "invalid_request_error", message: "The customer field on the invoice must match the customer field on the payment." } }));
+          return;
+        }
         if (settings.stripeRefusesPartPayments) {
           response.statusCode = 400;
           response.end(JSON.stringify({ error: { code: "feature_not_enabled" } }));
@@ -293,10 +332,26 @@ export async function startStandIns() {
         record.attached = true;
         invoice.recordedCents = (invoice.recordedCents ?? 0) + record.amount;
         counts.partPayments += 1;
+        record.invoice = id;
         if (invoice.recordedCents === total) invoice.status = "paid";
         const answer = JSON.stringify(invoiceJson(id));
         if (request.headers["idempotency-key"]) idempotent.set(request.headers["idempotency-key"], answer);
+        // Stands in for the answer being lost on the way back (a timeout): the payment is attached all the same.
+        if (settings.stripeLosesAttachAnswer) {
+          settings.stripeLosesAttachAnswer = false;
+          settings.stripeFailingReads = settings.stripeReadsFailAfterLostAnswer;
+          response.statusCode = 502;
+          response.end(JSON.stringify({ error: { type: "api_error" } }));
+          return;
+        }
         response.end(answer);
+      } else if (request.method === "GET" && /\/v1\/invoice_payments\?/.test(url)) {
+        const query = new URL(url, "http://stand-in").searchParams;
+        counts.invoicePaymentLookups += 1;
+        const data = [...paymentRecords.entries()]
+          .filter(([recordId, record]) => record.attached && record.invoice === query.get("invoice") && (!query.get("payment[payment_record]") || recordId === query.get("payment[payment_record]")))
+          .map(([recordId, record]) => ({ object: "invoice_payment", invoice: record.invoice, status: "paid", amount_paid: record.amount, payment: { type: "payment_record", payment_record: recordId } }));
+        response.end(JSON.stringify({ object: "list", data, has_more: false }));
       } else if (/\/v1\/invoices\/in_test_\d+(\/(finalize|send|void|pay))?$/.test(url)) {
         const [, id, action] = url.match(/\/v1\/invoices\/(in_test_\d+)(?:\/(\w+))?$/);
         const invoice = invoices.get(id);
@@ -325,6 +380,13 @@ export async function startStandIns() {
           invoice.status = "paid";
           invoice.paidOutOfBand = true;
           counts.outOfBandPays += 1;
+          if (settings.stripeLosesPayAnswer) {
+            settings.stripeLosesPayAnswer = false;
+            settings.stripeFailingReads = settings.stripeReadsFailAfterLostAnswer;
+            response.statusCode = 502;
+            response.end(JSON.stringify({ error: { type: "api_error" } }));
+            return;
+          }
         }
         response.end(JSON.stringify(invoiceJson(id)));
       } else if (request.method === "POST" && /^\/2010-04-01\/Accounts\/AC\w+\/Messages\.json$/.test(url)) {
@@ -457,6 +519,8 @@ export async function startStandIns() {
     customers,
     counts,
     paymentRecords,
+    /** Stands in for Stripe's 24-hour idempotency keys running out. */
+    forgetIdempotencyKeys: () => idempotent.clear(),
     mailbox,
     /** Puts an email in the stand-in mailbox, as if a customer had just sent it. */
     deliver: (message) => {
