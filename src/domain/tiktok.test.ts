@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { TIKTOK_PERIOD, TIKTOK_PROBLEMS, errorCode, problemFor, readTokens, readUser, readVideos, signInProblemFor } from "./tiktok";
+import { TIKTOK_PERIOD, TIKTOK_PROBLEMS, errorCode, problemFor, readReturn, readTokens, readUser, readVideos, signInProblemFor } from "./tiktok";
 
 // Every account, id, token and number here is made up.
 describe("reading the TikTok account", () => {
@@ -73,6 +73,15 @@ describe("TikTok's sign-in and errors", () => {
   });
 });
 
+describe("coming back from TikTok", () => {
+  const back = (query: string) => readReturn(new URLSearchParams(query));
+  it("takes the code as TikTok meant it, decoded", () => expect(back("code=abc*1%21a&scopes=x")).toEqual({ code: "abc*1!a" }));
+  it("tells saying no from being refused", () => {
+    expect(back("error=access_denied&error_description=x&code=abc")).toEqual({ notice: "cancelled" });
+    for (const query of ["error=invalid_scope", "error=", "", "code=", `code=${"a".repeat(2001)}`]) expect(back(query)).toEqual({ notice: "refused" });
+  });
+});
+
 describe("what the page says", () => {
   it("never claims the totals cover a period", () => {
     expect(TIKTOK_PERIOD).toContain("not figures for a period");
@@ -80,7 +89,7 @@ describe("what the page says", () => {
   });
 
   it("says approval is needed both before connecting and when a permission is missing", () => {
-    expect(TIKTOK_PROBLEMS["not-connected"]).toContain("has to approve");
+    expect(TIKTOK_PROBLEMS["not-connected"]).toContain("has to approve the shop's app first");
     expect(TIKTOK_PROBLEMS.approval).toContain("needs to approve");
   });
 });

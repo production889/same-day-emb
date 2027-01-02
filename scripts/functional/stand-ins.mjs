@@ -131,6 +131,7 @@ export async function startStandIns() {
   // TikTok: every request the site made, and how many times it has signed in. Each time replaces both tokens.
   const tiktokRequests = [];
   let tiktokSerial = 0;
+  let tiktokCode = 0;
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
@@ -152,13 +153,29 @@ export async function startStandIns() {
           response.end(JSON.stringify(answer));
         };
         const refuse = (status, code) => reply(status, { data: {}, error: { code, message: "tiktok stand-in detail that must not be shown", log_id: "0" } });
+        // TikTok's own sign-in page. It agrees at once and sends the browser back with a one-time code.
+        if (url.startsWith("/tiktok/v2/auth/authorize/?")) {
+          const asked = new URL(url, "http://127.0.0.1").searchParams;
+          tiktokCode += 1;
+          response.statusCode = 302;
+          response.setHeader("Location", `${asked.get("redirect_uri")}?${new URLSearchParams({ code: `functional-test-tiktok-code*${tiktokCode}!`, scopes: asked.get("scope"), state: asked.get("state") })}`);
+          return response.end();
+        }
         if (settings.tiktok === "down") return refuse(503, "internal_error");
         if (url === "/tiktok/v2/oauth/token/") {
-          // The refresh token before this one no longer works.
-          if (settings.tiktok === "expired" || new URLSearchParams(body).get("refresh_token") !== `functional-test-tiktok-refresh-${tiktokSerial}`) return reply(400, { error: "invalid_grant", error_description: "tiktok stand-in detail that must not be shown" });
+          const sent = new URLSearchParams(body);
+          // A code works once, and the refresh token before the newest no longer works.
+          const good = sent.get("grant_type") === "authorization_code" ? sent.get("code") === `functional-test-tiktok-code*${tiktokCode}!` && sent.get("redirect_uri")?.endsWith("/admin/marketing/tiktok/return") : sent.get("refresh_token") === `functional-test-tiktok-refresh-${tiktokSerial}`;
+          if (settings.tiktok === "expired" || !good) return reply(400, { error: "invalid_grant", error_description: "tiktok stand-in detail that must not be shown" });
+          if (sent.has("code")) tiktokCode += 1;
           tiktokSerial += 1;
           const scope = { approval: "user.info.basic", "no-videos": "user.info.basic,user.info.stats" }[settings.tiktok] ?? "user.info.basic,user.info.stats,video.list";
           return reply(200, { access_token: `functional-test-tiktok-access-${tiktokSerial}`, refresh_token: `functional-test-tiktok-refresh-${tiktokSerial}`, expires_in: 7200, scope, token_type: "Bearer" });
+        }
+        if (url === "/tiktok/v2/oauth/revoke/") {
+          if (new URLSearchParams(body).get("token") !== `functional-test-tiktok-access-${tiktokSerial}`) return reply(400, { error: "invalid_request" });
+          tiktokSerial += 1;
+          return response.end();
         }
         if (settings.tiktok === "expired" || request.headers.authorization !== `Bearer functional-test-tiktok-access-${tiktokSerial}`) return refuse(401, "access_token_invalid");
         const error = { code: "ok", message: "", log_id: "0" };

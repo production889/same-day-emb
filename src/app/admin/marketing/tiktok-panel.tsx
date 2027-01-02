@@ -1,4 +1,7 @@
+import Link from "next/link";
+
 import { TIKTOK_PERIOD, TIKTOK_PROBLEMS, TIKTOK_TOTALS, TIKTOK_VIDEO_COUNTS, type TikTokVideo } from "@/domain/tiktok";
+import { currentUser } from "@/server/auth";
 import { readTikTok } from "@/server/tiktok";
 
 import { shortDay } from "../production-ui";
@@ -36,6 +39,11 @@ export async function TikTokPanel() {
     return (
       <Frame>
         <p className={`mt-2 text-sm ${result.problem === "not-connected" ? "text-slate" : "text-notice"}`}>{TIKTOK_PROBLEMS[result.problem]}</p>
+        {(await currentUser())?.role === "owner" ? (
+          <Link href="/admin/marketing/tiktok" className="mt-2 inline-block text-sm font-semibold hover:underline">
+            {result.problem === "not-connected" ? "Connect TikTok" : "TikTok connection"}
+          </Link>
+        ) : null}
       </Frame>
     );
   }

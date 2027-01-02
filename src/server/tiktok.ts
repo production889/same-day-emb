@@ -3,13 +3,13 @@ import "server-only";
 import { TIKTOK_SCOPES, TIKTOK_TOTALS, TIKTOK_VIDEOS, TIKTOK_VIDEO_COUNTS, errorCode, problemFor, readUser, readVideos, type TikTokProblem, type TikTokSummary } from "@/domain/tiktok";
 
 import { requireMarketing } from "./auth";
-import { TikTokError, ask, tiktokAccess, type TikTokApp } from "./tiktok-connection";
+import { TikTokError, ask, tiktokAccess, tiktokApp, tiktokConnection, type TikTokApp } from "./tiktok-connection";
 
 /**
  * Reads the shop's own TikTok account totals and newest public videos (TikTok's Display API). Read only: nothing
  * here posts, replies or changes anything on TikTok. Setup and limits: docs/TIKTOK.md.
  *
- * Needs TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET and TIKTOK_REFRESH_TOKEN.
+ * Needs TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET, and the owner to connect the account at /admin/marketing/tiktok.
  */
 
 const KEEP_MS = 10 * 60_000;
@@ -17,16 +17,9 @@ const KEEP_MS = 10 * 60_000;
 export type TikTokResult = { ok: true; summary: TikTokSummary } | { ok: false; problem: TikTokProblem };
 
 /** The last answer, kept in this server's memory only. The numbers are never written to the database. */
-let kept: { app: string; until: number; result: TikTokResult } | null = null;
+let kept: { id: string; until: number; result: TikTokResult } | null = null;
 /** People opening the page at the same moment share one read, so it holds one database connection at most. */
-let reading: { app: string; result: Promise<TikTokResult> } | null = null;
-
-function configured(): TikTokApp | null {
-  const key = process.env.TIKTOK_CLIENT_KEY?.trim();
-  const secret = process.env.TIKTOK_CLIENT_SECRET?.trim();
-  const firstRefreshToken = process.env.TIKTOK_REFRESH_TOKEN?.trim();
-  return key && secret && firstRefreshToken ? { key, secret, firstRefreshToken } : null;
-}
+let reading: { id: string; result: Promise<TikTokResult> } | null = null;
 
 async function get(token: string, method: "GET" | "POST", path: string, fields: string[], body?: object): Promise<unknown> {
   const answer = await ask(`${path}?${new URLSearchParams({ fields: fields.join(",") })}`, {
@@ -87,16 +80,23 @@ async function load(app: TikTokApp): Promise<TikTokResult> {
 /** The account's numbers, or why there are none. Never throws for a problem on TikTok's side. */
 export async function readTikTok(): Promise<TikTokResult> {
   await requireMarketing();
-  const app = configured();
-  if (app === null) return { ok: false, problem: "not-connected" };
-  const id = JSON.stringify(app);
-  if (kept !== null && kept.app === id && kept.until > Date.now()) return kept.result;
-  if (reading?.app !== id) {
-    const started = { app: id, result: load(app).finally(() => { if (reading === started) reading = null; }) };
+  const app = tiktokApp();
+  const connection = app === null ? null : await tiktokConnection();
+  if (app === null || connection === null) return { ok: false, problem: "not-connected" };
+  // Connecting again makes a new id, so one account's numbers are never shown for another.
+  const id = `${app.key} ${connection.connectedAt.getTime()}`;
+  if (kept !== null && kept.id === id && kept.until > Date.now()) return kept.result;
+  if (reading?.id !== id) {
+    const started = {
+      id,
+      result: load(app).finally(() => {
+        if (reading === started) reading = null;
+      }),
+    };
     reading = started;
   }
   const result = await reading.result;
   // A limit is kept too, so reloading the page doesn't add to it.
-  if (result.ok || result.problem === "busy") kept = { app: id, until: Date.now() + KEEP_MS, result };
+  if (result.ok || result.problem === "busy") kept = { id, until: Date.now() + KEEP_MS, result };
   return result;
 }

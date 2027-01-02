@@ -50,13 +50,40 @@ export interface TikTokSummary {
 export type TikTokProblem = "not-connected" | "approval" | "expired" | "app" | "busy" | "unavailable";
 
 export const TIKTOK_PROBLEMS: Record<TikTokProblem, string> = {
-  "not-connected": "TikTok isn't connected yet. TikTok has to approve the shop's app before the owner can connect it, unless it's only being tried in TikTok's sandbox.",
+  "not-connected": "TikTok isn't connected yet. Only the owner can connect it, and TikTok has to approve the shop's app first unless it's being tried in TikTok's sandbox.",
   approval: "TikTok needs to approve this. The connection works, but it isn't allowed to read these numbers. The app needs TikTok's approval for them, and then the owner has to connect again.",
   expired: "TikTok's connection has expired or was turned off. The owner needs to connect it again.",
   app: "TikTok doesn't accept the app's details. The owner needs to check the app's key and secret.",
   busy: "TikTok is limiting requests right now. Try again in a while.",
   unavailable: "TikTok's numbers couldn't be loaded. Try again in a few minutes.",
 };
+
+/** What each permission is for, in the order the connection page lists them. */
+export const TIKTOK_PERMISSIONS = [
+  { scope: TIKTOK_SCOPES.name, label: "The account's name" },
+  { scope: TIKTOK_SCOPES.totals, label: "Followers, likes and the other totals" },
+  { scope: TIKTOK_SCOPES.videos, label: "Public videos and their counts" },
+] as const;
+
+/** How connecting or disconnecting went. In the page's address, so each has to be safe for anyone to send. */
+export const TIKTOK_NOTICES = {
+  connected: { good: true, text: "TikTok is connected." },
+  cancelled: { good: false, text: "Nothing was connected, because it wasn't agreed to on TikTok." },
+  mismatch: { good: false, text: "Nothing was connected. This sign-in wasn't started here, or took longer than 10 minutes. Start again." },
+  refused: { good: false, text: "Nothing was connected. TikTok refused the sign-in. Check the app's permissions, return address, key and secret, then start again." },
+  failed: { good: false, text: "Nothing was connected, because something went wrong. Start again in a few minutes." },
+  disconnected: { good: true, text: "TikTok is disconnected." },
+  "disconnected-here": { good: false, text: "TikTok is disconnected here, but TikTok didn't confirm it. Also remove the app in the TikTok account's settings." },
+} as const;
+export type TikTokNotice = keyof typeof TIKTOK_NOTICES;
+
+/** What came back from TikTok's sign-in page. Only used after checking that the sign-in was started here. */
+export function readReturn(params: URLSearchParams): { code: string } | { notice: TikTokNotice } {
+  const error = params.get("error");
+  if (error !== null) return { notice: error === "access_denied" ? "cancelled" : "refused" };
+  const code = params.get("code");
+  return code !== null && code !== "" && code.length <= 2000 ? { code } : { notice: "refused" };
+}
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);

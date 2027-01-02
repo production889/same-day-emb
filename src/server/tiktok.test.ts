@@ -5,19 +5,21 @@ const requireMarketing = vi.fn(async () => undefined);
 vi.mock("./auth", () => ({ requireMarketing }));
 
 /** Stands in for the one saved row. Undone when the site rolls back, as Postgres would. */
-type Row = { first_token_hash: string; tokens: string | null; scopes: string[]; access_until: Date | null };
+type Row = { tokens: string; scopes: string[]; access_until: Date; connected_at: Date };
 let row: Row | undefined;
 const query = vi.fn(async (sql: string, values: unknown[] = []) => {
   if (sql === "BEGIN") before = row && { ...row };
   if (sql === "ROLLBACK") row = before;
-  if (sql.startsWith("INSERT")) row ??= { first_token_hash: String(values[0]), tokens: null, scopes: [], access_until: null };
-  if (sql.startsWith("UPDATE")) row = { first_token_hash: String(values[0]), tokens: String(values[1]), scopes: values[2] as string[], access_until: values[3] as Date };
+  const saved = { tokens: String(values[0]), scopes: values[1] as string[], access_until: values[2] as Date };
+  if (sql.startsWith("INSERT")) row = { ...saved, connected_at: new Date() };
+  if (sql.startsWith("UPDATE") && row) row = { ...row, ...saved };
+  if (sql.startsWith("DELETE")) row = undefined;
   return { rows: sql.startsWith("SELECT") && row ? [row] : [] };
 });
 let before: Row | undefined;
 const release = vi.fn();
 const connect = vi.fn(async () => ({ query, release }));
-vi.mock("./db", () => ({ pool: async () => ({ connect }) }));
+vi.mock("./db", () => ({ pool: async () => ({ connect, query }) }));
 
 // Made-up app, tokens, account and numbers. Nothing here reaches TikTok.
 const ALL = "user.info.basic,user.info.stats,video.list";
@@ -30,14 +32,18 @@ const log = vi.spyOn(console, "error");
 /** A made-up TikTok: each refresh replaces both tokens, and only the newest ones work. */
 let serial = 0;
 let scope = ALL;
-let refresh = "first-refresh";
+let refresh = "none-yet";
+let code = "one*time!code";
 const normally = (url: URL, options: RequestInit) => {
   if (url.pathname === "/v2/oauth/token/") {
-    if (new URLSearchParams(String(options.body)).get("refresh_token") !== refresh) return answer({ error: "invalid_grant", error_description: "detail that must not be logged" }, 400);
+    const sent = new URLSearchParams(String(options.body));
+    const good = sent.get("grant_type") === "authorization_code" ? sent.get("code") === code && sent.get("redirect_uri") === "https://shop.example.test/admin/marketing/tiktok/return" : sent.get("refresh_token") === refresh;
+    if (!good) return answer({ error: "invalid_grant", error_description: "detail that must not be logged" }, 400);
     serial += 1;
     refresh = `refresh-${serial}`;
     return answer({ access_token: `access-${serial}`, refresh_token: refresh, expires_in: 7200, scope });
   }
+  if (url.pathname === "/v2/oauth/revoke/") return new Response("", { status: new URLSearchParams(String(options.body)).get("token") === `access-${serial}` ? 200 : 400 });
   if ((options.headers as Record<string, string>).Authorization !== `Bearer access-${serial}`) return refusal("access_token_invalid");
   return answer(url.pathname === "/v2/user/info/" ? user : videos);
 };
@@ -50,21 +56,32 @@ const read = async () => {
   vi.resetModules();
   return (await import("./tiktok")).readTikTok();
 };
+/** The owner's sign-in, finished with the code TikTok sent back. */
+const connectShop = async (sent = code) => {
+  vi.resetModules();
+  const { connectTikTok, tiktokApp } = await import("./tiktok-connection");
+  await connectTikTok(tiktokApp()!, sent);
+};
+/** Access tokens last two hours. */
+const later = () => vi.setSystemTime(new Date(Date.now() + 2 * 3_600_000));
+const grants = () => request.mock.calls.filter(([url]) => url.endsWith("/token/")).map(([, options]) => new URLSearchParams(String(options.body)).get("refresh_token"));
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ now: new Date("2027-01-02T12:00:00Z"), toFake: ["Date"] });
   row = undefined;
   serial = 0;
   scope = ALL;
-  refresh = "first-refresh";
+  refresh = "none-yet";
+  code = "one*time!code";
   tiktok.mockReset().mockImplementation(normally);
-  for (const mock of [request, query, connect, release, requireMarketing]) mock.mockClear();
   log.mockReset().mockImplementation(() => {});
   vi.stubGlobal("fetch", request);
   vi.stubEnv("TIKTOK_CLIENT_KEY", "made-up-key");
   vi.stubEnv("TIKTOK_CLIENT_SECRET", "made-up-secret");
-  vi.stubEnv("TIKTOK_REFRESH_TOKEN", "first-refresh");
+  vi.stubEnv("SITE_URL", "https://shop.example.test/");
   vi.stubEnv("TIKTOK_BASE_URL", "");
+  await connectShop();
+  for (const mock of [request, query, connect, release, requireMarketing]) mock.mockClear();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -72,15 +89,80 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("connecting", () => {
+  it("sends the owner to TikTok's own page for the three read-only permissions, without the secret", async () => {
+    vi.resetModules();
+    const { tiktokApp, tiktokSignInUrl } = await import("./tiktok-connection");
+    const url = new URL(tiktokSignInUrl(tiktokApp()!, "random-state"));
+    expect(`${url.origin}${url.pathname}`).toBe("https://www.tiktok.com/v2/auth/authorize/");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ client_key: "made-up-key", response_type: "code", scope: ALL, redirect_uri: "https://shop.example.test/admin/marketing/tiktok/return", state: "random-state" });
+  });
+
+  it("saves the sign-in, with nothing readable", async () => {
+    expect(row).toMatchObject({ scopes: ALL.split(","), access_until: new Date("2027-01-02T14:00:00Z") });
+    expect(JSON.stringify(row)).not.toMatch(/access-1|refresh-1|one\*time|made-up/);
+  });
+
+  it("leaves the earlier connection alone when a new sign-in is refused", async () => {
+    const saved = { ...row };
+    await expect(connectShop("wrong")).rejects.toMatchObject({ problem: "expired" });
+    expect(row).toEqual(saved);
+  });
+
+  it("refuses a sign-in with no refresh token, which would stop within hours", async () => {
+    row = undefined;
+    tiktok.mockImplementationOnce(() => answer({ access_token: "access-9", expires_in: 7200, scope: ALL }));
+    await expect(connectShop()).rejects.toMatchObject({ problem: "unavailable" });
+    expect(row).toBeUndefined();
+  });
+
+  it("never shows one account's kept numbers after connecting another", async () => {
+    vi.resetModules();
+    const { readTikTok } = await import("./tiktok");
+    const { connectTikTok, tiktokApp } = await import("./tiktok-connection");
+    await readTikTok();
+    vi.setSystemTime(new Date("2027-01-02T12:01:00Z"));
+    await connectTikTok(tiktokApp()!, code);
+    request.mockClear();
+    await readTikTok();
+    expect(paths()).toEqual(["/v2/user/info/", "/v2/video/list/"]);
+  });
+});
+
+describe("disconnecting", () => {
+  const disconnect = async () => {
+    vi.resetModules();
+    return (await import("./tiktok-connection")).disconnectTikTok();
+  };
+
+  it("tells TikTok and forgets the tokens", async () => {
+    expect(await disconnect()).toBe(true);
+    expect(paths()).toEqual(["/v2/oauth/revoke/"]);
+    expect(row).toBeUndefined();
+    expect(await read()).toEqual({ ok: false, problem: "not-connected" });
+  });
+
+  it("forgets them even when TikTok can't be told, and says so", async () => {
+    request.mockRejectedValueOnce(new Error("down"));
+    expect(await disconnect()).toBe(false);
+    expect(row).toBeUndefined();
+    await connectShop();
+    vi.stubEnv("TIKTOK_CLIENT_SECRET", "");
+    expect(await disconnect()).toBe(false);
+    expect(row).toBeUndefined();
+  });
+});
+
 describe("who and when", () => {
-  it("asks nothing, and opens no database connection, until all three settings are there", async () => {
-    for (const name of ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_REFRESH_TOKEN"]) {
+  it("asks nothing until the settings are there and the owner has connected", async () => {
+    for (const name of ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"]) {
       vi.stubEnv(name, " ");
       expect(await read()).toEqual({ ok: false, problem: "not-connected" });
-      vi.stubEnv(name, name === "TIKTOK_REFRESH_TOKEN" ? "first-refresh" : "made-up");
+      vi.stubEnv(name, "made-up");
     }
+    row = undefined;
+    expect(await read()).toEqual({ ok: false, problem: "not-connected" });
     expect(request).not.toHaveBeenCalled();
-    expect(connect).not.toHaveBeenCalled();
   });
 
   it("asks nothing for someone who may not see it", async () => {
@@ -91,37 +173,41 @@ describe("who and when", () => {
 });
 
 describe("reading the numbers", () => {
-  it("signs in, then reads the account and its newest videos, asking for no dates", async () => {
+  it("reads the account and its newest videos, asking for no dates", async () => {
     expect(await read()).toMatchObject({ ok: true, summary: { name: "Shop Example", totals: { follower_count: 12, likes_count: null }, videos: [{ title: "Made-up hat", counts: { view_count: 50, like_count: null } }] } });
-    expect(request.mock.calls.map(([url, options]) => `${options.method} ${new URL(url).origin}${new URL(url).pathname}`)).toEqual(["POST https://open.tiktokapis.com/v2/oauth/token/", "GET https://open.tiktokapis.com/v2/user/info/", "POST https://open.tiktokapis.com/v2/video/list/"]);
-    expect(new URL(request.mock.calls[1]![0]).searchParams.get("fields")).toBe("display_name,follower_count,likes_count,video_count,following_count");
-    expect(request.mock.calls[2]![1].body).toBe('{"max_count":5}');
+    expect(request.mock.calls.map(([url, options]) => `${options.method} ${new URL(url).origin}${new URL(url).pathname}`)).toEqual(["GET https://open.tiktokapis.com/v2/user/info/", "POST https://open.tiktokapis.com/v2/video/list/"]);
+    expect(new URL(request.mock.calls[0]![0]).searchParams.get("fields")).toBe("display_name,follower_count,likes_count,video_count,following_count");
+    expect(request.mock.calls[1]![1].body).toBe('{"max_count":5}');
     expect(release).toHaveBeenCalledTimes(1);
   });
 
   it("keeps secrets and tokens out of addresses", async () => {
+    later();
     await read();
+    expect(request).toHaveBeenCalledTimes(3);
     for (const [url, options] of request.mock.calls) {
-      expect(url).not.toMatch(/made-up|first-refresh|access-|refresh-/);
+      expect(url).not.toMatch(/made-up|access-|refresh-/);
       expect(options.redirect).toBe("error");
     }
   });
 
   it("shows the part that is allowed when the other isn't", async () => {
     scope = "user.info.basic,user.info.stats";
+    await connectShop();
     expect(await read()).toMatchObject({ ok: true, summary: { totals: { follower_count: 12 }, videos: null } });
     expect(paths()).not.toContain("/v2/video/list/");
-    row = undefined;
     scope = ALL;
-    refresh = "first-refresh";
+    await connectShop();
     tiktok.mockImplementation((url, options) => (url.pathname === "/v2/user/info/" ? refusal("scope_not_authorized") : normally(url, options)));
     expect(await read()).toMatchObject({ ok: true, summary: { totals: null, videos: [{ title: "Made-up hat" }] } });
   });
 
   it("says approval is needed when neither part is allowed", async () => {
     scope = "user.info.basic";
+    await connectShop();
+    request.mockClear();
     expect(await read()).toEqual({ ok: false, problem: "approval" });
-    expect(paths()).toEqual(["/v2/oauth/token/"]);
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("keeps good numbers for ten minutes, and shares one read between people arriving together", async () => {
@@ -130,10 +216,10 @@ describe("reading the numbers", () => {
     const both = await Promise.all([readTikTok(), readTikTok()]);
     expect(both[0]).toEqual(both[1]);
     await readTikTok();
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledTimes(2);
     vi.setSystemTime(new Date("2027-01-02T12:10:01Z"));
     await readTikTok();
-    expect(paths().slice(3)).toEqual(["/v2/user/info/", "/v2/video/list/"]);
+    expect(paths().slice(2)).toEqual(["/v2/user/info/", "/v2/video/list/"]);
   });
 
   it("ignores a test address that isn't this machine", async () => {
@@ -144,27 +230,21 @@ describe("reading the numbers", () => {
 });
 
 describe("keeping the sign-in", () => {
-  it("saves the replacement refresh token and uses it next time, not the first one", async () => {
+  it("saves each replacement refresh token and uses it next time", async () => {
+    later();
     await read();
-    vi.setSystemTime(new Date("2027-01-02T14:00:00Z"));
+    later();
     expect(await read()).toMatchObject({ ok: true });
-    const used = request.mock.calls.filter(([url]) => url.endsWith("/token/")).map(([, options]) => new URLSearchParams(String(options.body)).get("refresh_token"));
-    expect(used).toEqual(["first-refresh", "refresh-1"]);
+    expect(grants()).toEqual(["refresh-1", "refresh-2"]);
   });
 
   it("uses the saved access token while it lasts", async () => {
     await read();
     await read();
-    expect(paths().filter((path) => path.endsWith("/token/"))).toHaveLength(1);
-  });
-
-  it("saves nothing readable", async () => {
-    await read();
-    expect(JSON.stringify(row)).not.toMatch(/access-1|refresh-1|first-refresh|made-up/);
+    expect(grants()).toEqual([]);
   });
 
   it("gets a new token once when TikTok refuses a saved one early", async () => {
-    await read();
     tiktok.mockImplementationOnce(() => refusal("access_token_invalid"));
     expect(await read()).toMatchObject({ ok: true });
     expect(serial).toBe(2);
@@ -173,26 +253,25 @@ describe("keeping the sign-in", () => {
     expect(serial).toBe(3);
   });
 
-  it("starts again from a new first token after the owner connects again", async () => {
-    await read();
-    refresh = "second-first-refresh";
-    vi.stubEnv("TIKTOK_REFRESH_TOKEN", "second-first-refresh");
-    expect(await read()).toMatchObject({ ok: true });
+  it("asks the owner to connect again when the app's secret has changed", async () => {
+    vi.stubEnv("TIKTOK_CLIENT_SECRET", "another-made-up-secret");
+    expect(await read()).toEqual({ ok: false, problem: "expired" });
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("says the connection has expired when TikTok refuses the refresh token, and leaves what was saved", async () => {
-    await read();
     const saved = { ...row };
     refresh = "something-else";
-    vi.setSystemTime(new Date("2027-01-02T14:00:00Z"));
+    later();
     expect(await read()).toEqual({ ok: false, problem: "expired" });
     expect(row).toEqual(saved);
-    expect(release).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("when something is wrong", () => {
   it("gives a plain problem for a limit, an outage, a broken answer, refused app details and a database problem", async () => {
+    later();
     const problem = async () => {
       const result = await read();
       return result.ok ? "ok" : result.problem;
@@ -203,21 +282,22 @@ describe("when something is wrong", () => {
     expect(await problem()).toBe("app");
     tiktok.mockImplementationOnce(() => new Response("<html>", { status: 200 }));
     expect(await problem()).toBe("unavailable");
-    request.mockRejectedValueOnce(new Error("failed with first-refresh"));
+    request.mockRejectedValueOnce(new Error("failed with refresh-1"));
     expect(await problem()).toBe("unavailable");
-    connect.mockRejectedValueOnce(new Error("failed with first-refresh"));
+    connect.mockRejectedValueOnce(new Error("failed with refresh-1"));
     expect(await problem()).toBe("unavailable");
   });
 
   it("never logs a token, the secret or TikTok's message", async () => {
-    request.mockRejectedValueOnce(new Error("failed with first-refresh"));
+    later();
+    request.mockRejectedValueOnce(new Error("failed with refresh-1"));
     await read();
     refresh = "something-else";
     await read();
-    refresh = "first-refresh";
+    refresh = "refresh-1";
     tiktok.mockImplementation((url, options) => (url.pathname.endsWith("/token/") ? normally(url, options) : refusal("internal_error", 500)));
     await read();
     expect(log).toHaveBeenCalledTimes(3);
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/made-up|first-refresh|access-|refresh-|detail/);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/made-up|access-|refresh-|detail/);
   });
 });

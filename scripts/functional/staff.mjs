@@ -8,7 +8,7 @@ import { runTaggingChecks } from "./tagging.mjs";
 import { runTeamMessageChecks, runTeamMessageRoleChecks } from "./team-messages.mjs";
 import { runTextInvoiceChecks } from "./text-invoice.mjs";
 
-export async function runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns }) {
+export async function runStaffChecks({ origin, ownerCookie, check, page, submit, post, formOn, one, database, standIns }) {
   await database.query("DELETE FROM staff; DELETE FROM text_notes; DELETE FROM team_messages; DELETE FROM team_members; DELETE FROM team_threads WHERE kind <> 'shop'");
   const as = (cookie) => ({
     get: (path) => fetch(`${origin}${path}`, { headers: { cookie }, redirect: "manual" }),
@@ -103,7 +103,7 @@ export async function runStaffChecks({ origin, check, page, submit, post, formOn
   await runProductionChecks({ visitor, jenny, maria, addPerson, check, page, post, formOn, one, database });
   await runInventoryChecks({ jenny, maria, check, page, post, formOn, one, database });
   await runDigitizingChecks({ as, visitor, jenny, maria, addPerson, submit, choose, check, page, post, formOn, one, database, standIns });
-  await runMarketingChecks({ as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database, standIns });
+  await runMarketingChecks({ origin, ownerCookie, as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database, standIns });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
   await runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database });
 

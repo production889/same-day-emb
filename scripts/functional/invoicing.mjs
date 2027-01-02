@@ -1190,7 +1190,7 @@ export async function runInvoicingChecks({ origin, database, standIns, check }) 
 
   await runTextingChecks({ origin, database, standIns, check, page, submit, post, get, one, walkInId });
   await runAgentApiChecks({ origin, check, page, submit, one, walkInId, standIns });
-  await runStaffChecks({ origin, check, page, submit, post, formOn, one, database, standIns });
+  await runStaffChecks({ origin, ownerCookie: cookie, check, page, submit, post, formOn, one, database, standIns });
 }
 
 const AGENT_KEY = "functional-test-agent-key-not-real-0000";
