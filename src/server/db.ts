@@ -810,6 +810,13 @@ CREATE TABLE IF NOT EXISTS nav_preferences (
   sections JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Each person's chosen back office look (view-preferences.ts). Only people who picked something other than
+-- the default have a row. person is a staff id, or 'owner'.
+CREATE TABLE IF NOT EXISTS view_preferences (
+  person TEXT PRIMARY KEY,
+  view TEXT NOT NULL CHECK (view IN ('deco')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 // One pool and one schema check per server process, kept across hot reloads in development.

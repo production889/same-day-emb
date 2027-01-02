@@ -7,6 +7,7 @@ import { runProductionChecks } from "./production.mjs";
 import { runTaggingChecks } from "./tagging.mjs";
 import { runTeamMessageChecks, runTeamMessageRoleChecks } from "./team-messages.mjs";
 import { runTextInvoiceChecks } from "./text-invoice.mjs";
+import { runViewChecks } from "./views.mjs";
 
 export async function runStaffChecks({ origin, ownerCookie, check, page, submit, post, formOn, one, database, standIns }) {
   await database.query("DELETE FROM staff; DELETE FROM text_notes; DELETE FROM team_messages; DELETE FROM team_members; DELETE FROM team_threads WHERE kind <> 'shop'");
@@ -106,6 +107,7 @@ export async function runStaffChecks({ origin, ownerCookie, check, page, submit,
   await runMarketingChecks({ origin, ownerCookie, as, visitor, jenny, maria, addPerson, choose, check, page, submit, post, formOn, one, database, standIns });
   await runTextInvoiceChecks({ jenny, maria, check, formOn, one, database, standIns });
   await runTeamMessageRoleChecks({ as, visitor, jenny, choose, submit, check, page, formOn, one, database });
+  await runViewChecks({ origin, ownerCookie, jenny, maria, signIn: async (username, password) => ({ ...(await signIn(username, password)), origin }), check, page, post, formOn, one, database });
 
   // Resetting, changing a role and turning off.
   const personForm = async (username, marker) => {

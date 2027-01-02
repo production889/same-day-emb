@@ -356,3 +356,438 @@ html:has(.landing) {
   --inv-on: #0d1117;
   --inv-label: #5b6576;
 }
+
+/*
+ * DecoNetwork-style back office view (src/app/admin/deco/), for people who choose it. Colors are taken from the
+ * Business Hub screenshots the owner supplied, with the blue darkened a little so white text on it reads at
+ * 4.5:1 or more. Everything is scoped to .deco-view: the standard back office and the public site are unchanged.
+ */
+.deco-view {
+  --sde-ink: #f1f3f5; /* page background */
+  --sde-charcoal: #ffffff; /* panels, tables */
+  --sde-raised: #f4f6f8; /* quiet fills, table heads */
+  --sde-line: #dfe3e8;
+  --sde-line-strong: #8a94a3; /* control borders, 3:1 on white */
+  --sde-lime: #1a73d0; /* the accent is Business Hub blue */
+  --sde-lime-deep: #155fae;
+  --sde-white: #22272e; /* primary text */
+  --sde-slate: #596270; /* secondary text, 6:1 on white */
+  --sde-danger: #c62828;
+  --sde-notice: #8a5a00;
+  --deco-blue: #1a73d0;
+  --deco-blue-text: #1565c0; /* links and headings on white, 5.6:1 */
+  --deco-hub: #ffd200; /* the yellow tile at the end of the top bar */
+
+  --background: var(--sde-ink);
+  --foreground: var(--sde-white);
+  --card: var(--sde-charcoal);
+  --card-foreground: var(--sde-white);
+  --popover: var(--sde-charcoal);
+  --popover-foreground: var(--sde-white);
+  --primary: var(--sde-lime);
+  --primary-foreground: #ffffff;
+  --secondary: var(--sde-raised);
+  --secondary-foreground: var(--sde-white);
+  --muted: var(--sde-raised);
+  --muted-foreground: var(--sde-slate);
+  --accent: var(--sde-raised);
+  --accent-foreground: var(--sde-white);
+  --destructive: var(--sde-danger);
+  --border: var(--sde-line);
+  --input: var(--sde-line-strong);
+  --ring: var(--sde-lime);
+  /* Business Hub uses square-ish panels and controls. */
+  --radius: 0.25rem;
+
+  color-scheme: light;
+  background-color: var(--sde-ink);
+  color: var(--sde-white);
+}
+
+html:has(.deco-view) {
+  background: #f1f3f5;
+  color-scheme: light;
+}
+
+.deco-view ::placeholder {
+  color: #6b7380;
+}
+
+.deco-view ::selection {
+  background: #1a73d0;
+  color: #ffffff;
+}
+
+.deco-view input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: none;
+}
+
+/* Pages that bring their own light theme (the invoice editor) keep it, inside the Business Hub frame. */
+.deco-view .invoice-fly {
+  min-height: calc(100dvh - 3.5rem);
+}
+
+/* Top bar */
+.deco-topbar {
+  height: 3.5rem;
+  align-items: stretch;
+  background: var(--deco-blue);
+  color: #ffffff;
+}
+
+.deco-topbar :focus-visible {
+  outline-color: #ffffff;
+  outline-offset: -3px;
+}
+
+.deco-topbar-search input {
+  height: 2.5rem;
+  width: 100%;
+  border-radius: 0.25rem;
+  background: rgb(255 255 255 / 0.18);
+  padding: 0 0.75rem 0 2.25rem;
+  font-size: 0.875rem;
+  color: #ffffff;
+}
+
+.deco-topbar-search input::placeholder {
+  color: rgb(255 255 255 / 0.92);
+}
+
+.deco-topbar-cell {
+  display: flex;
+  align-items: center;
+  padding: 0 1rem;
+  border-left: 1px solid rgb(255 255 255 / 0.25);
+}
+
+.deco-topbar-hub {
+  display: flex;
+  align-items: center;
+  padding: 0 1.25rem;
+  background: var(--deco-hub);
+  color: #1d232b;
+  font-weight: 600;
+}
+
+.deco-topbar-hub:hover {
+  background: #ffdc33;
+}
+
+/* Sidebar */
+.deco-side {
+  background: #ffffff;
+  border-right: 1px solid var(--sde-line);
+  color: #2b3139;
+}
+
+.deco-nav-heading {
+  padding: 0.5rem 1rem 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--deco-blue-text);
+}
+
+.deco-nav-link {
+  display: flex;
+  min-height: 2.5rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 1rem;
+  font-size: 0.9375rem;
+  color: #2b3139;
+}
+
+.deco-nav-link:hover {
+  background: #eef4fb;
+}
+
+.deco-nav-link[aria-current="page"] {
+  background: var(--deco-blue);
+  color: #ffffff;
+}
+
+.deco-count {
+  min-width: 1.5rem;
+  border-radius: 9999px;
+  background: var(--deco-blue);
+  padding: 0.0625rem 0.4375rem;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.deco-nav-link[aria-current="page"] .deco-count {
+  background: #ffffff;
+  color: var(--deco-blue-text);
+}
+
+/* Listing pages: folder tabs, a table with a filter row, a footer, and an actions panel on the right. */
+.deco-page {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+@media (min-width: 80rem) {
+  .deco-page:has(> .deco-actions, > .deco-side-col) {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    align-items: start;
+  }
+}
+
+.deco-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.deco-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.deco-tab {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid var(--sde-line);
+  border-bottom: 0;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: #e9ecef;
+  padding: 0 1rem;
+  font-size: 0.9375rem;
+  color: #2b3139;
+  white-space: nowrap;
+}
+
+.deco-tab:hover {
+  background: #f8f9fa;
+}
+
+.deco-tab[aria-current="page"] {
+  background: #ffffff;
+  font-weight: 600;
+}
+
+.deco-button {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 0.25rem;
+  background: var(--deco-blue);
+  padding: 0 1rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.deco-button:hover {
+  background: #155fae;
+}
+
+.deco-sheet {
+  /* Positioned, so screen-reader-only labels inside a scrolling table stay inside it instead of widening the page. */
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--sde-line);
+  background: #ffffff;
+}
+
+.deco-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.deco-table th,
+.deco-table td {
+  border-bottom: 1px solid var(--sde-line);
+  padding: 0.625rem 0.75rem;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.deco-table th + th,
+.deco-table td + td {
+  border-left: 1px solid var(--sde-line);
+}
+
+.deco-table thead th {
+  font-weight: 600;
+  color: var(--deco-blue-text);
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* A listing with many columns (Invoices) uses tighter cells so it fits beside the action panels. */
+.deco-table.deco-table-compact th,
+.deco-table.deco-table-compact td {
+  padding-inline: 0.5rem;
+}
+
+.deco-table thead tr.deco-filter-row th {
+  padding: 0.375rem;
+  font-weight: 400;
+}
+
+/* A group heading inside a listing (Invoices grouped by day, week or month). */
+.deco-table tr.deco-group-row th {
+  background: var(--sde-raised);
+  color: var(--sde-white);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.deco-table tbody tr:nth-child(even) {
+  background: #f8f9fa;
+}
+
+.deco-table tbody tr:hover {
+  background: #eef4fb;
+}
+
+.deco-table a.deco-link,
+.deco-view a.deco-link {
+  color: var(--deco-blue-text);
+}
+
+.deco-table a.deco-link:hover,
+.deco-view a.deco-link:hover {
+  text-decoration: underline;
+}
+
+.deco-input {
+  height: 2.25rem;
+  width: 100%;
+  min-width: 6rem;
+  border: 1px solid var(--sde-line-strong);
+  border-radius: 0.125rem;
+  background: #ffffff;
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+  color: #22272e;
+}
+
+/* On a phone a filter that spans several columns would be wider than the screen; keep it within view. */
+@media (max-width: 40rem) {
+  .deco-filter-row .deco-input {
+    max-width: 17rem;
+  }
+}
+
+.deco-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+/* The colored square before a status, as in Business Hub. */
+.deco-status::before {
+  content: "";
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  border: 1px solid rgb(0 0 0 / 0.12);
+  background: var(--deco-swatch, #cfd8e3);
+}
+
+.deco-status[data-tone="blue"] {
+  --deco-swatch: #8ec5f5;
+}
+.deco-status[data-tone="yellow"] {
+  --deco-swatch: #fbe38a;
+}
+.deco-status[data-tone="green"] {
+  --deco-swatch: #6fd07a;
+}
+.deco-status[data-tone="mint"] {
+  --deco-swatch: #a6ecc1;
+}
+.deco-status[data-tone="red"] {
+  --deco-swatch: #f49a9a;
+}
+.deco-status[data-tone="grey"] {
+  --deco-swatch: #d5dae1;
+}
+
+.deco-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.9375rem;
+}
+
+.deco-actions {
+  border: 1px solid var(--sde-line);
+  background: #ffffff;
+}
+
+.deco-actions h2 {
+  background: var(--deco-blue);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.deco-actions ul {
+  padding: 0.375rem 0;
+}
+
+.deco-actions a,
+.deco-actions button {
+  display: flex;
+  min-height: 2.5rem;
+  width: 100%;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.25rem 0.875rem;
+  text-align: left;
+  font-size: 0.9375rem;
+  color: #2b3139;
+}
+
+.deco-actions a:hover,
+.deco-actions button:hover {
+  background: #eef4fb;
+}
+
+.deco-actions p {
+  padding: 0.5rem 0.875rem;
+  font-size: 0.9375rem;
+}
+
+/* Dashboard tiles */
+.deco-stat-label {
+  font-size: 0.875rem;
+  color: #3a414b;
+}
+
+.deco-stat-value {
+  font-size: 1.875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.deco-bar {
+  fill: var(--deco-blue);
+}

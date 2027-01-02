@@ -40,6 +40,8 @@ import {
   type MonthSummary,
 } from "./months";
 import { AdminShell } from "../admin-shell";
+import { DecoSheet, DecoActions, DecoFooter, DecoStatus, type DecoTone } from "../deco/listing";
+import { backOfficeView } from "../view";
 
 export const metadata: Metadata = { title: "Invoices" };
 export const dynamic = "force-dynamic";
@@ -94,7 +96,8 @@ export default async function InvoicesPage({
   };
 
   const query = q?.trim().toLowerCase() ?? "";
-  const shown = (
+  // Before the status filter: what the search or the month holds.
+  const inScope = (
     query
       ? invoices.filter((invoice) =>
           [invoice.number, invoice.customer_name, invoice.customer_company, invoice.customer_email, ...invoice.items.map((item) => item.description)].some(
@@ -102,10 +105,244 @@ export default async function InvoicesPage({
           ),
         )
       : invoices.filter((invoice) => invoiceMonth(invoice) === selected)
-  ).filter((invoice) => matchesStatus(listStatus(invoice, now), view.status));
+  );
+  const shown = inScope.filter((invoice) => matchesStatus(listStatus(invoice, now), view.status));
   const groups = groupInvoices(shown, view.group);
   const back = { month: query ? "" : selected, q: q ?? "" };
   const statusWord = view.status === "all" ? "" : `${STATUS_FILTER_LABELS[view.status].toLowerCase()} `;
+
+  // The DecoNetwork-style view: the same invoices, search, filters and buttons, laid out like Business Hub's Orders listing.
+  // Group by, Text reminders and Order & due dates are the same remembered choices as on the standard page.
+  if ((await backOfficeView()) === "deco") {
+    const flat = groups.flatMap((section) => section.invoices);
+    const columns = view.details ? 11 : 9;
+    return (
+      <AdminShell active="invoices">
+        <div className="deco-page">
+          <div className="min-w-0">
+            <h1 className="sr-only">Invoices</h1>
+            {notice && NOTICES[notice] ? (
+              <p role="status" className="mb-3 font-semibold text-lime">
+                {NOTICES[notice]}
+              </p>
+            ) : null}
+            <div className="deco-toolbar">
+              {/* Status is remembered per browser, as on the standard page, so each tab is a small form. */}
+              <nav aria-label="Invoice status">
+                <ul className="deco-tabs">
+                  {STATUS_FILTERS.map((option) => (
+                    <li key={option}>
+                      <form action={setInvoiceListViewAction}>
+                        <input type="hidden" name="setting" value="status" />
+                        <input type="hidden" name="value" value={option} />
+                        {back.month ? <input type="hidden" name="month" value={back.month} /> : null}
+                        {back.q ? <input type="hidden" name="q" value={back.q} /> : null}
+                        <button type="submit" aria-pressed={view.status === option} className="deco-tab aria-pressed:bg-white aria-pressed:font-semibold">
+                          {STATUS_FILTER_LABELS[option]}
+                        </button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <form action={createInvoiceAction}>
+                  <input type="hidden" name="id" value={randomUUID()} />
+                  <button type="submit" className="deco-button">
+                    <Plus className="size-4" aria-hidden />
+                    Create invoice
+                  </button>
+                </form>
+              </div>
+            </div>
+            <form id="deco-invoice-filters" method="get" action="/admin/invoices" role="search" aria-label="Search invoices" />
+            <DecoSheet label="Invoices table">
+              <table className="deco-table deco-table-compact min-w-[56rem]">
+                <caption className="sr-only">{query ? `Invoices matching ${q}` : `Invoices, ${monthLabel(selected, "long")}`}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">#</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Company</th>
+                    <th scope="col">Phone</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Outstanding</th>
+                    {view.details ? (
+                      <>
+                        <th scope="col">Order date</th>
+                        <th scope="col">Needed by</th>
+                      </>
+                    ) : null}
+                    <th scope="col">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                  <tr className="deco-filter-row">
+                    <th colSpan={5}>
+                      <label>
+                        <span className="sr-only">Search customer, number or item</span>
+                        <input type="search" name="q" form="deco-invoice-filters" defaultValue={q ?? ""} placeholder="Customer, number or item" className="deco-input" />
+                      </label>
+                    </th>
+                    <th colSpan={view.details ? 3 : 1} />
+                    <th colSpan={3}>
+                      <div className="flex items-center gap-2">
+                        <label className="min-w-0 flex-1">
+                          <span className="sr-only">Month</span>
+                          <select name="month" form="deco-invoice-filters" defaultValue={selected} className="deco-input">
+                            {summaries.map((entry) => (
+                              <option key={entry.key} value={entry.key}>
+                                {monthLabel(entry.key, "long")}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button type="submit" form="deco-invoice-filters" className="deco-button shrink-0 justify-center">
+                          Search
+                        </button>
+                      </div>
+                    </th>
+                  </tr>
+                </thead>
+                {flat.length === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td colSpan={columns} className="py-10 text-center">
+                        {query ? `No ${statusWord}invoices match.` : `No ${statusWord}invoices this month.`}
+                      </td>
+                    </tr>
+                  </tbody>
+                ) : (
+                  groups.map((section) => (
+                    <tbody key={section.key}>
+                      <tr className="deco-group-row">
+                        <th scope="colgroup" colSpan={columns}>
+                          <span className="flex items-baseline justify-between gap-3">
+                            <span>{groupLabel(section.key, view.group, now)}</span>
+                            <span className="font-normal text-slate tabular-nums">
+                              {section.invoices.length} {section.invoices.length === 1 ? "invoice" : "invoices"} · {formatCents(section.totalCents)}
+                            </span>
+                          </span>
+                        </th>
+                      </tr>
+                      {section.invoices.map((invoice) => {
+                        const status = listStatus(invoice, now);
+                        const owed = balanceCents(invoice);
+                        const due = view.details ? orderDueLabel(invoice.deadline, now, invoice.status === "void") : null;
+                        const payBy = view.details ? paymentDueLabel(invoice, now) : null;
+                        return (
+                          <tr key={invoice.id}>
+                            <td className="whitespace-nowrap">
+                              <Link href={`/admin/invoices/${invoice.id}`} className="deco-link">
+                                INV{invoice.number}
+                              </Link>
+                            </td>
+                            <td className="text-sm">{SOURCE_LABELS[invoice.source]}</td>
+                            <td>{invoice.customer_name ?? "No customer yet"}</td>
+                            <td>{invoice.customer_company ?? ""}</td>
+                            <td className="whitespace-nowrap">{invoice.customer_phone ?? ""}</td>
+                            <td>
+                              <DecoStatus tone={DECO_TONES[status]}>{LIST_STATUS_LABELS[status]}</DecoStatus>
+                              {invoice.status === "draft" && invoice.needs_review ? <p className="text-xs font-semibold text-notice">Needs review</p> : null}
+                            </td>
+                            <td className="text-right whitespace-nowrap tabular-nums">{invoice.totalCents === null ? "Price not set" : formatCents(invoice.totalCents)}</td>
+                            <td className="text-right whitespace-nowrap tabular-nums">{invoice.status === "draft" || invoice.status === "void" ? "" : formatCents(owed)}</td>
+                            {view.details ? (
+                              <>
+                                <td className="text-sm whitespace-nowrap">{orderedLabel(invoice.created_at, now)}</td>
+                                <td className="text-sm">
+                                  <span className={due?.soon ? "font-semibold text-danger" : ""}>{due ? due.text : "No due date"}</span>
+                                  {payBy ? <span className="block text-xs text-slate">{payBy}</span> : null}
+                                </td>
+                              </>
+                            ) : null}
+                            <td>
+                              <div className="flex items-center justify-end gap-2">
+                                {view.reminders && invoice.status === "open" ? (
+                                  <Link href={`/admin/invoices/${invoice.id}/remind`} className="deco-link text-sm whitespace-nowrap">
+                                    Text reminder
+                                  </Link>
+                                ) : null}
+                                <TrashButton
+                                  id={invoice.id}
+                                  label={`invoice INV${invoice.number}`}
+                                  question={deleteQuestion(invoice)}
+                                  month={query ? "" : selected}
+                                  q={q ?? ""}
+                                  action={removeInvoiceAction}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  ))
+                )}
+              </table>
+              <DecoFooter shown={flat.length} total={inScope.length} noun="invoices">
+                {query ? (
+                  <Link href={`/admin/invoices?month=${selected}`} className="deco-link">
+                    Clear search
+                  </Link>
+                ) : (
+                  <>
+                    {monthLabel(selected, "long")}: {formatCents(summary.totalCents)} invoiced, balance due{" "}
+                    <span className={summary.balanceCents > 0 ? "font-semibold text-danger" : "font-semibold"}>{formatCents(summary.balanceCents)}</span>
+                  </>
+                )}
+              </DecoFooter>
+            </DecoSheet>
+          </div>
+          <div className="deco-side-col flex flex-col gap-4">
+            <DecoActions title="Invoice actions">
+              <ul>
+                <li>
+                  <Link href="/admin/invoices?deleted=1">
+                    <Trash2 className="size-4 text-slate" aria-hidden />
+                    Deleted invoices
+                  </Link>
+                </li>
+              </ul>
+            </DecoActions>
+            <DecoActions title="List view">
+              <div className="flex flex-col gap-3 px-3.5 py-3">
+                <ChoiceGroup label="Group by" setting="group" options={LIST_GROUPS} labels={LIST_GROUP_LABELS} chosen={view.group} back={back} />
+                <div className="flex flex-col gap-1 border-t border-line pt-2" aria-label="List view">
+                  <ViewSwitch setting="reminders" label="Text reminders" on={view.reminders} month={back.month} q={back.q} />
+                  <ViewSwitch setting="details" label="Order & due dates" on={view.details} month={back.month} q={back.q} />
+                </div>
+                {isFiltered(view) ? (
+                  <ListChoice setting="reset" value="" back={back}>
+                    <span className="text-sm font-semibold text-lime hover:underline">Reset list view</span>
+                  </ListChoice>
+                ) : null}
+              </div>
+            </DecoActions>
+            <DecoActions title="Orders from email">
+              {intake.ready ? (
+                <>
+                  <p className="text-sm">
+                    Reading new mail for {intakeAddress()} under the label &ldquo;{intakeLabel()}&rdquo;. Each order email becomes one unsent draft marked Needs review.
+                    {intakeState?.last_run_at ? ` Last checked ${timestamp(intakeState.last_run_at)}: ${intakeState.last_result ?? ""}.` : " Not checked yet."}
+                  </p>
+                  <form action={checkEmailAction} className="px-3.5 pb-3">
+                    <button type="submit" className="deco-button">
+                      Check email now
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <p className="text-sm">Not connected. Still needed: {intake.missing.join("; ")}.</p>
+              )}
+            </DecoActions>
+          </div>
+        </div>
+      </AdminShell>
+    );
+  }
 
   return (
     <AdminShell active="invoices">
@@ -333,6 +570,9 @@ export default async function InvoicesPage({
     </AdminShell>
   );
 }
+
+/** Business Hub's colored squares for each invoice status. */
+const DECO_TONES: Record<keyof typeof LIST_STATUS_LABELS, DecoTone> = { draft: "grey", unpaid: "blue", overdue: "red", paid: "green", void: "grey" };
 
 /** A small form that remembers one Filters choice and comes back with the drop-down open. Works without JavaScript. */
 function ListChoice({ setting, value, back, pressed, className = "", children }: { setting: "status" | "group" | "reset"; value: string; back: { month: string; q: string }; pressed?: boolean; className?: string; children: ReactNode }) {

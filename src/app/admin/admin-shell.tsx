@@ -7,8 +7,11 @@ import { ROLE_LABELS, landingFor } from "@/domain/staff";
 import { currentUser, type CurrentUser } from "@/server/auth";
 
 import { signOutAction } from "./actions";
+import { DecoShell } from "./deco/deco-shell";
 import { MobileMenu } from "./mobile-menu";
 import { orderedNavItems, type AdminSection, type NavItem } from "./nav-items";
+import { backOfficeView } from "./view";
+import { ViewSwitch } from "./view-switch";
 
 export type { AdminSection } from "./nav-items";
 
@@ -59,6 +62,10 @@ function SignedIn({ user, arranging }: { user: CurrentUser; arranging: boolean }
         <ArrowUpDown aria-hidden="true" className="size-4" />
         Arrange menu
       </Link>
+      <ViewSwitch
+        current="standard"
+        className="flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-slate transition-colors hover:bg-raised/60 hover:text-foreground"
+      />
       <div className="flex items-center justify-between gap-3 px-3 pt-1">
         <p className="min-w-0 text-sm">
           <span className="block truncate font-medium">
@@ -86,6 +93,14 @@ export async function AdminShell({ active, children }: { active: AdminSection | 
   // Each person's own order. It only reorders the items their role already gives them.
   const items = user === null ? [] : (await orderedNavItems(user)).items;
   const arranging = active === null;
+  // The DecoNetwork-style frame, for people who chose it. Same items, same order, same pages.
+  if (user !== null && (await backOfficeView()) === "deco") {
+    return (
+      <DecoShell user={user} items={items} active={active}>
+        {children}
+      </DecoShell>
+    );
+  }
 
   return (
     <div className="lg:grid lg:min-h-screen lg:grid-cols-[15rem_minmax(0,1fr)]">

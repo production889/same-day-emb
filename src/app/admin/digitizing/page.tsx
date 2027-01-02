@@ -9,6 +9,8 @@ import { requireDigitizing } from "@/server/auth";
 import { listMyOrders, listOfficeOrders, type DigitizerOrder, type OfficeOrder } from "@/server/digitizing-db";
 
 import { AdminShell } from "../admin-shell";
+import { DecoArtworkListing } from "../deco/artwork-listing";
+import { backOfficeView } from "../view";
 import { Pill, shortDay } from "../production-ui";
 import { DigitizingTabs } from "./tabs";
 
@@ -51,10 +53,17 @@ function urgency(order: DigitizerOrder, today: string): "late" | "soon" | null {
 }
 
 /** The digitizing board. The office sees every order; a digitizer sees only the ones sent to them. */
-export default async function DigitizingPage() {
+export default async function DigitizingPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const user = await requireDigitizing();
   const office = isOfficeRole(user.role);
   const orders: Array<DigitizerOrder | OfficeOrder> = office ? await listOfficeOrders() : await listMyOrders();
+  if ((await backOfficeView()) === "deco") {
+    return (
+      <AdminShell active="digitizing">
+        <DecoArtworkListing orders={orders} office={office} tabKey={(await searchParams).tab} />
+      </AdminShell>
+    );
+  }
   const today = businessToday();
 
   return (

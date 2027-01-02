@@ -8,17 +8,20 @@ import { Input } from "@/components/ui/input";
 import { formatCents, totals } from "@/domain/invoice";
 import { businessToday } from "@/domain/pricing";
 import { agentPrice } from "@/server/agent-api";
-import { requireAdmin } from "@/server/auth";
+import { currentUser, requireAdmin } from "@/server/auth";
 import { QUOTE_STATUSES, countQuotesByStatus, listQuotes, type QuoteRow, type QuoteStatus } from "@/server/db";
 import { listPaidInvoicesForPaidTab, toDraft, type InvoiceRow } from "@/server/invoice-db";
 import { syncRecentPayments } from "@/server/payments";
 import { isStripeConfigured } from "@/server/stripe";
+import { personKey, taggedConversations } from "@/server/team-notes";
 
 import { AdminShell } from "./admin-shell";
+import { DecoQuotesListing, type QuoteEntry } from "./deco/quotes-listing";
 import { STATUS_LABELS, calendarDay, decorationLine, jobTitle, money } from "./format";
 import { DueBadge } from "./due-badge";
 import { QueueSkeleton } from "./queue-skeleton";
 import { QuoteStatusTabs } from "./quote-status-tabs";
+import { backOfficeView } from "./view";
 import {
   DUE_FILTERS,
   DUE_FILTER_LABELS,
@@ -61,6 +64,20 @@ export default async function AdminQuotesPage({
   const params = await searchParams;
   const status: QuoteStatus = QUOTE_STATUSES.find((option) => option === params.status) ?? "awaiting-approval";
   const query = readQueueQuery(params);
+  if ((await backOfficeView()) === "deco") {
+    return (
+      <AdminShell active="quotes">
+        {params.notice === "deleted" ? (
+          <p role="status" className="px-4 pt-4 text-sm font-medium">
+            Request deleted.
+          </p>
+        ) : null}
+        <Suspense key={`${status}-${query.q}-${query.due}-${query.sort}`} fallback={<QueueSkeleton />}>
+          <Queue status={status} query={query} deco />
+        </Suspense>
+      </AdminShell>
+    );
+  }
   return (
     <AdminShell active="quotes">
       <div className="mx-auto max-w-6xl px-5 py-8 md:px-8 lg:py-10">
@@ -83,7 +100,7 @@ export default async function AdminQuotesPage({
 }
 
 /** The status tabs, search and list. Loaded after the page has checked sign-in, behind a skeleton. */
-async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery }) {
+async function Queue({ status, query, deco = false }: { status: QuoteStatus; query: QueueQuery; deco?: boolean }) {
   const today = businessToday();
   // Pick up Stripe payments made since the last visit, so the Paid tab is right without opening each quote.
   await syncRecentPayments();
@@ -107,6 +124,26 @@ async function Queue({ status, query }: { status: QuoteStatus; query: QueueQuery
   const filtered = isFiltered(query);
   const statusLabel = STATUS_LABELS[status].toLowerCase();
 
+  if (deco) {
+    const user = await currentUser();
+    const waiting = user ? (await taggedConversations(personKey(user))).length : 0;
+    return (
+      <DecoQuotesListing
+        status={status}
+        counts={counts}
+        waiting={waiting}
+        entries={entries.map(withTotal)}
+        shown={shown.map(withTotal)}
+        query={query}
+        filtered={filtered}
+        draftOf={draftOf}
+        today={today}
+        paymentLinks={paymentLinks}
+        limitNote={quotes.length >= LIST_LIMIT ? `Only the ${LIST_LIMIT} most recently updated quotes are searched.` : ""}
+        emptyText={EMPTY[status]}
+      />
+    );
+  }
 
   return (
     <>
@@ -249,6 +286,11 @@ function QuoteItem({ quote, draftTotal, today, paymentLinks }: { quote: QuoteRow
       </div>
     </li>
   );
+}
+
+/** The invoice's total travels with it into the DecoNetwork-style table, which has no invoice helpers of its own. */
+function withTotal(entry: Entry): QuoteEntry {
+  return entry.kind === "invoice" ? { ...entry, totalCents: invoiceTotalCents(entry.invoice) } : entry;
 }
 
 function invoiceTotalCents(invoice: InvoiceRow): number | null {

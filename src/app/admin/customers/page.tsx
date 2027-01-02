@@ -6,15 +6,24 @@ import { US_STATES, addressLines } from "@/domain/address";
 import { requireAdmin } from "@/server/auth";
 import { customerAddress, customerPlaces, listCustomers } from "@/server/invoice-db";
 import { AdminShell } from "../admin-shell";
+import { DecoCustomersListing } from "../deco/customers-listing";
+import { backOfficeView } from "../view";
 
 
 export const metadata: Metadata = { title: "Customers" };
 export const dynamic = "force-dynamic";
 
 /** Every customer, with where they are: counts by state and city, then the list. */
-export default async function CustomersPage() {
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   await requireAdmin();
-  const [customers, places] = await Promise.all([listCustomers(), customerPlaces()]);
+  const [customers, places, view, params] = await Promise.all([listCustomers(), customerPlaces(), backOfficeView(), searchParams]);
+  if (view === "deco") {
+    return (
+      <AdminShell active="customers">
+        <DecoCustomersListing customers={customers} places={places} query={(params.q ?? "").trim().slice(0, 80)} />
+      </AdminShell>
+    );
+  }
   const top = places.states[0]?.total ?? 0;
 
   return (
